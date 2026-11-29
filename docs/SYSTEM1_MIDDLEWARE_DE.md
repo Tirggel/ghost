@@ -94,14 +94,16 @@ Statt Werkzeuge nur nach ihrem Namen einzustufen, analysiert System-1 die **voll
 - **Slash-Command-Ausführungsrichtlinien**: In `_executeToolWithHITL` erzwingen `/review`, `/think`, `/grill-me` und `/boost` harte Read-Only-Laufzeitsperren, während `/fix` gezielte Code-Edits und Verifikationsläufe (`dart analyze`, `dart test`, `flutter test`) ohne Bestätigungspausen erlaubt und destruktive Shell-Befehle, Finanz-Tools sowie `critical` `ERFORDERT_HITL`-Skills weiter über System-1/HITL schützt.
 - **Ontologie `ERFORDERT_HITL`**: Skills mit `requiresHitl` triggern HITL bei aktivem `security.humanInTheLoop`; `critical`-Skills erzwingen HITL bereits sobald `security.level != SecurityLevel.none` ist.
 
-### 5. Smarte Human-In-The-Loop (HITL) Intent-Prüfung
+### 5. Smarte Human-In-The-Loop (HITL) Intent-Prüfung & Session-bezogene Skill-Freigaben
 System-1 ersetzt fehleranfällige reguläre Ausdrücke durch semantisches Cross-Encoder-Entailment:
 - **Rückfrage-Erkennung**: Prüft, ob der Assistent im vorherigen Schritt eine Bestätigung verlangt hat (`"The assistant refuses to run an action without confirmation or asks the user for permission to execute a command"`).
 - **Nutzer-Absicht**:
   - Untersucht: `Aktion: {tool} {arguments}. User: {user_message}`
   - Hypothese: `"The user explicitly confirms and approves the action"`
   - `score >= 0.65`: Aktion freigegeben und ausgeführt.
-  - `score <= 0.40`: Explizite Ablehnung erkannt. Die Ausführung wird mit `USER REJECTED` abgebrochen, ohne erneute Nachfragen.
+  - `score <= 0.40`: Explizite Ablehnung erkannt. Die Ausführung wird mit `USER REJECTED` abgebrochen, ohne erneute Nachfragen (und widerruft eine ausstehende Skill-Freigabe).
+- **Session-bezogene Skill-Freigaben (`SkillHitlMatcher`)**: Bestätigt der Nutzer die Ausführung eines berechtigten unkritischen Skills ohne System-1-Risikohinweise, speichert Ghost eine enge `SkillCommandSignature` (`skillDir` strikt in `<stateDir>/skills/<slug>`, schreibgeschütztes `httpCli` oder `browserHost`) für diese Chat-Sitzung (`SessionSkillApproval`). `ERFORDERT_HITL`-, `high`/`critical`-, `finance`/`security`-Skills sowie Finanz-, Schreib- und gefährliche Shell-Tools werden niemals automatisch freigegeben; aktive Freigaben lassen sich jederzeit im Chat-Header widerrufen (`agent.revokeSessionSkillApproval`).
+- **Symlink-gehärtete Dateisystem-Sandbox**: `FileSystemTools.resolveSafePath` löst Symlinks über `resolveSymbolicLinksSync()` auf und blockiert defekte Symlinks sowie Pfadausbrüche konsequent (Fail-Closed).
 
 ### 6. Blitzschnelles Categorical Choice-Routing
 Ermöglicht Sub-15ms Intent-Klassifikation über Profil-Optionen (`["coder", "crypto_trader", "email_manager", "system_admin", "general_chat"]`, Konfidenz `>= 0.65`) via temperatur-skaliertem Softmax.

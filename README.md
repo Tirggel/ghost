@@ -20,6 +20,7 @@
 
 Ghost features a modern, integrated architecture:
 - **Integrated Engine**: A high-performance backend managing AI agents, memory, and tools—built directly into the Flutter application.
+- **Multi-Workspace / Code Projects**: Register local project folders or scaffold new ones (with optional `git init`), inspect live Git branches, switch workspaces per chat without mutating concurrent sessions, isolate Workspace RAG per project, and enforce symlink-hardened filesystem sandboxing.
 - **Sleek UI**: A minimalist, high-performance interface for Desktop (Linux, macOS, Windows) and Web.
 - **Agents & Skills**: Extensible AI capabilities via a modular, Markdown-based system with **Opt-Out Progressive Skill Loading** (`disabledSkills` & on-demand `ghost_load_skill`).
 - **Kanban, Swarm & Task Orchestration**: Integrated Multi-Agent Kanban system for automated task management, dependency tracking (`dependsOnIds`), autonomous `/goal`, `/plan`, `/fix`, `/boost`, and `/teamwork` loops, a live **Swarm Board** (`/swarm`, `/swarm board`), and **Ontology-Driven Multi-Agent Routing & Delegation** (`HAT_KOMPETENZ`, `ghost_delegate_task`).
@@ -129,11 +130,11 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **T-Box & A-Box Rules**: Local ObjectBox graph (`OntologyRelationDef`, `OntologyNode`, `OntologyEdge`) with functional predicates (e.g., `WOHNT_IN`, `HEISST`, `ARBEITET_BEI` automatically replacing prior values) and transitive predicates (e.g., `LIEGT_IN`, `TEIL_VON`, `BENOETIGT_SKILL`) for multi-hop reasoning.
     - **Automatic Fact Extraction with System-1 Memory-Poisoning Protection**: Pre-turn graph context injection (`[KNOWLEDGE GRAPH]`) and async post-turn LLM fact extraction (`OntologyExtractor`), strictly gated behind System-1 security checks (`system1Middleware`, injection/HITL flags) and skipped for internal runs (`auto_`, `cron_`, `run_`, `swarm_`, `team_`, `browser_`) and read-only slash modes (`/review`, `/think`, `/grill-me`, `/boost`) so malicious or untrusted prompts cannot poison long-term memory.
     - **Graph Tools**: Agents can directly assert and traverse structured facts via `ghost_ontology_assert` and `ghost_ontology_query`.
-    - **Interactive Graph View, Multi-Hop Inspector & SFT Dataset Export/Import**: Dedicated Settings UI (**Settings → Toolbox → Memory → Ontology**) to switch between List and **Interactive Force-Directed Graph View** (`OntologyGraphView` with pan/zoom, dragging, detail inspector, and fullscreen mode), filter facts and entities (`All`, `Personal`, `Governance`, `Rules`), test 1–4 hop graph traversals with prompt previews, add facts manually, export/import Unsloth & HuggingFace JSONL SFT training datasets (with **Public PII-Anonymized** and **Private** presets), and import/export JSON backups (`ontology` backup section with zero-restart hot-restore).
+    - **Interactive Graph View, Multi-Hop Inspector & SFT Dataset Export/Import**: Dedicated Settings UI (**Settings → Toolbox → Memory → Ontology**) to switch between List and **Interactive Force-Directed Graph View** (`OntologyGraphView` with pan/zoom, dragging, detail inspector, and fullscreen mode), filter facts and entities (`All`, `Personal`, `Governance`, `Rules`), view personal vs. governance edge counts (`personalEdges` / `governanceEdges`), test 1–4 hop graph traversals with prompt previews, add facts manually, export/import Unsloth & HuggingFace JSONL SFT training datasets (with **Public PII-Anonymized** and **Private** presets), clear learned personal facts while keeping system/skill governance links active, and import/export JSON backups (`ontology` backup section with zero-restart hot-restore).
 - **Memory Engine (RAG & Standard)**: Expand your agent's knowledge through local vector and keyword storage.
     - **Standard Memory**: Keyword-based, encrypted local memory (Hive). Information is stored securely and retrieved via exact matches.
     - **RAG Memory (ObjectBox)**: Retrieval-Augmented Generation with semantic vector search, powered by a high-performance local ObjectBox database.
-    - **Workspace RAG**: Automatically index files in a folder named `rag` within your workspace directory. Plain text files (`.txt`, `.md`, `.json` etc.) and PDFs will be parsed and indexed.
+    - **Project-Isolated Workspace RAG**: Automatically index files in a folder named `rag` within each active workspace directory. Plain text files (`.txt`, `.md`, `.json` etc.) and PDFs are parsed and scoped by canonical `workspacePath` so switching projects never wipes or cross-contaminates another project's RAG index.
     - **Shortest Job First (SJF) Indexing**: Scanned files to index are sorted by size. Small files are indexed immediately, guaranteeing instant availability of lightweight documents while large files process in the background.
     - **Local Privacy Enforcement**: Workspace RAG is restricted to local embedding providers (e.g. Ollama, LM Studio) to ensure entire local documents are never sent to third-party cloud APIs.
     - **Automatic Embeddings**: If an OpenRouter API key is available, RAG Memory defaults to the free `nvidia/llama-nemotron-embed-vl-1b-v2:free` model.
@@ -147,9 +148,9 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Outlook Calendar**: List appointments and **add new events**.
     - **OneDrive**: Search and list files in your cloud storage.
 - **Google Antigravity & ACP (Agent Client Protocol)**:
-    - **Standalone ACP Server (`bin/ghost_acp.dart`)**: Headless STDIO and WebSocket JSON-RPC 2.0 server directly spawnable by Google Antigravity CLI (`agy`), Zed, and editors.
+    - **Standalone ACP Server (`bin/ghost_acp.dart` / `ghost_acp` Binary)**: Headless STDIO and multi-client WebSocket JSON-RPC 2.0 server with shared `~/.ghost/ghost.json` state (or `--isolated` / `--state-dir`), full multi-provider vault/environment key fallback, per-turn workspace scoping, Automations/Swarm/Slash-mode parity (`/swarm`, `/boost`, `/teamwork`, `/browser`, `/plan`, `/fix`, `/review`, `/think`, `/grill-me`), and `HAT_KOMPETENZ` ontology routing.
     - **Guarded Autopilot**: Antigravity-style confirmation gating (`reviewMode` vs. `autoAccept`) for file modifications and terminal command execution.
-    - **Workspace RAG Context Provider**: ObjectBox vector search exposed as an ACP context provider (`ghost-rag`) to feed relevant codebase context directly into prompts.
+    - **Workspace RAG Context Provider**: Project-isolated ObjectBox vector search & Ontology facts exposed as an ACP context provider (`ghost.workspace_rag`) to feed relevant codebase context directly into prompts.
     - **Kanban-to-Task Bridge**: Seamlessly translates Antigravity multi-step plans into linked Ghost Kanban task pipelines with bidirectional progress synchronization.
     - **Registered Tools**: Exposes Ghost skills (`ghost_apply_patch`, `ghost_workspace_rag`, `ghost_kanban_pipeline`, `ghost_vault_keys`, `ghost_exec`, `ghost_web_search`) as native Antigravity tools.
 - **Visual Studio Code & Google Antigravity IDE Integration**:
@@ -180,7 +181,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
 - **Advanced Tools**:
     - **Interactive Shell**: Execute shell scripts and Python code directly by the agent.
     - **Web Search & Headless Browser (`BrowserTool`)**: Integrated web search via DuckDuckGo plus Puppeteer browser automation (`goto`, `waitForSelector`, `click`, `type`, `getText`, `evaluate`, `inspectDom`, `getConsoleLogs`, `getPageInfo`, `screenshot`).
-    - **File System**: Full access to read, write, and manage local files.
+    - **File System & Symlink-Hardened Sandbox**: Full access to read, write, and manage local files strictly scoped to the active workspace or project root, resolving symlinks via `resolveSymbolicLinksSync()` and failing closed on broken symlinks or outside escapes.
     - **Chat Search (Ctrl+F)**: Fast in-session search with real-time highlighting and interactive navigation between matches.
     - **GitHub**: Integration for managing repositories and issues.
 - **Multi-Channel Messenger Support**:
@@ -198,7 +199,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Agent Tool (`manage_automations`) & Safe Fallback**: Agents can list, create, update, pause/resume, delete, and run automations directly from chat (`ManageAutomationsTool`); custom-agent `cronSchedule` definitions automatically bridge into `AutomationManager`, and deleting a custom agent safely reassigns its automations to `Auto (Ontology)`.
 - **Privacy & Security**:
     - **System-1 Decision Middleware**: Ultra-fast non-autoregressive local Cross-Encoder engine (`ModernBERT INT8 ONNX`) operating in sub-15ms on CPU. Features pre-flight prompt injection / jailbreak blocking, phishing & crypto-drainer screening, dynamic tool payload risk scoring (evaluating full shell commands, financial amounts, and contracts), and smart Human-In-The-Loop (HITL) semantic intent verification (distinguishing explicit approval from refusal).
-    - **Human-In-The-Loop (HITL)**: Sensitive actions (file system, terminal, web access) require explicit user confirmation via interactive **YES / NO buttons** in the chat.
+    - **Human-In-The-Loop (HITL) & Session-Scoped Skill Approvals**: Sensitive actions (file system, terminal, web access) require explicit user confirmation via interactive **YES / NO buttons** in the chat. Eligible non-critical skills (`SkillHitlMatcher`) bind narrow execution signatures (`skillDir`, read-only `httpCli`, or read-only `browserHost`) to the active chat session after confirmation—displaying a revocable badge in the chat header (`agent.revokeSessionSkillApproval`)—while always keeping `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, financial/payment/trading, and mutating tools protected.
     - **Security Audit Logs**: Track and review all security-relevant actions and events directly in the UI.
     - **Prompt Hardening**: Advanced system prompts protect the agent from jailbreaks and instructions that attempt to bypass security rules.
     - **Network Restriction**: Complete isolation of the agent's web tools when high security is enabled to prevent unauthorized data exfiltration.
@@ -224,6 +225,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Folder Organization & Batch Deletion**: Group chats into folders and batch-delete entire session trees permanently from disk, guaranteeing complete transcript cleanup without reappearance.
     - **Smart Autoscroll**: Intelligent viewport tracking that respects your reading position during history inspection and automatically scrolls only on new prompts or active bottom streaming.
     - **Chat, Kanban, Swarm Board, Automations & Email Navigation**: Quick access to conversations, Kanban tasks, live Swarm Boards (`Alt + S` fullscreen), scheduled Automations, and Email directly from the sidebar.
+    - **Code / Projects Multi-Workspace Manager**: Collapsible sidebar section below *Automations* to add existing local project folders, create new projects (with optional `git init`), view live Git branches, switch the active workspace with an interactive chat header badge, filter chats per project, and safely remove entries from Ghost without deleting local files.
     - **Code Rendering**: Highlights and formats code blocks for easy reading.
     - **Settings Hub**: Centrally manage all configurations across dedicated tabs for **Profile**, **Agent Profiles** (`Main Agent`, `Custom Agents`), **API Management**, **Integrations**, **Channels**, **Payments**, **Toolbox** (`Skills`, `Design Systems`, `Memory` & Ontology, `Browser`, `Filesystem`), **Security**, **Gateway**, and **Reset**.
 - **System Stability & Maintenance**:

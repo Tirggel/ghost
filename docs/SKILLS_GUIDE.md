@@ -27,6 +27,9 @@ To minimize token usage while supporting dozens of skills:
 - **Stage 1 (Compact Index)**: Ghost injects only single-line summaries into the system prompt under `[AVAILABLE SKILLS — PROGRESSIVE DISCLOSURE]` (e.g. `` - `binance-trader` [finance] [HITL]: Execute spot/demo trades ``).
 - **Stage 2 (On-Demand Loading)**: Enforced by the `SKILL PRIORITY MANDATE`, the agent calls `ghost_load_skill(skill_name: "<slug>")` before using a skill. Ghost verifies `DARF_NUTZEN` permission in the ontology and returns the full `SKILL.md` instructions, skill directory path, `.venv/bin/python` / `node` / `mcp_command` runtime info, transitive `BENOETIGT_SKILL` dependencies, and `ERFORDERT_HITL` security notices.
 
+### 3. Session-Scoped HITL Approvals (`SkillHitlMatcher`)
+For eligible non-critical skills (excluding `requires_hitl: true` / `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, payment/trading, file-mutation, and dangerous shell tools), confirming the first invocation binds a narrow execution signature (`skillDir` strictly under `~/.ghost/skills/<slug>/`, read-only `curl`/`wget` host, or read-only `browser` host) to the active chat session—avoiding repeated confirmation prompts for follow-up calls. Approved skills appear as revocable badges in the chat header (`agent.revokeSessionSkillApproval`).
+
 ---
 
 ## 🛠️ Creating a New Skill

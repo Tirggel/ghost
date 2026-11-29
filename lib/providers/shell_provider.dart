@@ -14,6 +14,8 @@ class ShellState {
     this.showAutomations = false,
     this.showSwarmBoard = false,
     this.swarmBoardFullscreen = false,
+    this.projectExpansionOverrides = const {},
+    this.activeWorkspaceId,
   });
   final String? activeSessionId;
   final String searchQuery;
@@ -26,6 +28,13 @@ class ShellState {
   final bool showAutomations;
   final bool showSwarmBoard;
   final bool swarmBoardFullscreen;
+  final Map<String, bool> projectExpansionOverrides;
+  final String? activeWorkspaceId;
+
+  bool isProjectExpanded(String projectId, String? activeWsId) {
+    return projectExpansionOverrides[projectId] ??
+        (activeWsId != null && projectId == activeWsId);
+  }
 
   ShellState copyWith({
     String? activeSessionId,
@@ -40,6 +49,9 @@ class ShellState {
     bool? showAutomations,
     bool? showSwarmBoard,
     bool? swarmBoardFullscreen,
+    Map<String, bool>? projectExpansionOverrides,
+    String? activeWorkspaceId,
+    bool clearActiveWorkspace = false,
   }) {
     return ShellState(
       activeSessionId: clearActiveSession
@@ -55,6 +67,11 @@ class ShellState {
       showAutomations: showAutomations ?? this.showAutomations,
       showSwarmBoard: showSwarmBoard ?? this.showSwarmBoard,
       swarmBoardFullscreen: swarmBoardFullscreen ?? this.swarmBoardFullscreen,
+      projectExpansionOverrides:
+          projectExpansionOverrides ?? this.projectExpansionOverrides,
+      activeWorkspaceId: clearActiveWorkspace
+          ? null
+          : (activeWorkspaceId ?? this.activeWorkspaceId),
     );
   }
 }
@@ -88,6 +105,30 @@ class ShellNotifier extends Notifier<ShellState> {
       newCollapsed.add(folder);
     }
     state = state.copyWith(collapsedFolders: newCollapsed);
+  }
+
+  void expandFolder(String folder) {
+    if (!state.collapsedFolders.contains(folder)) return;
+    final newCollapsed = Set<String>.from(state.collapsedFolders)
+      ..remove(folder);
+    state = state.copyWith(collapsedFolders: newCollapsed);
+  }
+
+  void clearSecondaryViews() {
+    if (!state.showKanban &&
+        !state.showEmail &&
+        !state.showAutomations &&
+        !state.showSwarmBoard &&
+        !state.swarmBoardFullscreen) {
+      return;
+    }
+    state = state.copyWith(
+      showKanban: false,
+      showEmail: false,
+      showAutomations: false,
+      showSwarmBoard: false,
+      swarmBoardFullscreen: false,
+    );
   }
 
   void setSettingsTabIndex(int index) {
@@ -200,6 +241,27 @@ class ShellNotifier extends Notifier<ShellState> {
       settingsTabIndex: 1,
       settingsSubTabIndices: updatedSubTabs,
       pendingSettingsOpen: true,
+    );
+  }
+
+  void toggleProjectExpanded(String projectId, String? activeWsId) {
+    final currentlyExpanded =
+        state.isProjectExpanded(projectId, activeWsId);
+    final next = Map<String, bool>.from(state.projectExpansionOverrides);
+    next[projectId] = !currentlyExpanded;
+    state = state.copyWith(projectExpansionOverrides: next);
+  }
+
+  void setProjectExpanded(String projectId, bool expanded) {
+    final next = Map<String, bool>.from(state.projectExpansionOverrides);
+    next[projectId] = expanded;
+    state = state.copyWith(projectExpansionOverrides: next);
+  }
+
+  void setActiveWorkspace(String? workspaceId) {
+    state = state.copyWith(
+      activeWorkspaceId: workspaceId,
+      clearActiveWorkspace: workspaceId == null,
     );
   }
 }

@@ -10,18 +10,78 @@ class FileSystemTools {
   FileSystemTools._();
 
   /// Resolve and validate that a path is strictly inside the workspace directory.
-  /// Prevents directory traversal attacks (e.g. "../" or absolute system paths).
+  /// Prevents directory traversal attacks (e.g. "../", absolute system paths,
+  /// and symlink escapes pointing outside the workspace).
   static String? resolveSafePath(String workspaceDir, String inputPath) {
-    if (inputPath.trim().isEmpty) return null;
-    final canonicalWorkspace = p.canonicalize(workspaceDir);
-    final resolved = p.isAbsolute(inputPath)
-        ? p.canonicalize(inputPath)
-        : p.canonicalize(p.join(canonicalWorkspace, inputPath));
+    if (inputPath.trim().isEmpty || inputPath.contains('\x00')) return null;
 
-    if (resolved != canonicalWorkspace && !p.isWithin(canonicalWorkspace, resolved)) {
+    final realWorkspace = _resolveRealPath(workspaceDir);
+    if (realWorkspace == null) return null;
+
+    final candidate = p.isAbsolute(inputPath)
+        ? p.canonicalize(inputPath)
+        : p.canonicalize(p.join(realWorkspace, inputPath));
+
+    final realTarget = _resolveRealPath(candidate);
+    if (realTarget == null) return null;
+
+    if (realTarget != realWorkspace && !p.isWithin(realWorkspace, realTarget)) {
       return null;
     }
-    return resolved;
+    return realTarget;
+  }
+
+  /// Resolves [targetPath] following any symlinks on existing segments.
+  ///
+  /// For non-existent target paths (e.g. creating a new file), resolves the
+  /// deepest existing ancestor directory and appends the remaining segments.
+  /// Returns `null` on broken symlinks or unresolvable paths (fail closed).
+  static String? _resolveRealPath(String targetPath) {
+    final canonical = p.canonicalize(targetPath);
+    final entityType = FileSystemEntity.typeSync(canonical, followLinks: false);
+
+    if (entityType != FileSystemEntityType.notFound) {
+      try {
+        if (entityType == FileSystemEntityType.directory) {
+          return p.canonicalize(Directory(canonical).resolveSymbolicLinksSync());
+        }
+        return p.canonicalize(File(canonical).resolveSymbolicLinksSync());
+      } catch (_) {
+        // Broken symlink or inaccessible target -> fail closed.
+        return null;
+      }
+    }
+
+    // Target does not exist yet: walk upwards to the deepest existing ancestor.
+    var probe = canonical;
+    final trailingSegments = <String>[];
+    while (true) {
+      final parent = p.dirname(probe);
+      if (parent == probe) {
+        // Reached filesystem root without finding an existing directory.
+        return canonical;
+      }
+      trailingSegments.add(p.basename(probe));
+      probe = parent;
+
+      final parentType = FileSystemEntity.typeSync(probe, followLinks: false);
+      if (parentType == FileSystemEntityType.notFound) {
+        continue;
+      }
+      if (parentType == FileSystemEntityType.file) {
+        // Cannot traverse through a regular file.
+        return null;
+      }
+      try {
+        final resolvedParent =
+            p.canonicalize(Directory(probe).resolveSymbolicLinksSync());
+        return p.canonicalize(
+          p.joinAll([resolvedParent, ...trailingSegments.reversed]),
+        );
+      } catch (_) {
+        return null;
+      }
+    }
   }
 
   /// Register all file system tools to the registry.

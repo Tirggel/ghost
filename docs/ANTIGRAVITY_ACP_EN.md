@@ -25,9 +25,10 @@ Ghost functions both as an autonomous coding agent within Antigravity-compatible
                             │
 ┌───────────────────────────▼────────────────────────────┐
 │             Ghost Pure-Dart Engine (`lib/engine.dart`) │
-│  - TaskManager & Ontology Kanban Pipeline Bridge       │
-│  - ObjectBox Vector RAG, Ontology & Secure Storage     │
-│  - Tools: ApplyPatch, EditFile, Exec, WebSearch, Vault │
+│  - TaskOrchestrator & Ontology Routing (`HAT_KOMPETENZ`)│
+│  - Swarm, Boost, Teamwork, Browser & Automations       │
+│  - ObjectBox Vector RAG, Ontology & Multi-Provider Vault│
+│  - Tools: ApplyPatch, EditFile, Exec, Browser, Kanban  │
 └────────────────────────────────────────────────────────┘
 ```
 
@@ -45,14 +46,27 @@ In STDIO mode, all diagnostic and system logs are sent to `stderr`, keeping `std
 
 ```bash
 dart bin/ghost_acp.dart --workspace /path/to/project
+# Or using the compiled standalone binary from ghost-releases/:
+./ghost_acp --workspace /path/to/project
 ```
 
 Options:
 * `-w, --workspace`: Workspace root directory (default: `.`)
+* `-s, --state-dir`: Override Ghost state directory (default: shared `~/.ghost`)
+* `--isolated`: Use project-local `<workspace>/.ghost` state instead of shared `~/.ghost`
+* `-c, --config`: Override config JSON path (default: `<state-dir>/ghost.json`, with fallback to `config.json`)
 * `-g, --guardrails`: Autopilot execution mode (`reviewMode` [default] or `autoAccept`)
+* `--ws` / `-p, --port`: Run as a WebSocket server (default port `3001`) instead of STDIO
+* `--no-browser`: Disable headless Puppeteer `browser` tool registration
+* `--no-automations`: Disable `AutomationManager` background scheduler and `manage_automations`
 * `-h, --help`: Show usage and flag options
 
-### 2.2 WebSocket Mode (Port 3001)
+### 2.2 State Management & Multi-Provider Credentials
+* **Shared State (Default)**: By default, `ghost_acp` loads `~/.ghost/ghost.json` (sharing ontology facts, progressive-disclosure skills, custom agents, and workspaces with the Ghost Desktop App) and opens a persistent AES-256 `HiveSecureStorage` vault (`vault.hive`).
+* **Isolated Mode (`--isolated`)**: Keeps state, sessions, and ObjectBox RAG/Ontology strictly inside `<workspace>/.ghost` — recommended for CI or when running concurrently alongside an open Ghost Desktop App on the same machine.
+* **Multi-Provider Env Fallback (`CliSecureStorage`)**: All 22+ AI providers and local endpoints automatically resolve credentials from environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` / `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY` / `GROK_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `MOONSHOT_API_KEY` / `KIMI_API_KEY`, `HUGGINGFACE_API_KEY` / `HF_TOKEN`, `OLLAMA_BASE_URL` / `OLLAMA_HOST`, `LMSTUDIO_BASE_URL`, etc.) as well as `FLUTTERGHOST_*` prefixed variables.
+
+### 2.3 WebSocket Mode (Port 3001)
 For multi-client or dev container setups:
 
 ```bash
@@ -124,12 +138,13 @@ Switch modes dynamically via `session/set_autopilot_mode`:
 
 ---
 
-## 5. Workspace-RAG Context Provider
+## 5. Workspace-RAG Context Provider & Slash Modes
 
-Ghost registers its ObjectBox vector store via [`acp_context_provider.dart`](../lib/engine/acp/acp_context_provider.dart) as an Antigravity Context Provider:
-* **Provider ID:** `ghost-rag`
-* **Features:** Semantic search across codebase chunks, symbol definitions, and documentation.
-* **Fallback:** When chunks are unindexed, generates a directory structure and project summary.
+Ghost registers its ObjectBox vector store and Ontology Knowledge Graph via [`acp_context_provider.dart`](../lib/engine/acp/acp_context_provider.dart) as an Antigravity Context Provider:
+* **Provider ID:** `ghost.workspace_rag`
+* **Features:** Semantic search strictly scoped to each session's `workspacePath`, Knowledge Graph pre-turn facts, and directory overview fallback.
+* **Per-Turn Workspace Isolation & Switching:** Each ACP session carries its own `workspaceRoot` passed via `workspaceDirOverride` without mutating shared agent state. Clients can switch workspaces dynamically via `session/set_workspace` or query registered workspaces via `workspace/list`.
+* **Full Slash-Mode & Ontology Routing Parity:** `session/prompt` supports `/goal`, `/plan`, `/fix`, `/review`, `/think`, `/grill-me`, `/boost`, `/swarm`, `/teamwork`, and `/browser` with `HAT_KOMPETENZ` specialist routing and automatic Kanban task lifecycle transitions.
 
 ---
 

@@ -38,10 +38,13 @@ class AcpWebSocketClient {
       },
     );
 
-    // Forward server notifications to this WebSocket client
-    server.onNotification = (RpcRequest notification) {
-      send(notification.toJsonString());
-    };
+    // Forward server notifications to this WebSocket client without overwriting
+    // other connected clients.
+    server.addNotificationListener(_onServerNotification);
+  }
+
+  void _onServerNotification(RpcRequest notification) {
+    send(notification.toJsonString());
   }
 
   Future<void> _onMessage(dynamic raw) async {
@@ -68,6 +71,7 @@ class AcpWebSocketClient {
   }
 
   void dispose() {
+    server.removeNotificationListener(_onServerNotification);
     _sub?.cancel();
     _sub = null;
     try {

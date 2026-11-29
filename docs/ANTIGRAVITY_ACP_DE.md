@@ -25,9 +25,10 @@ Ghost agiert sowohl als autonomer Coding-Agent in Antigravity-kompatiblen Editor
                             │
 ┌───────────────────────────▼────────────────────────────┐
 │            Ghost Pure-Dart Engine (`lib/engine.dart`)  │
-│  - TaskManager & Ontologie-Kanban-Pipeline-Bridge      │
-│  - ObjectBox Vektor-RAG, Ontologie & Tresor            │
-│  - Tools: ApplyPatch, EditFile, Exec, WebSearch, Vault │
+│  - TaskOrchestrator & Ontologie-Routing (`HAT_KOMPETENZ`)│
+│  - Swarm, Boost, Teamwork, Browser & Automations       │
+│  - ObjectBox Vektor-RAG, Ontologie & Multi-Provider-Vault│
+│  - Tools: ApplyPatch, EditFile, Exec, Browser, Kanban  │
 └────────────────────────────────────────────────────────┘
 ```
 
@@ -45,14 +46,27 @@ Im STDIO-Modus werden alle Diagnose-Logs nach `stderr` umgeleitet, sodass `stdou
 
 ```bash
 dart bin/ghost_acp.dart --workspace /pfad/zum/projekt
+# Oder direkt mit dem kompilierten Binary aus ghost-releases/:
+./ghost_acp --workspace /pfad/zum/projekt
 ```
 
 Optionen:
 * `-w, --workspace`: Arbeitsverzeichnis (Standard: `.`)
+* `-s, --state-dir`: State-Verzeichnis überschreiben (Standard: geteiltes `~/.ghost`)
+* `--isolated`: Projektlokales `<workspace>/.ghost` statt des geteilten `~/.ghost` verwenden
+* `-c, --config`: Pfad zur Config-JSON überschreiben (Standard: `<state-dir>/ghost.json`, Fallback auf `config.json`)
 * `-g, --guardrails`: Autopilot-Modus (`reviewMode` [Standard] oder `autoAccept`)
+* `--ws` / `-p, --port`: Als WebSocket-Server (Standardport `3001`) statt STDIO starten
+* `--no-browser`: Headless-Puppeteer-`browser`-Tool deaktivieren
+* `--no-automations`: `AutomationManager`-Scheduler und `manage_automations` deaktivieren
 * `-h, --help`: Hilfe & Argumentübersicht
 
-### 2.2 Betrieb via WebSocket (Port 3001)
+### 2.2 State-Verwaltung & Multi-Provider-API-Keys
+* **Geteilter State (Standard):** Standardmäßig lädt `ghost_acp` `~/.ghost/ghost.json` (teilt Ontologie, Progressive-Disclosure-Skills, Custom-Agenten und Workspaces mit der Desktop-App) und öffnet einen persistenten AES-256-`HiveSecureStorage`-Tresor (`vault.hive`).
+* **Isolierter Modus (`--isolated`):** Hält State, Sessions und ObjectBox-RAG/Ontologie strikt in `<workspace>/.ghost` — ideal für CI-Läufe oder den Parallelbetrieb neben einer laufenden Ghost Desktop App.
+* **Multi-Provider Env-Fallback (`CliSecureStorage`):** Alle 22+ KI-Provider und lokalen Endpoints lösen Schlüssel automatisch über Umgebungsvariablen (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` / `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY` / `GROK_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `MOONSHOT_API_KEY` / `KIMI_API_KEY`, `HUGGINGFACE_API_KEY` / `HF_TOKEN`, `OLLAMA_BASE_URL` / `OLLAMA_HOST`, `LMSTUDIO_BASE_URL` usw.) sowie `FLUTTERGHOST_*`-Präfixe auf.
+
+### 2.3 Betrieb via WebSocket (Port 3001)
 Für Multi-Client-Setups oder Remote-Container kann Ghost als WebSocket-Server gestartet werden:
 
 ```bash
@@ -125,13 +139,14 @@ Der Modus kann dynamisch über `session/set_autopilot_mode` umgeschaltet werden:
 
 ---
 
-## 5. Workspace-RAG Context Provider
+## 5. Workspace-RAG Context Provider & Slash-Modi
 
-Ghost registriert sein ObjectBox-Vektor-RAG über [`acp_context_provider.dart`](../lib/engine/acp/acp_context_provider.dart) als Antigravity Context-Provider:
+Ghost registriert sein ObjectBox-Vektor-RAG samt Knowledge Graph über [`acp_context_provider.dart`](../lib/engine/acp/acp_context_provider.dart) als Antigravity Context-Provider:
 
-* **Provider-ID:** `ghost-rag`
-* **Funktion:** Semantische Suche nach Code-Ausschnitten, Symboldefinitionen und Dokumentationen direkt im Projektindex.
-* **Fallback:** Gibt bei noch unindizierten Projekten automatisch eine strukturierte Workspace-Übersicht zurück.
+* **Provider-ID:** `ghost.workspace_rag`
+* **Funktion:** Projektisolierte semantische Suche pro `workspacePath`, Knowledge-Graph-Fakten und strukturierte Workspace-Übersicht als Fallback.
+* **Per-Turn Workspace-Scoping:** Jede ACP-Session besitzt ihr eigenes `workspaceRoot`, das ohne Mutation des globalen Agent-States via `workspaceDirOverride` übergeben wird (`session/set_workspace` & `workspace/list` inklusive).
+* **Volle Slash-Mode- & Ontologie-Parität:** `session/prompt` unterstützt `/goal`, `/plan`, `/fix`, `/review`, `/think`, `/grill-me`, `/boost`, `/swarm`, `/teamwork` und `/browser` inklusive `HAT_KOMPETENZ`-Spezialisten-Routing und Kanban-Task-Lifecycle.
 
 ---
 

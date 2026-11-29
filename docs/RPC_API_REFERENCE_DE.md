@@ -58,7 +58,7 @@ Startet das Gateway (bzw. das Gesamtsystem über den Restart-Callback) neu.
 ### `config.get`
 Gibt den vollständigen Anwendungszustand zurück.
 **Enthält u. a.:**
-- `agent`, `memory`, `user`, `identity`, `integrations`, `channels`, `tools`, `security`, `customAgents`, `gateway`.
+- `agent`, `memory`, `user`, `identity`, `integrations`, `channels`, `tools`, `security`, `workspaces`, `customAgents`, `gateway`.
 - `vault.keys`: Liste der Schlüssel im verschlüsselten Tresor.
 - `detectedLocalProviders`: Automatisch erkannte lokale KI-Provider (z. B. Ollama, LM Studio).
 
@@ -137,7 +137,8 @@ Sendet eine Nachricht an einen Agenten (unterstützt `/goal`, `/plan`, `/review`
 - `agentId`: (String, optional; `"__auto__"` erzwingt Ontologie-Routing bei `/goal`/`/plan`)
 - `sessionId`: (String, optional)
 - `attachments`: (Array von Objekten, optional)
-- `workspaceDir`: (String, optional)
+- `workspaceId`: (String, optional) Registrierte Projekt-ID (oder `"default"`), um den Turn via `workspaceDirOverride` isoliert auszuführen.
+- `workspaceDir`: (String, optional) Vertrauenswürdiger Workspace-Pfad-Override (gegen registrierte Workspaces validiert).
 - `channelType`, `peerId`, `groupId`, `model`, `provider`: (String, optional)
 
 **Antwort:**
@@ -149,7 +150,7 @@ Bearbeitet eine frühere Benutzernachricht, kürzt den nachfolgenden Verlauf und
 **Parameter:**
 - `sessionId`, `content`: (String)
 - `userMessageIndex`: (Int, optional)
-- `attachments`, `channelType`, `peerId`, `groupId`, `model`, `provider`, `agentId`, `workspaceDir`: (Optional)
+- `attachments`, `channelType`, `peerId`, `groupId`, `model`, `provider`, `agentId`, `workspaceId`, `workspaceDir`: (Optional)
 
 ### `agent.history`
 Ruft den Nachrichtenverlauf einer Sitzung ab (`sessionId`, optional `maxMessages` Standard `50`).
@@ -159,7 +160,7 @@ Ruft den Nachrichtenverlauf einer Sitzung ab (`sessionId`, optional `maxMessages
 ## 📂 Sitzungs-Management
 
 ### `agent.sessions`
-Listet alle aktiven Sitzungen auf.
+Listet alle aktiven Sitzungen auf (inklusive `workspaceId`, `workspaceName` und `approvedHitlSkills`).
 
 ### `agent.deleteSession`
 Löscht eine einzelne Sitzung (`sessionId`), eine Liste im Batch (`sessionIds`) oder alle Sitzungen (`all: true`).
@@ -175,6 +176,9 @@ Setzt manuell den Titel einer Sitzung (`sessionId`, `title`) mit `isTitleManual:
 
 ### `agent.stop`
 Stoppt die laufende Ausführung/das Streaming für eine Sitzung (`sessionId`).
+
+### `agent.revokeSessionSkillApproval`
+Widerruft eine sitzungsbezogene HITL-Freigabe für einen unkritischen Skill (`sessionId`, `skillSlug`) und liefert `{ status, sessionId, skillSlug, revoked, approvedHitlSkills }`.
 
 ### `agent.activeRuns`
 Listet alle laufenden und kürzlich beendeten Agenten-/Subagenten-Läufe (`runs`, `activeCount`) aus dem `ActiveRunTracker` (inklusive `boost`, `swarm`, `teamwork`, `browser`, `cron` und `subagent`).
@@ -246,7 +250,39 @@ Importiert strukturierte Fakten aus SFT-JSONL-Extraktionszeilen (`jsonl`: String
 - `stats`: Aktualisierte Ontologie-Statistiken.
 
 ### `config.clearMemory`
-Löscht die angegebene Memory-Datenbank (`type`: `"standard"`, `"rag"` oder `"ontology"`).
+Löscht die angegebene Memory-Datenbank (`type`: `"standard"`, `"rag"` oder `"ontology"`). Bei `"ontology"` werden gelernte persönliche Fakten gelöscht, während Standard-T-Box-Regeln sowie aktive Skill-/Agenten-Governance-Verknüpfungen erhalten bleiben; liefert eine Zusammenfassung (`clearedPersonalEdges`, `governanceEdges` usw.).
+
+---
+
+## 📁 Multi-Workspace & Code-Projekte
+
+Implementiert in [`WorkspaceRouter`](../lib/engine/gateway/workspace_router.dart) und [`WorkspaceManager`](../lib/engine/workspace/workspace_manager.dart):
+
+### `workspace.list`
+Listet `[defaultProject, ...registeredProjects]` mit Live-Metadaten (`exists`, `isGitRepo`, `gitBranch`) sowie `activeWorkspaceId`, `defaultWorkspacePath` und `activePath`.
+
+### `workspace.add`
+Registriert einen bestehenden lokalen Projektordner (blockiert System- und Credential-Pfade).
+**Parameter:**
+- `path`: (String, erforderlich) Lokaler Verzeichnispfad.
+- `name`: (String, optional) Anzeigename.
+- `icon`: (String, optional)
+- `select`: (Boolean, optional) Sofort aktivieren (Standard `true`).
+
+### `workspace.create`
+Legt einen neuen lokalen Projektordner auf der Festplatte an und registriert ihn.
+**Parameter:**
+- `parentDir`: (String, erforderlich) Ziel-Elternverzeichnis.
+- `name`: (String, erforderlich) Validierter Projekt-/Ordnername.
+- `gitInit`: (Boolean, optional) Führt `git init` sicher per Argumentliste (`runInShell: false`) aus.
+- `icon`: (String, optional)
+- `select`: (Boolean, optional) Standard `true`.
+
+### `workspace.select`
+Setzt den aktiven Workspace (`id`: String, inkl. `"default"`) und aktualisiert System-Prompts sowie projektisoliertes Workspace-RAG ohne Beeinflussung laufender fremder Turns.
+
+### `workspace.remove`
+Entfernt ein registriertes Projekt (`id`: String) aus der Ghost-Liste, ohne lokale Dateien auf der Festplatte zu löschen (fällt bei aktivem Projekt auf `"default"` zurück).
 
 ---
 
@@ -455,9 +491,10 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 - `agent.activity`: Live-Aktivität / Tool-Ausführung `{ "sessionId": "...", "activity": "..." }`
 - `agent.response`: Abgeschlossene Antwort `{ "sessionId": "...", "message": { ... } }`
 - `agent.error`: Fehler während eines Turns `{ "sessionId": "...", "error": "..." }`
-- `agent.session_updated`: Titel-, `isTitleManual`-, Routing- oder Bearbeitungs-Update `{ "sessionId": "...", ... }`
+- `agent.session_updated`: Titel-, `isTitleManual`-, Routing-, `workspaceId`/`workspaceName`-, `approvedHitlSkills`- oder Bearbeitungs-Update `{ "sessionId": "...", ... }`
 - `agent.session_deleted` / `agent.sessions_cleared`: Benachrichtigungen über gelöschte Sitzungen
 - `agent.runs_changed`: Laufende Subagenten aktualisiert `{ "activeCount": 2 }`
+- `workspaces.changed`: Projekt hinzugefügt, erstellt, ausgewählt, entfernt oder synchronisiert `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`
 - `config.changed` / `skills.changed` / `design.changed`: Konfigurations- oder Asset-Änderungen
 - `ontology.changed`: Änderungen an Knoten, Kanten oder Regeln im Knowledge Graph
 - `automations.changed`: Automation erstellt, aktualisiert, gelöscht oder Status geändert `{ "automationId": "...", "action": "..." }`
@@ -481,7 +518,8 @@ Ghost unterstützt das standardisierte **Agent Client Protocol (ACP)** für KI-E
 ### Zentrale ACP-Methoden
 - `initialize` / `authenticate`
 - `session/new` / `session/load` / `session/prompt` / `session/cancel`
+- `session/set_workspace` / `workspace/list` (Session-spezifisches Workspace-Scoping & Projektliste)
 - `session/review_response` / `session/set_autopilot_mode` (`reviewMode` / `autoAccept`)
-- `context/providers` & `context/query` (Workspace-RAG Kontext)
+- `context/providers` & `context/query` (`ghost.workspace_rag` Workspace-RAG & Ontologie-Kontext)
 
 Detaillierte Schemata und Beispiele siehe **[Google Antigravity & ACP Anleitung](ANTIGRAVITY_ACP_DE.md)**.

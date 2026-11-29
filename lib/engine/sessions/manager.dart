@@ -1,8 +1,11 @@
 // Ghost — Session manager.
 
+import 'dart:async';
+
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
+import '../agent/skill_hitl_approval.dart';
 import '../models/message.dart';
 import 'session.dart';
 import 'store.dart';
@@ -26,6 +29,48 @@ class SessionManager {
   /// In-memory session cache.
   final Map<String, Session> _sessions = {};
 
+  final _approvalsChangedController = StreamController<String>.broadcast();
+
+  /// Fires with `sessionId` whenever session-scoped HITL skill approvals change.
+  Stream<String> get onSessionApprovalsChanged =>
+      _approvalsChangedController.stream;
+
+  void _emitApprovalsChanged(String sessionId) {
+    if (!_approvalsChangedController.isClosed) {
+      _approvalsChangedController.add(sessionId);
+    }
+  }
+
+  static Map<String, SessionSkillApproval> _extractApprovedSkillsFromMessages(
+    List<Message> messages,
+  ) {
+    final approved = <String, SessionSkillApproval>{};
+    for (final m in messages) {
+      if (m.role != 'system') continue;
+      if (m.content == 'session_hitl_skill_approved') {
+        final approval = SessionSkillApproval.fromJson(m.metadata);
+        if (approval.skillSlug.isNotEmpty) {
+          final existing = approved[approval.skillSlug];
+          if (existing == null) {
+            approved[approval.skillSlug] = approval;
+          } else {
+            var merged = existing;
+            for (final sig in approval.signatures) {
+              merged = merged.mergeSignature(sig);
+            }
+            approved[approval.skillSlug] = merged;
+          }
+        }
+      } else if (m.content == 'session_hitl_skill_revoked') {
+        final slug = m.metadata['skillSlug'] as String?;
+        if (slug != null && slug.isNotEmpty) {
+          approved.remove(slug);
+        }
+      }
+    }
+    return approved;
+  }
+
   Session _hydrateSessionFromTranscript({
     required String id,
     required List<Message> messages,
@@ -35,6 +80,8 @@ class SessionManager {
   }) {
     String? sessionModel;
     String? sessionProvider;
+    String? sessionWorkspaceId;
+    String? sessionWorkspaceName;
     String? sessionAgentId;
     String? sessionAgentName;
     String? sessionTitle;
@@ -53,6 +100,12 @@ class SessionManager {
       if (m.metadata.containsKey('provider')) {
         sessionProvider = m.metadata['provider'] as String?;
       }
+      if (m.metadata.containsKey('workspaceId')) {
+        sessionWorkspaceId = m.metadata['workspaceId'] as String?;
+      }
+      if (m.metadata.containsKey('workspaceName')) {
+        sessionWorkspaceName = m.metadata['workspaceName'] as String?;
+      }
       if (m.metadata.containsKey('title')) {
         sessionTitle = m.metadata['title'] as String?;
         if (m.metadata['manual'] == true) {
@@ -68,6 +121,8 @@ class SessionManager {
       }
     }
 
+    final approvedHitlSkills = _extractApprovedSkillsFromMessages(messages);
+
     return Session(
       id: id,
       agentId: sessionAgentId ?? defaultAgentId,
@@ -77,8 +132,11 @@ class SessionManager {
       groupId: groupId,
       model: sessionModel,
       provider: sessionProvider,
+      workspaceId: sessionWorkspaceId,
+      workspaceName: sessionWorkspaceName,
       title: sessionTitle,
       isTitleManual: isTitleManual,
+      approvedHitlSkills: approvedHitlSkills,
       type: groupId != null ? SessionType.group : SessionType.main,
       history: messages,
       createdAt: messages.first.timestamp,
@@ -263,13 +321,101 @@ class SessionManager {
     history.removeRange(targetIdx, history.length);
     if (session != null) {
       session.lastActiveAt = DateTime.now();
+      session.approvedHitlSkills
+        ..clear()
+        ..addAll(_extractApprovedSkillsFromMessages(history));
     }
 
     await store.saveTranscript(sessionId, history);
+    _emitApprovalsChanged(sessionId);
     _log.info(
       'Truncated session $sessionId from userMessageIndex=$userMessageIndex (raw index $targetIdx)',
     );
     return true;
+  }
+
+  /// Returns the currently approved HITL skills for [sessionId], hydrating
+  /// from the persisted transcript if the session is not yet cached in memory.
+  Future<Map<String, SessionSkillApproval>> getApprovedHitlSkills(
+    String sessionId,
+  ) async {
+    final session = getSession(sessionId);
+    if (session != null) {
+      return Map.unmodifiable(session.approvedHitlSkills);
+    }
+    final messages = await store.loadTranscript(sessionId);
+    return _extractApprovedSkillsFromMessages(messages);
+  }
+
+  /// Approves (or merges a new execution signature for) a non-critical skill
+  /// strictly for [sessionId].
+  Future<SessionSkillApproval> approveSessionSkill(
+    String sessionId,
+    SessionSkillApproval approval,
+  ) async {
+    final session = getSession(sessionId);
+    SessionSkillApproval effective = approval;
+
+    if (session != null) {
+      final existing = session.approvedHitlSkills[approval.skillSlug];
+      if (existing != null) {
+        var merged = existing;
+        for (final sig in approval.signatures) {
+          merged = merged.mergeSignature(sig);
+        }
+        effective = merged;
+      }
+      session.approvedHitlSkills[approval.skillSlug] = effective;
+    } else {
+      final current = await getApprovedHitlSkills(sessionId);
+      final existing = current[approval.skillSlug];
+      if (existing != null) {
+        var merged = existing;
+        for (final sig in approval.signatures) {
+          merged = merged.mergeSignature(sig);
+        }
+        effective = merged;
+      }
+    }
+
+    await addMessage(
+      sessionId: sessionId,
+      role: 'system',
+      content: 'session_hitl_skill_approved',
+      metadata: effective.toJson(),
+    );
+    _emitApprovalsChanged(sessionId);
+    _log.info(
+      'Approved skill "${effective.skillSlug}" for session $sessionId',
+    );
+    return effective;
+  }
+
+  /// Revokes a session-scoped HITL skill approval for [sessionId].
+  Future<bool> revokeSessionSkill(
+    String sessionId,
+    String skillSlug,
+  ) async {
+    final session = getSession(sessionId);
+    bool removed = false;
+    if (session != null) {
+      removed = session.approvedHitlSkills.remove(skillSlug) != null;
+    } else {
+      final current = await getApprovedHitlSkills(sessionId);
+      removed = current.containsKey(skillSlug);
+    }
+
+    if (removed) {
+      await addMessage(
+        sessionId: sessionId,
+        role: 'system',
+        content: 'session_hitl_skill_revoked',
+        metadata: {'skillSlug': skillSlug},
+      );
+      _emitApprovalsChanged(sessionId);
+      _log.info('Revoked skill "$skillSlug" approval for session $sessionId');
+    }
+    return removed;
   }
 
   /// Get a session by ID.
@@ -338,6 +484,7 @@ class SessionManager {
 
   /// Shutdown the session manager.
   Future<void> shutdown() async {
+    await _approvalsChangedController.close();
     await store.close();
     clearCache();
   }

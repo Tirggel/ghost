@@ -6,13 +6,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:args/args.dart';
 import 'package:crypto/crypto.dart';
+import 'package:hive_ce/hive.dart';
 import 'package:logging/logging.dart';
-import 'package:path/path.dart' as p;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_web_socket/shelf_web_socket.dart';
-import 'package:hive_ce/hive.dart';
 
 import 'package:ghost/engine.dart';
 
@@ -23,55 +21,57 @@ Future<void> main(List<String> arguments) async {
     stderr.writeln('[${record.level.name}] ${record.loggerName}: ${record.message}');
   });
 
-  final parser = ArgParser()
-    ..addOption('workspace', abbr: 'w', defaultsTo: '.', help: 'Workspace root directory')
-    ..addOption(
-      'guardrails',
-      abbr: 'g',
-      defaultsTo: 'reviewMode',
-      allowed: ['reviewMode', 'autoAccept'],
-      help: 'Autopilot execution mode (reviewMode or autoAccept)',
-    )
-    ..addFlag('ws', defaultsTo: false, help: 'Run as a WebSocket server instead of STDIO')
-    ..addOption('port', abbr: 'p', defaultsTo: '3001', help: 'Port for WebSocket server')
-    ..addFlag('help', abbr: 'h', negatable: false, help: 'Show usage help');
+  final parser = AcpCliOptions.buildArgParser();
+  late final AcpCliOptions options;
+  try {
+    options = AcpCliOptions.parse(arguments);
+  } on FormatException catch (e) {
+    stderr.writeln('Argument error: ${e.message}');
+    stderr.writeln(parser.usage);
+    exit(64);
+  }
 
-  final results = parser.parse(arguments);
-  if (results['help'] as bool) {
+  if (options.showHelp) {
     stderr.writeln('Ghost ACP Server (Agent Client Protocol for Antigravity & Zed)');
     stderr.writeln(parser.usage);
     exit(0);
   }
 
-  final workspace = p.canonicalize(results['workspace'] as String);
-  final guardrailMode = (results['guardrails'] as String) == 'autoAccept'
-      ? AutopilotMode.autoAccept
-      : AutopilotMode.reviewMode;
-  final runAsWs = results['ws'] as bool;
-  final wsPort = int.tryParse(results['port'] as String) ?? 3001;
+  final workspace = options.workspaceDir;
+  final stateDir = options.stateDir;
+  final configPath = options.configPath;
 
-  stderr.writeln('Initializing Ghost ACP engine in: $workspace (Guardrails: ${guardrailMode.name})...');
+  stderr.writeln(
+    'Initializing Ghost ACP engine in: $workspace '
+    '(StateDir: $stateDir, Isolated: ${options.isIsolated}, '
+    'Guardrails: ${options.guardrailMode.name})...',
+  );
 
   // 1. Resolve State Dir & Storage
-  final stateDir = p.join(workspace, '.ghost');
   await Directory(stateDir).create(recursive: true);
   Hive.init(stateDir);
 
-  // Storage for headless CLI run
-  final storage = MemorySecureStorage();
+  // 2. Load Config (shared ~/.ghost/ghost.json by default, or --isolated / --state-dir)
+  var config = await loadConfig(configPath);
 
-  // 2. Load Config or Defaults
-  final configPath = p.join(stateDir, 'config.json');
-  final config = await loadConfig(configPath);
+  // 3. Setup Session Key & Multi-Provider Vault Storage (Hive + Env fallback)
+  final seedString =
+      config.gateway.auth.tokenHash ??
+      config.gateway.auth.passwordHash ??
+      'ghost-default-session-key';
+  final sessionKey =
+      Uint8List.fromList(sha256.convert(utf8.encode(seedString)).bytes);
+  final storage = await CliSecureStorage.openSafe(encryptionKey: sessionKey);
 
-  // 3. Setup Session Key & Stores
-  final seedString = config.gateway.auth.tokenHash ?? 'ghost-acp-session-key';
-  final sessionKey = Uint8List.fromList(sha256.convert(utf8.encode(seedString)).bytes);
+  // Merge optional vault section overrides if present
+  config = await AcpCliOptions.mergeVaultOverrides(config, storage);
+
+  // 4. Setup Session Manager
   final sessionStore = SessionStore(encryptionKey: sessionKey);
   final sessionManager = SessionManager(store: sessionStore);
   await sessionManager.loadAll();
 
-  // 4. Setup Tool Registry
+  // 5. Setup Tool Registry (full engine parity)
   final toolRegistry = ToolRegistry(
     profile: config.tools.profile,
     allow: config.tools.allow,
@@ -83,15 +83,24 @@ Future<void> main(List<String> arguments) async {
   ExecTools.registerAll(toolRegistry, storage);
   FileSystemTools.registerAll(toolRegistry);
   GithubTools.registerAll(toolRegistry);
+  GoogleWorkspaceTools.registerAll(toolRegistry, storage);
+  MicrosoftGraphTools.registerAll(toolRegistry, storage);
   VaultTools.registerAll(toolRegistry, storage);
+  if (options.enableBrowser) {
+    BrowserTools.registerAll(toolRegistry);
+  }
 
-  // 5. Setup Task Manager
+  // 6. Setup Task Manager
   final taskStore = TaskStore(stateDir: stateDir);
   final taskManager = TaskManager(store: taskStore);
   await taskManager.initialize();
-  KanbanTools.registerAll(toolRegistry, taskManager);
 
-  // 6. Setup Agent Manager
+  // 7. Setup WorkspaceManager & Agent Manager
+  final workspaceManager = WorkspaceManager(
+    stateDir: stateDir,
+  );
+  config = workspaceManager.migrateLegacyWorkspaceIfNeeded(config);
+
   final agentManager = AgentManager(
     config: config,
     sessionManager: sessionManager,
@@ -104,7 +113,7 @@ Future<void> main(List<String> arguments) async {
   );
   await agentManager.initialize();
 
-  // Register Memory, Ontology & Progressive-Disclosure Skill tools for ACP agent turns
+  // Register Memory, Ontology, Progressive-Disclosure Skill & Financial tools
   MemoryTools.registerAll(toolRegistry, agentManager.memorySystem);
   OntologyTools.registerAll(toolRegistry, agentManager.ontologyStoreService);
   SkillsTools.registerAll(
@@ -112,48 +121,144 @@ Future<void> main(List<String> arguments) async {
     agentManager.skillManager,
     ontology: agentManager.ontologyStoreService,
   );
+  BillingTools.registerAll(toolRegistry, storage, agentManager);
+  BlockchainTools.registerAll(toolRegistry, storage, agentManager);
+  BinanceTools.registerAll(toolRegistry, storage);
 
-  // 7. Setup Context Provider (Workspace RAG + Knowledge Graph Ontology)
+  // 8. Setup Orchestrator, Kanban Bridge, Swarm & Automations
+  final orchestrator = TaskOrchestrator(
+    taskManager: taskManager,
+    agentManager: agentManager,
+  )..initialize();
+
+  AntigravityKanbanBridge(
+    taskManager: taskManager,
+    orchestrator: orchestrator,
+  );
+
+  final swarmManager = SwarmManager(
+    agentManager: agentManager,
+    orchestrator: orchestrator,
+  );
+  await swarmManager.initialize();
+
+  AutomationManager? automationManager;
+  if (options.enableAutomations) {
+    final automationStore = AutomationStore(stateDir: stateDir);
+    automationManager = AutomationManager(
+      store: automationStore,
+      agentManager: agentManager,
+      sessionManager: sessionManager,
+      orchestrator: orchestrator,
+    );
+    await automationManager.initialize();
+    AutomationTools.registerAll(toolRegistry, automationManager);
+  }
+
+  AgentsTools.registerAll(
+    toolRegistry,
+    agentManager,
+    automationManager: automationManager,
+  );
+  KanbanTools.registerAll(
+    toolRegistry,
+    taskManager,
+    orchestrator: orchestrator,
+  );
+
+  // 9. Setup Context Provider (Workspace RAG + Knowledge Graph Ontology)
   final contextProvider = AcpContextProvider(
     ragEngine: agentManager.memorySystem.rag,
     ontologyStore: agentManager.ontologyStoreService,
   );
 
-  // 8. Instantiate ACP Server
+  // 10. Instantiate ACP Server
   final acpServer = AcpServer(
     agentManager: agentManager,
     taskManager: taskManager,
+    orchestrator: orchestrator,
+    swarmManager: swarmManager,
     contextProvider: contextProvider,
-    defaultAutopilotMode: guardrailMode,
+    defaultAutopilotMode: options.guardrailMode,
   );
 
-  if (runAsWs) {
-    // Run WebSocket transport
+  bool shuttingDown = false;
+  HttpServer? httpServer;
+  AcpStdioTransport? stdioTransport;
+  final List<StreamSubscription<ProcessSignal>> signalSubs = [];
+
+  Future<void> shutdownAll() async {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    for (final sub in signalSubs) {
+      await sub.cancel();
+    }
+    await stdioTransport?.stop();
+    await httpServer?.close(force: true);
+    await automationManager?.shutdown();
+    swarmManager.dispose();
+    orchestrator.dispose();
+    agentManager.dispose();
+    await agentManager.shutdown();
+    await storage.close();
+  }
+
+  void attachSignals(VoidCallbackOrFuture onSignal) {
+    signalSubs.add(
+      ProcessSignal.sigint.watch().listen((_) => onSignal()),
+    );
+    if (!Platform.isWindows) {
+      signalSubs.add(
+        ProcessSignal.sigterm.watch().listen((_) => onSignal()),
+      );
+    }
+  }
+
+  if (options.runAsWebSocket) {
+    final activeClients = <AcpWebSocketClient>{};
     final wsHandler = webSocketHandler((webSocket) {
-      AcpWebSocketClient(
+      final client = AcpWebSocketClient(
         server: acpServer,
         channel: webSocket,
         clientId: 'ws_${DateTime.now().millisecondsSinceEpoch}',
       );
+      activeClients.add(client);
+      unawaited(
+        webSocket.sink.done.whenComplete(() => activeClients.remove(client)),
+      );
     });
 
-    final server = await shelf_io.serve(wsHandler, '127.0.0.1', wsPort);
-    stderr.writeln('Ghost ACP WebSocket server running at ws://127.0.0.1:${server.port}');
-    await Completer<void>().future; // keep alive
+    httpServer = await shelf_io.serve(wsHandler, '127.0.0.1', options.wsPort);
+    stderr.writeln(
+      'Ghost ACP WebSocket server running at ws://127.0.0.1:${httpServer.port}',
+    );
+
+    final exitCompleter = Completer<void>();
+    attachSignals(() async {
+      for (final client in activeClients.toList()) {
+        client.dispose();
+      }
+      await shutdownAll();
+      if (!exitCompleter.isCompleted) {
+        exitCompleter.complete();
+      }
+    });
+
+    await exitCompleter.future;
+    exit(0);
   } else {
-    // Run STDIO transport
-    final stdioTransport = AcpStdioTransport(server: acpServer);
+    stdioTransport = AcpStdioTransport(server: acpServer);
     stdioTransport.start();
 
-    // Keep process alive until stdin closes
-    ProcessSignal.sigint.watch().listen((_) async {
-      await stdioTransport.stop();
-      await agentManager.shutdown();
+    attachSignals(() async {
+      await shutdownAll();
       exit(0);
     });
 
     await stdioTransport.done;
-    await agentManager.shutdown();
+    await shutdownAll();
     exit(0);
   }
 }
+
+typedef VoidCallbackOrFuture = Future<void> Function();

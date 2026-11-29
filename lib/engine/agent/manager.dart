@@ -28,8 +28,8 @@ import 'memory_system.dart';
 import '../models/provider.dart';
 import '../tasks/task.dart';
 import '../tasks/task_manager.dart';
-import '../infra/env.dart';
 import '../system1/system1_service.dart';
+import '../workspace/workspace_manager.dart';
 
 final _log = Logger('Ghost.AgentManager');
 
@@ -80,6 +80,7 @@ class AgentManager {
       rag: ragMemoryEngine,
       ontology: ontologyStoreService,
     );
+    workspaceManager = WorkspaceManager(stateDir: stateDir);
   }
 
   GhostConfig config;
@@ -112,6 +113,7 @@ class AgentManager {
   late final RAGMemoryEngine ragMemoryEngine;
   late final OntologyStoreService ontologyStoreService;
   late final MemorySystem memorySystem;
+  late final WorkspaceManager workspaceManager;
   final ActiveRunTracker activeRunTracker = ActiveRunTracker();
   final Map<String, Agent> _customAgents = {};
   final Map<String, ScheduledTask> _cronTasks = {};
@@ -670,10 +672,7 @@ class AgentManager {
       defaultDesignSystemContent = ds?.content ?? '';
     }
 
-    final wsDir = config.agent.workspace;
-    final resolvedWs = (wsDir == null || wsDir.isEmpty || wsDir == '.')
-        ? Env.defaultWorkspaceDir
-        : wsDir;
+    final resolvedWs = workspaceManager.resolveActiveWorkspacePath(config);
     final allInstalledSlugs =
         (await skillManager.loadSkills()).map((s) => s.slug).toList();
     defaultAgent.workspaceDir = resolvedWs;
@@ -746,6 +745,54 @@ class AgentManager {
     }
     await syncOntologySkillsAndPermissions();
     _log.info('Updated config, providers, and system prompts for all agents');
+  }
+
+  /// Lightweight workspace switch that updates [workspaceDir] and rebuilds
+  /// system prompts for default and custom agents without reinitializing LLM
+  /// providers or ObjectBox stores.
+  Future<void> updateActiveWorkspace(
+    GhostConfig newConfig, {
+    String? resolvedWorkspacePath,
+  }) async {
+    config = newConfig;
+    final resolvedWs = resolvedWorkspacePath ??
+        workspaceManager.resolveActiveWorkspacePath(config);
+
+    workspaceDir = resolvedWs;
+    defaultAgent.workspaceDir = resolvedWs;
+
+    String defaultDesignSystemContent = '';
+    if (config.agent.designSystem.isNotEmpty) {
+      final ds = await designSystemManager.getDesignSystem(config.agent.designSystem);
+      defaultDesignSystemContent = ds?.content ?? '';
+    }
+    defaultAgent.systemPrompt = config.buildSystemPrompt(
+      workspaceDir: resolvedWs,
+      designSystemContent: defaultDesignSystemContent,
+    );
+
+    for (final agentConfig in config.customAgents) {
+      final agent = _customAgents[agentConfig.id];
+      if (agent == null) continue;
+      String dsContent = '';
+      if (agentConfig.designSystem.isNotEmpty) {
+        final ds = await designSystemManager.getDesignSystem(agentConfig.designSystem);
+        dsContent = ds?.content ?? '';
+      }
+      final finalPrompt = config.buildSystemPrompt(
+        workspaceDir: resolvedWs,
+        designSystemContent: dsContent,
+      );
+      agent.workspaceDir = resolvedWs;
+      agent.systemPrompt = agentConfig.systemPrompt.isNotEmpty
+          ? '${agentConfig.systemPrompt}\n\n$finalPrompt'
+          : finalPrompt;
+    }
+
+    if (config.memory.ragEnabled && config.memory.workspaceRagEnabled) {
+      unawaited(ragMemoryEngine.syncWorkspaceRag(workspaceDir));
+    }
+    _log.info('Switched active workspace to: $workspaceDir');
   }
   
   /// Persist custom agents to secure storage and ghost.json
@@ -1044,18 +1091,33 @@ class AgentManager {
     onSessionRenamed?.call(session.id, trimmed);
   }
 
-  /// Clears the specified memory type.
-  Future<void> clearMemory(String type) async {
+  /// Clears the specified memory type and returns a summary map.
+  Future<Map<String, dynamic>> clearMemory(String type) async {
     if (type == 'standard') {
       await memoryEngine.clear();
+      return {'type': 'standard'};
     } else if (type == 'rag') {
       await ragMemoryEngine.clear();
+      return {'type': 'rag'};
     } else if (type == 'ontology') {
+      final beforeStats = ontologyStoreService.getStats();
+      final beforePersonalNodes =
+          ontologyStoreService.listNodes(category: 'personal').length;
       await ontologyStoreService.clear(reseedDefaults: true);
-      await ontologyStoreService.syncUserProfile(config.user);
       await syncOntologySkillsAndPermissions();
+      final afterStats = ontologyStoreService.getStats();
+      return {
+        'type': 'ontology',
+        'clearedPersonalEdges': beforeStats.personalEdgeCount,
+        'clearedPersonalNodes': beforePersonalNodes,
+        'remainingGovernanceEdges': afterStats.governanceEdgeCount,
+        'remainingRelations': afterStats.relationCount,
+        'remainingNodes': afterStats.nodeCount,
+        'remainingEdges': afterStats.edgeCount,
+      };
     } else {
       _log.warning('Unknown memory type to clear: $type');
+      return {'type': type};
     }
   }
 

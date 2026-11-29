@@ -8,14 +8,25 @@ class FolderItem extends StatefulWidget {
     required this.agentName,
     required this.isCollapsed,
     required this.onToggle,
-    required this.onDelete,
     required this.children,
+    this.agentKey,
+    this.onNewChat,
+    this.onDelete,
+    this.isDefaultAgent = false,
+    this.isHighlighted = false,
+    this.sessionCount = 0,
   });
+
   final String agentName;
+  final String? agentKey;
   final bool isCollapsed;
   final VoidCallback onToggle;
-  final VoidCallback onDelete;
+  final VoidCallback? onNewChat;
+  final VoidCallback? onDelete;
   final List<Widget> children;
+  final bool isDefaultAgent;
+  final bool isHighlighted;
+  final int sessionCount;
 
   @override
   State<FolderItem> createState() => _FolderItemState();
@@ -23,89 +34,190 @@ class FolderItem extends StatefulWidget {
 
 class _FolderItemState extends State<FolderItem> {
   bool _isHovered = false;
+  bool _newChatHovered = false;
+  bool _deleteHovered = false;
 
   @override
   Widget build(BuildContext context) {
-    final highlight = _isHovered || !widget.isCollapsed;
+    final highlight = widget.isHighlighted || _isHovered;
+    final keySlug = widget.agentKey ?? widget.agentName;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Folder Header
+        // Monolith Agent Tree Header
         MouseRegion(
           onEnter: (_) => setState(() => _isHovered = true),
-          onExit: (_) => setState(() => _isHovered = false),
-          child: InkWell(
-            onTap: widget.onToggle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppConstants.sidebarPaddingHorizontal,
-                vertical: 12,
-              ),
-              child: Row(
+          onExit: (_) => setState(() {
+            _isHovered = false;
+            _newChatHovered = false;
+            _deleteHovered = false;
+          }),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: ValueKey('agent_toggle_$keySlug'),
+              onTap: widget.onToggle,
+              splashColor: AppColors.primary.withValues(alpha: 0.08),
+              highlightColor: Colors.transparent,
+              child: Stack(
                 children: [
-                  Icon(
-                    widget.isCollapsed
-                        ? Icons.folder_outlined
-                        : Icons.folder_open_outlined,
-                    size: 16,
-                    color: highlight ? AppColors.white : AppColors.textDim,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.agentName,
-                      style: TextStyle(
-                        color: highlight ? AppColors.white : AppColors.textDim,
-                        fontSize: AppConstants.fontSizeSidebarLabel,
-                        fontWeight: FontWeight.bold,
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppConstants.sidebarPaddingHorizontal - 2,
+                      8,
+                      AppConstants.sidebarPaddingHorizontal - 4,
+                      8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: highlight ? AppColors.surface : Colors.transparent,
+                      borderRadius: BorderRadius.circular(
+                        AppConstants.buttonBorderRadius,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                  // Delete Folder Button
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, size: 14),
-                    style:
-                        IconButton.styleFrom(
-                          foregroundColor: AppColors.white,
-                          padding: EdgeInsets.zero,
-                          minimumSize: const Size(24, 24),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          overlayColor: Colors.transparent,
-                        ).copyWith(
-                          foregroundColor:
-                              WidgetStateProperty.resolveWith<Color?>((states) {
-                                if (states.contains(WidgetState.hovered)) {
-                                  return AppColors.error;
-                                }
-                                return AppColors.white;
-                              }),
+                    child: Row(
+                      children: [
+                        Icon(
+                          widget.isCollapsed
+                              ? Icons.keyboard_arrow_right
+                              : Icons.keyboard_arrow_down,
+                          size: 14,
+                          color: widget.isHighlighted
+                              ? AppColors.primary
+                              : AppColors.textDim,
                         ),
-                    constraints: const BoxConstraints(
-                      minWidth: 24,
-                      minHeight: 24,
+                        const SizedBox(width: 4),
+                        Icon(
+                          widget.isDefaultAgent
+                              ? Icons.smart_toy_outlined
+                              : Icons.hub_outlined,
+                          size: 14,
+                          color: widget.isHighlighted
+                              ? AppColors.primary
+                              : (_isHovered
+                                  ? AppColors.white
+                                  : AppColors.textDim),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  widget.agentName,
+                                  style: TextStyle(
+                                    color: widget.isHighlighted
+                                        ? AppColors.primary
+                                        : (_isHovered
+                                            ? AppColors.white
+                                            : AppColors.textDim),
+                                    fontSize: AppConstants.fontSizeSidebarLabel,
+                                    fontWeight: widget.isHighlighted
+                                        ? FontWeight.w900
+                                        : FontWeight.w600,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (widget.isDefaultAgent) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: AppColors.border,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'workspaces.default_tag'.tr().toUpperCase(),
+                                    style: const TextStyle(
+                                      color: AppColors.textDim,
+                                      fontSize: 8,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (widget.onNewChat != null) ...[
+                          const SizedBox(width: 4),
+                          MouseRegion(
+                            onEnter: (_) =>
+                                setState(() => _newChatHovered = true),
+                            onExit: (_) =>
+                                setState(() => _newChatHovered = false),
+                            child: IconButton(
+                              key: ValueKey('agent_new_chat_$keySlug'),
+                              icon: const Icon(Icons.add, size: 14),
+                              color: _newChatHovered
+                                  ? AppColors.primary
+                                  : AppColors.textDim,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 20,
+                                minHeight: 20,
+                              ),
+                              tooltip: 'sidebar.new_chat_with_agent'.tr(),
+                              onPressed: widget.onNewChat,
+                            ),
+                          ),
+                        ],
+                        if (widget.onDelete != null &&
+                            widget.sessionCount > 0) ...[
+                          MouseRegion(
+                            onEnter: (_) =>
+                                setState(() => _deleteHovered = true),
+                            onExit: (_) =>
+                                setState(() => _deleteHovered = false),
+                            child: IconButton(
+                              key: ValueKey('agent_delete_folder_$keySlug'),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 13,
+                              ),
+                              color: _deleteHovered
+                                  ? AppColors.error
+                                  : AppColors.textDim,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 20,
+                                minHeight: 20,
+                              ),
+                              tooltip: 'sidebar.delete_folder_tooltip'.tr(),
+                              onPressed: widget.onDelete,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    tooltip: 'sidebar.delete_folder_tooltip'.tr(),
-                    onPressed: widget.onDelete,
                   ),
-                  Icon(
-                    widget.isCollapsed
-                        ? Icons.keyboard_arrow_right
-                        : Icons.keyboard_arrow_down,
-                    size: 16,
-                    color: highlight ? AppColors.white : AppColors.textDim,
-                  ),
+                  if (widget.isHighlighted)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      child: Container(width: 2, color: AppColors.primary),
+                    ),
                 ],
               ),
             ),
           ),
         ),
         // Folder content (Sessions)
-        if (!widget.isCollapsed)
+        if (!widget.isCollapsed && widget.children.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(left: 8.0),
-            child: Column(children: widget.children),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: widget.children,
+            ),
           ),
       ],
     );

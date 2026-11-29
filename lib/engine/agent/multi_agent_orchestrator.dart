@@ -28,6 +28,7 @@ class MultiAgentOrchestrator {
     required String parentSessionId,
     String? model,
     String? providerHint,
+    String? workspaceDirOverride,
     void Function(String activity)? onActivityUpdate,
   }) async {
     final specs = <({
@@ -115,6 +116,7 @@ class MultiAgentOrchestrator {
             content: prompt,
             model: model,
             providerHint: providerHint,
+            workspaceDirOverride: workspaceDirOverride,
             onActivityUpdate: (act) {
               agentManager.activeRunTracker.updateActivity(runId, act);
             },

@@ -43,7 +43,7 @@ On first launch, the interactive **Setup Wizard** guides you through configurati
 Ghost uses **ObjectBox (`5.3.2`)** locally for both semantic RAG (`objectbox_rag`) and the structured Ontology Knowledge Graph (`objectbox_ontology`).
 
 1. **Native Libraries**: Ensure the ObjectBox C library is installed for your OS (see Step 2 above).
-2. **RAG & Local Embedding Requirement**: Under **Settings → Toolbox → Memory**, select an embedding provider/model and click Test & Enable. To protect local privacy, **Workspace RAG** (automatically indexing `.txt`, `.md`, `.json`, and `.pdf` files placed inside `<workspace>/rag/`) requires a local embedding provider such as **Ollama** or **LM Studio**.
+2. **RAG & Local Embedding Requirement**: Under **Settings → Toolbox → Memory**, select an embedding provider/model and click Test & Enable. To protect local privacy, **Workspace RAG** (automatically indexing `.txt`, `.md`, `.json`, and `.pdf` files placed inside `<workspace>/rag/`, isolated per registered project `workspacePath`) requires a local embedding provider such as **Ollama** or **LM Studio**.
 3. **Ontology & Knowledge Graph**: Enabled by default under **Settings → Toolbox → Memory → Ontology**. Includes T-Box/A-Box persistence, multi-hop inference, and System-1-gated post-turn fact extraction (see **[Ontology & Knowledge Graph Guide](../ONTOLOGY_EN.md)**).
 
 ---
@@ -63,15 +63,18 @@ Ghost includes a local non-autoregressive decision middleware powered by ModernB
 
 ## 🤖 Running the Headless ACP CLI (`bin/ghost_acp.dart`)
 
-Ghost can also run headlessly (without Flutter UI) as an **Agent Client Protocol (ACP)** server for Google Antigravity CLI (`agy`), Zed, or Dev Containers:
+Ghost can also run headlessly (without Flutter UI) as an **Agent Client Protocol (ACP)** server for Google Antigravity CLI (`agy`), Zed, or Dev Containers. By default it shares `~/.ghost/ghost.json` with the desktop app (or pass `--isolated` / `--state-dir` for project-local state):
 ```bash
-# STDIO mode
+# STDIO mode (shared ~/.ghost state)
 dart bin/ghost_acp.dart --workspace /path/to/project
+
+# Isolated project-local state (<workspace>/.ghost)
+dart bin/ghost_acp.dart --workspace /path/to/project --isolated
 
 # WebSocket mode
 dart bin/ghost_acp.dart --ws --port 3001 --workspace /path/to/project
 ```
-See **[Google Antigravity & ACP Guide](../ANTIGRAVITY_ACP_EN.md)** for full configuration details.
+Release builds also compile the standalone `ghost_acp` (`ghost_acp.exe` on Windows) CLI binary directly into `ghost-releases/<platform>/`. See **[Google Antigravity & ACP Guide](../ANTIGRAVITY_ACP_EN.md)** for full configuration and multi-provider environment variable details.
 
 ---
 
@@ -90,7 +93,7 @@ To compile a standalone release bundle for your current OS (including bundled na
 
 ### Multi-Platform CI/CD via GitHub Actions
 Because Flutter Desktop requires native platform toolchains (MSVC on Windows, Xcode on macOS, Clang/GTK3 on Linux), Ghost includes an automated workflow in [`.github/workflows/build-releases.yml`](../../.github/workflows/build-releases.yml):
-- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.3.0 && git push origin v0.3.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
+- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.4.0 && git push origin v0.4.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
 - **Manual Trigger**: Run the workflow anytime under the **Actions** tab on GitHub via **Run workflow**.
 
 ---

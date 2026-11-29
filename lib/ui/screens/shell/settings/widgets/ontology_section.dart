@@ -30,7 +30,7 @@ class OntologySection extends ConsumerStatefulWidget {
   final bool ontologyAutoExtract;
   final ValueChanged<bool> onToggleEnabled;
   final ValueChanged<bool> onToggleAutoExtract;
-  final Future<void> Function() onClearOntology;
+  final Future<bool> Function() onClearOntology;
 
   @override
   ConsumerState<OntologySection> createState() => _OntologySectionState();
@@ -43,6 +43,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
   OntologyExplorerDisplayMode _displayMode = OntologyExplorerDisplayMode.list;
   String _searchQuery = '';
   bool _loadingList = false;
+  int _loadSeq = 0;
   OntologyListResponseDto _listData = const OntologyListResponseDto();
 
   final TextEditingController _inspectorController = TextEditingController();
@@ -76,9 +77,24 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
     _gatewaySub = client.messages.listen((msg) {
       final method = msg['method'];
       if (method == 'ontology.changed' || method == 'skills.changed') {
-        if (mounted && widget.ontologyEnabled) {
-          _loadOntologyData();
+        if (!mounted || !widget.ontologyEnabled) return;
+        final params = msg['params'];
+        final wasCleared =
+            method == 'ontology.changed' &&
+            params is Map &&
+            params['cleared'] == true;
+        if (wasCleared) {
+          setState(() {
+            _queryResult = null;
+            _inspectorController.clear();
+            _searchQuery = '';
+            if (_filter == OntologyExplorerFilter.all) {
+              _filter = OntologyExplorerFilter.personal;
+              _lastAboxFilter = OntologyExplorerFilter.personal;
+            }
+          });
         }
+        _loadOntologyData();
       }
     });
   }
@@ -107,6 +123,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
     final status = ref.read(connectionStatusProvider).value;
     if (status != ConnectionStatus.authenticated) return;
 
+    final seq = ++_loadSeq;
     setState(() => _loadingList = true);
     try {
       final limit =
@@ -116,13 +133,13 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
             query: _searchQuery,
             limit: limit,
           );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _listData = data;
         _loadingList = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() => _loadingList = false);
     }
   }
@@ -559,14 +576,18 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
               ElevatedButton.icon(
                 onPressed: widget.ontologyEnabled
                     ? () async {
-                        await widget.onClearOntology();
-                        if (mounted) {
-                          await _loadOntologyData();
-                          if (_queryResult != null &&
-                              _inspectorController.text.trim().isNotEmpty) {
-                            await _runQuery(_inspectorController.text);
+                        final cleared = await widget.onClearOntology();
+                        if (!mounted || !cleared) return;
+                        setState(() {
+                          _queryResult = null;
+                          _inspectorController.clear();
+                          _searchQuery = '';
+                          if (_filter == OntologyExplorerFilter.all) {
+                            _filter = OntologyExplorerFilter.personal;
+                            _lastAboxFilter = OntologyExplorerFilter.personal;
                           }
-                        }
+                        });
+                        await _loadOntologyData();
                       }
                     : null,
                 icon: const Icon(Icons.delete_forever, size: 18),
@@ -697,6 +718,12 @@ class _OntologyStatsGrid extends StatelessWidget {
       _KpiCard(
         label: 'settings.memory.ontology_stats_edges'.tr(),
         value: '${stats.edges}',
+        sublabel: 'settings.memory.ontology_stats_edges_breakdown'.tr(
+          namedArgs: {
+            'personal': '${stats.personalEdges}',
+            'governance': '${stats.governanceEdges}',
+          },
+        ),
         icon: Icons.compare_arrows,
       ),
       _KpiCard(

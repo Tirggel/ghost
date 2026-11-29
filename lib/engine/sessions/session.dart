@@ -1,5 +1,6 @@
 // Ghost — Session data model.
 
+import '../agent/skill_hitl_approval.dart';
 import '../models/message.dart';
 
 /// Session type.
@@ -17,12 +18,16 @@ class Session {
     this.type = SessionType.main,
     this.model,
     this.provider,
+    this.workspaceId,
+    this.workspaceName,
     this.title,
     this.isTitleManual = false,
+    Map<String, SessionSkillApproval>? approvedHitlSkills,
     List<Message>? history,
     DateTime? createdAt,
     DateTime? lastActiveAt,
-  })  : history = history ?? [],
+  })  : approvedHitlSkills = approvedHitlSkills ?? {},
+        history = history ?? [],
         createdAt = createdAt ?? DateTime.now(),
         lastActiveAt = lastActiveAt ?? DateTime.now();
 
@@ -36,8 +41,11 @@ class Session {
       groupId: json['groupId'] as String?,
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      workspaceId: json['workspaceId'] as String?,
+      workspaceName: json['workspaceName'] as String?,
       title: json['title'] as String?,
       isTitleManual: json['isTitleManual'] as bool? ?? false,
+      approvedHitlSkills: _parseApprovedSkills(json['approvedHitlSkills']),
       type: SessionType.values.firstWhere(
         (t) => t.name == (json['type'] as String?),
         orElse: () => SessionType.main,
@@ -63,8 +71,11 @@ class Session {
   final String? groupId;
   String? model;
   String? provider;
+  String? workspaceId;
+  String? workspaceName;
   String? title;
   bool isTitleManual;
+  final Map<String, SessionSkillApproval> approvedHitlSkills;
   final SessionType type;
   final List<Message> history;
   final DateTime createdAt;
@@ -95,8 +106,14 @@ class Session {
         if (groupId != null) 'groupId': groupId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (workspaceId != null) 'workspaceId': workspaceId,
+        if (workspaceName != null) 'workspaceName': workspaceName,
         if (title != null) 'title': title,
         if (isTitleManual) 'isTitleManual': true,
+        if (approvedHitlSkills.isNotEmpty)
+          'approvedHitlSkills': approvedHitlSkills.values
+              .map((a) => a.toJson())
+              .toList(),
         'type': type.name,
         'history': history.map((m) => m.toJson()).toList(),
         'createdAt': createdAt.toIso8601String(),
@@ -114,8 +131,14 @@ class Session {
         'peerId': peerId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (workspaceId != null) 'workspaceId': workspaceId,
+        if (workspaceName != null) 'workspaceName': workspaceName,
         if (title != null) 'title': title,
         if (isTitleManual) 'isTitleManual': true,
+        if (approvedHitlSkills.isNotEmpty)
+          'approvedHitlSkills': approvedHitlSkills.values
+              .map((a) => a.toUiSummaryJson())
+              .toList(),
         'type': type.name,
         'messageCount': history.where((m) => m.isVisible).length,
         'lastActiveAt': lastActiveAt.toIso8601String(),
@@ -148,5 +171,21 @@ class Session {
       }
     }
     return total;
+  }
+
+  static Map<String, SessionSkillApproval> _parseApprovedSkills(dynamic raw) {
+    final result = <String, SessionSkillApproval>{};
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final approval =
+              SessionSkillApproval.fromJson(item.cast<String, dynamic>());
+          if (approval.skillSlug.isNotEmpty) {
+            result[approval.skillSlug] = approval;
+          }
+        }
+      }
+    }
+    return result;
   }
 }

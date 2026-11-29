@@ -308,7 +308,7 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
     }
   }
 
-  Future<void> _clearMemory(
+  Future<bool> _clearMemory(
     String type,
     String titleKey,
     String contentKey,
@@ -323,15 +323,32 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
 
     if (confirm == true) {
       try {
-        await ref.read(gatewayClientProvider).call('config.clearMemory', {
-          'type': type,
-        });
+        final res = await ref
+            .read(gatewayClientProvider)
+            .call('config.clearMemory', {'type': type});
         if (mounted) {
-          AppSnackBar.showSuccess(
-            context,
-            'settings.memory.clear_success'.tr(),
-          );
+          if (type == 'ontology' && res is Map) {
+            final clearedEdges =
+                (res['clearedPersonalEdges'] as num?)?.toInt() ?? 0;
+            final remainingGov =
+                (res['remainingGovernanceEdges'] as num?)?.toInt() ?? 0;
+            AppSnackBar.showSuccess(
+              context,
+              'settings.memory.ontology_reset_success_summary'.tr(
+                namedArgs: {
+                  'cleared': '$clearedEdges',
+                  'governance': '$remainingGov',
+                },
+              ),
+            );
+          } else {
+            AppSnackBar.showSuccess(
+              context,
+              'settings.memory.clear_success'.tr(),
+            );
+          }
         }
+        return true;
       } catch (e) {
         if (mounted) {
           showAppErrorDialog(
@@ -341,8 +358,10 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
             ),
           );
         }
+        return false;
       }
     }
+    return false;
   }
 
   @override

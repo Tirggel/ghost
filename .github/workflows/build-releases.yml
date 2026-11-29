@@ -39,8 +39,24 @@ jobs:
       - name: Install Dart/Flutter Dependencies
         run: flutter pub get
 
+      - name: Verify Headless ACP CLI (Analyze & Test)
+        run: |
+          dart analyze bin/ghost_acp.dart lib/engine/acp/
+          dart test test/acp/
+
       - name: Build Flutter Linux Release
         run: flutter build linux --release
+
+      - name: Compile Standalone ghost_acp Binary (Linux)
+        run: |
+          mkdir -p ghost-releases/linux/scripts
+          dart build cli --target=bin/ghost_acp.dart -o build/cli/linux_x64
+          cp build/cli/linux_x64/bundle/bin/ghost_acp ghost-releases/linux/ghost_acp
+          if [ -d build/cli/linux_x64/bundle/lib ]; then
+            mkdir -p ghost-releases/linux/lib
+            cp -r build/cli/linux_x64/bundle/lib/* ghost-releases/linux/lib/ 2>/dev/null || true
+          fi
+          chmod +x ghost-releases/linux/ghost_acp
 
       - name: Package Linux Release Archive
         run: |
@@ -87,6 +103,16 @@ jobs:
       - name: Build Flutter Windows Release
         run: flutter build windows --release
 
+      - name: Compile Standalone ghost_acp.exe Binary (Windows)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "ghost-releases/windows/scripts" | Out-Null
+          dart build cli --target=bin/ghost_acp.dart -o build/cli/windows_x64
+          Copy-Item -Path "build/cli/windows_x64/bundle/bin/ghost_acp.exe" -Destination "ghost-releases/windows/ghost_acp.exe" -Force
+          if (Test-Path "build/cli/windows_x64/bundle/lib") {
+            Copy-Item -Path "build/cli/windows_x64/bundle/lib/*" -Destination "ghost-releases/windows/" -Recurse -Force
+          }
+
       - name: Package Windows Release Archive
         shell: pwsh
         run: |
@@ -131,6 +157,17 @@ jobs:
 
       - name: Build Flutter macOS Release
         run: flutter build macos --release
+
+      - name: Compile Standalone ghost_acp Binary (macOS)
+        run: |
+          mkdir -p ghost-releases/mac/scripts
+          dart build cli --target=bin/ghost_acp.dart -o build/cli/macos
+          cp build/cli/macos/bundle/bin/ghost_acp ghost-releases/mac/ghost_acp
+          if [ -d build/cli/macos/bundle/lib ]; then
+            mkdir -p ghost-releases/mac/lib
+            cp -r build/cli/macos/bundle/lib/* ghost-releases/mac/lib/ 2>/dev/null || true
+          fi
+          chmod +x ghost-releases/mac/ghost_acp
 
       - name: Package macOS Release Archive
         run: |

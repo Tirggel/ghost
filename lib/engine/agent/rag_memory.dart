@@ -78,7 +78,11 @@ class RAGMemoryEngine {
     if (_initialized) return;
 
     try {
-      _store = await openStore(directory: '$stateDir/objectbox_rag');
+      final dbDir = Directory('$stateDir/objectbox_rag');
+      if (!await dbDir.exists()) {
+        await dbDir.create(recursive: true);
+      }
+      _store = await openStore(directory: dbDir.path);
       _box = _store!.box<RAGChunk>();
       _initialized = true;
       _log.info('RAG Memory initialized at $stateDir/objectbox_rag');
@@ -147,7 +151,12 @@ class RAGMemoryEngine {
   }
 
   /// Query the vector store.
-  Future<List<String>> query(String queryText, {String? category, AIModelProvider? testProvider}) async {
+  Future<List<String>> query(
+    String queryText, {
+    String? category,
+    String? workspacePath,
+    AIModelProvider? testProvider,
+  }) async {
     final provider = testProvider ?? await _getEmbeddingProvider();
     if (provider == null || _box == null) return [];
 
@@ -159,10 +168,22 @@ class RAGMemoryEngine {
       );
       
       final queryBoxResult = _box!.getAll();
+      final canonicalWs = (workspacePath != null && workspacePath.trim().isNotEmpty)
+          ? p.canonicalize(workspacePath.trim())
+          : null;
       
       final candidates = queryBoxResult.where((c) {
-        if (category == null) return true;
-        return c.metadata['category'] == category;
+        final meta = c.metadata;
+        if (category != null && meta['category'] != category) {
+          return false;
+        }
+        if (canonicalWs != null && meta['source'] == 'workspace_rag') {
+          final chunkWs = meta['workspacePath'] as String?;
+          if (chunkWs != null && chunkWs.isNotEmpty) {
+            return p.canonicalize(chunkWs) == canonicalWs;
+          }
+        }
+        return true;
       }).toList();
 
       if (candidates.isEmpty) return [];
@@ -301,11 +322,12 @@ class RAGMemoryEngine {
     }
 
     _syncing = true;
+    final canonicalWorkspace = p.canonicalize(workspacePath);
     try {
-      final ragDir = Directory(p.join(workspacePath, 'rag'));
+      final ragDir = Directory(p.join(canonicalWorkspace, 'rag'));
       if (!await ragDir.exists()) {
         _log.info('RAG directory does not exist in workspace: ${ragDir.path}');
-        _cleanAllWorkspaceRagChunks();
+        _cleanWorkspaceRagChunksForWorkspace(canonicalWorkspace);
         return;
       }
 
@@ -340,11 +362,14 @@ class RAGMemoryEngine {
         }
       }
 
-      // Get all existing chunks for "workspace_rag" source
+      // Get existing chunks for "workspace_rag" belonging to this workspace
       final allChunks = _box!.getAll();
       final workspaceChunks = allChunks.where((c) {
         try {
-          return c.metadata['source'] == 'workspace_rag';
+          final meta = c.metadata;
+          if (meta['source'] != 'workspace_rag') return false;
+          final chunkWs = meta['workspacePath'] as String?;
+          return chunkWs == null || p.canonicalize(chunkWs) == canonicalWorkspace;
         } catch (_) {
           return false;
         }
@@ -392,10 +417,13 @@ class RAGMemoryEngine {
       // Sort files by size ascending (Shortest Job First)
       filesToIndex.sort((a, b) => (a['size'] as int).compareTo(b['size'] as int));
 
-      // 1. Delete removed files
+      // 1. Delete removed files (scoped to this workspace)
       if (filesToDelete.isNotEmpty) {
         _log.info('Deleting chunks for removed files: $filesToDelete');
-        _cleanDeletedWorkspaceRagChunks(filesToDelete);
+        _cleanDeletedWorkspaceRagChunks(
+          filesToDelete,
+          workspacePath: canonicalWorkspace,
+        );
       }
 
       // 2. Index new/modified files (smallest first)
@@ -423,6 +451,7 @@ class RAGMemoryEngine {
               text: chunkText,
               metadataJson: jsonEncode({
                 'source': 'workspace_rag',
+                'workspacePath': canonicalWorkspace,
                 'filePath': filePath,
                 'modifiedTime': mTime,
               }),
@@ -491,7 +520,7 @@ class RAGMemoryEngine {
     }
   }
 
-  void _cleanDeletedWorkspaceRagChunks(Set<String> filesToDelete) {
+  void _cleanWorkspaceRagChunksForWorkspace(String canonicalWorkspace) {
     if (_box == null) return;
     final allChunks = _box!.getAll();
     final toDelete = <int>[];
@@ -499,6 +528,40 @@ class RAGMemoryEngine {
       try {
         final meta = chunk.metadata;
         if (meta['source'] == 'workspace_rag') {
+          final chunkWs = meta['workspacePath'] as String?;
+          if (chunkWs == null || p.canonicalize(chunkWs) == canonicalWorkspace) {
+            toDelete.add(chunk.obxId);
+          }
+        }
+      } catch (_) {}
+    }
+    if (toDelete.isNotEmpty) {
+      _box!.removeMany(toDelete);
+      _log.info(
+        'Removed ${toDelete.length} workspace RAG chunks for $canonicalWorkspace',
+      );
+    }
+  }
+
+  void _cleanDeletedWorkspaceRagChunks(
+    Set<String> filesToDelete, {
+    String? workspacePath,
+  }) {
+    if (_box == null) return;
+    final canonicalWs =
+        workspacePath != null ? p.canonicalize(workspacePath) : null;
+    final allChunks = _box!.getAll();
+    final toDelete = <int>[];
+    for (final chunk in allChunks) {
+      try {
+        final meta = chunk.metadata;
+        if (meta['source'] == 'workspace_rag') {
+          final chunkWs = meta['workspacePath'] as String?;
+          if (canonicalWs != null &&
+              chunkWs != null &&
+              p.canonicalize(chunkWs) != canonicalWs) {
+            continue;
+          }
           final filePath = meta['filePath'] as String?;
           if (filePath == null || filesToDelete.contains(filePath)) {
             toDelete.add(chunk.obxId);

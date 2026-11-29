@@ -177,7 +177,8 @@ class AntigravityToolExpositionService {
           return {'output': 'RAG Engine not available', 'isError': true};
         }
         final query = arguments['query'] as String? ?? '';
-        final results = await ragEngine!.query(query);
+        final results =
+            await ragEngine!.query(query, workspacePath: workspaceDir);
         return {
           'output': results.isEmpty
               ? 'No relevant workspace snippets found.'

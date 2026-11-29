@@ -53,7 +53,13 @@ class MemorySystem {
         unawaited(rag.syncWorkspaceRag(workspaceDir));
       }
       // RAG must always use its own configured embedding provider, not the chat provider.
-      results.addAll(await rag.query(text, category: category));
+      results.addAll(
+        await rag.query(
+          text,
+          category: category,
+          workspacePath: workspaceDir,
+        ),
+      );
     }
     return results;
   }

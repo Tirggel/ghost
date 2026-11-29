@@ -119,3 +119,15 @@ All Flutter UI work must adhere strictly to **Ghost Minimalist Noir ("The Monoli
 - **Geometry & Motion**: Sharp rectangular buttons (`AppConstants.buttonBorderRadius = 0.0`), subtle borders (`0.5px`–`1px` `AppColors.border`), 150ms tonal transitions without bouncy curves.
 - **Typography (`Inter`)**: `fontSizeDisplay = 28.0`, `fontSizeHeading = 22.0`, `fontSizeTitle = 16.0`, `fontSizeSubhead = 14.0`, `fontSizeBody/Small/Caption = 13.0`, `fontSizeSidebarLabel = 12.0`, `fontSizeLabelTiny = 11.0` (uppercase, `FontWeight.w900`).
 - **Reuse Shared Widgets**: Always prefer `AppSectionLabel`, `AppFormLabel`, `AppFormField`, `AppInputDecoration`, `AppSaveButton`, `AppActionButton`, `AppUnifiedPicker`, and `AppHoverCard` from `lib/ui/widgets/app_styles.dart` instead of ad-hoc styling.
+
+---
+
+## 9. Multi-Workspace / Code Projects (`WorkspaceManager`)
+
+- **Models & Persistence**: `WorkspaceProject` and `WorkspacesConfig` (`lib/engine/config/config.dart`, mirrored in `lib/core/models/config_models.dart`) persist `activeWorkspaceId` and registered `projects` in `ghost.json` under `workspaces`, while keeping `Env.defaultWorkspaceDir` (`~/.ghost/workspace`) as the immutable `'default'` fallback.
+- **Pure-Dart Engine & RPCs**: `WorkspaceManager` (`lib/engine/workspace/workspace_manager.dart`) handles project registration, creation (with optional `git init` via argument-list `Process.run(..., runInShell: false)`), fast `.git/HEAD` branch inspection, system/credential path blocking, and non-destructive list removal (`removeProject` never deletes disk files). Exposed over JSON-RPC via `WorkspaceRouter` (`lib/engine/gateway/workspace_router.dart`: `workspace.list`, `workspace.add`, `workspace.create`, `workspace.select`, `workspace.remove`).
+- **Per-Turn Scoping & Symlink-Hardened Sandbox**:
+  - `Agent.processMessage` (`lib/engine/agent/agent.dart`) accepts `workspaceDirOverride` so `AgentRouter` resolves `workspaceId` (or validates trusted `workspaceDir` overrides) per turn without mutating shared agent state across concurrent sessions.
+  - `FileSystemTools.resolveSafePath` (`lib/engine/tools/fs.dart`) resolves symlinks via `resolveSymbolicLinksSync()` (failing closed on broken symlinks or escapes outside the active project root).
+  - `RAGMemoryEngine.syncWorkspaceRag` and `query` (`lib/engine/agent/rag_memory.dart`) scope `workspace_rag` chunks by canonical `workspacePath` so switching projects never wipes or cross-contaminates another project's RAG index.
+- **Sidebar & Chat UI**: `MainSidebar` (`lib/ui/screens/shell/widgets/main_sidebar.dart`) switches the unified upper tree view between General Chat Mode (agent folders with per-agent `+` buttons, always including `default-agent`) and `Code / Projekte` Mode (`WorkspaceProjectsSection` in `lib/ui/screens/shell/widgets/workspace_projects_section.dart` with project trees, inline `+`, and `+ Hinzufügen` / `+ Neu` + `CreateProjectDialog`), controlled by single-row `SettingsSideNavTile` entries in `SidebarFooter`, paired with `workspacesProvider` (`lib/providers/gateway_provider.dart`) and the interactive Active-Workspace badge in `ChatScreen`.

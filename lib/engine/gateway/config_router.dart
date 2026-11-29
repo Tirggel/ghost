@@ -25,6 +25,7 @@ import '../channels/manager.dart';
 import '../channels/telegram.dart';
 import '../tools/google_workspace.dart';
 import '../tools/microsoft_graph.dart';
+import '../workspace/workspace_manager.dart';
 
 final _log = Logger('Ghost.ConfigRouter');
 
@@ -92,6 +93,12 @@ class ConfigRouter {
       final integrations =
           await _loadIntegrationsFromVault() ?? config.integrations;
       final security = config.security;
+      final migratedWorkspacesConfig = agentManager.workspaceManager
+          .migrateLegacyWorkspaceIfNeeded(config.copyWith(agent: agent));
+      final workspacesItems = agentManager.workspaceManager
+          .listWorkspaces(migratedWorkspacesConfig);
+      final activeWorkspace = agentManager.workspaceManager
+          .resolveActiveProject(migratedWorkspacesConfig);
 
       return {
         'agent': agent.toJson(),
@@ -109,6 +116,13 @@ class ConfigRouter {
         'channels': channels.toJson(),
         'tools': tools.toJson(),
         'security': security.toJson(),
+        'workspaces': {
+          'activeWorkspaceId': activeWorkspace.id,
+          'defaultWorkspacePath':
+              agentManager.workspaceManager.defaultWorkspaceDir,
+          'projects':
+              workspacesItems.map((w) => w.toJson(includeRuntime: true)).toList(),
+        },
         'vault': {'keys': await storage.listKeys()},
         'detectedLocalProviders': await _detectLocalProviders(),
       };
@@ -590,7 +604,7 @@ class ConfigRouter {
           .toSet()
           .toList();
 
-      final updated = current.copyWith(
+      var updated = current.copyWith(
         workspace: params['workspace'] as String?,
         model: params['model'] as String?,
         provider: params['provider'] as String?,
@@ -606,11 +620,45 @@ class ConfigRouter {
         throw ProtocolError('Provider und Modell dürfen nicht leer sein.');
       }
 
+      var nextWorkspaces = config.workspaces;
+      if (params.containsKey('workspace')) {
+        final rawWs = (params['workspace'] as String?)?.trim() ?? '';
+        try {
+          if (rawWs.isEmpty || rawWs == '.') {
+            final res = agentManager.workspaceManager.selectProject(
+              config: config.copyWith(agent: updated),
+              id: WorkspacesConfig.defaultWorkspaceId,
+            );
+            updated = res.config.agent;
+            nextWorkspaces = res.config.workspaces;
+          } else {
+            final res = await agentManager.workspaceManager.addProject(
+              config: config.copyWith(agent: updated),
+              path: rawWs,
+              select: true,
+            );
+            updated = res.config.agent;
+            nextWorkspaces = res.config.workspaces;
+          }
+        } on WorkspaceException catch (e) {
+          throw ProtocolError(e.message);
+        }
+      }
+
       await _saveAgentToVault(updated);
-      await saveConfig(config.copyWith(agent: updated), configPath);
+      await saveConfig(
+        config.copyWith(agent: updated, workspaces: nextWorkspaces),
+        configPath,
+      );
 
       // Reload agent manager
       await _syncAgentManagerConfig();
+      if (params.containsKey('workspace')) {
+        gateway.broadcast('workspaces.changed', {
+          'action': 'sync',
+          'activeWorkspaceId': nextWorkspaces.activeWorkspaceId,
+        });
+      }
 
       return {'status': 'ok'};
     });
@@ -1181,11 +1229,11 @@ class ConfigRouter {
       final type = params?['type'] as String?;
       if (type == null) throw ProtocolError('Missing required parameter: type');
 
-      await agentManager.clearMemory(type);
+      final summary = await agentManager.clearMemory(type);
       if (type == 'ontology') {
-        gateway.broadcast('ontology.changed', {});
+        gateway.broadcast('ontology.changed', {'cleared': true});
       }
-      return {'status': 'ok'};
+      return {'status': 'ok', ...summary};
     });
 
     // 18. Update tools config

@@ -41,6 +41,9 @@ List<String> validateConfig(GhostConfig config) {
   // Billing validation
   _validateBilling(config.billing, errors);
 
+  // Workspaces validation
+  _validateWorkspaces(config.workspaces, errors);
+
   return errors;
 }
 
@@ -73,6 +76,7 @@ List<String> validateConfigJson(Map<String, dynamic> json) {
     'customAgents',
     'security',
     'billing',
+    'workspaces',
   };
   for (final key in json.keys) {
     if (!validTopLevel.contains(key)) {
@@ -286,5 +290,32 @@ void _validateBilling(BillingConfig billing, List<String> errors) {
     // Note: balance could briefly go negative in some models or if a transaction overshoots,
     // but a warning/error or keeping it non-negative is standard. We won't block negative balances,
     // but we can warn or require it to be non-negative. Let's just allow it or check if it's less than 0.
+  }
+}
+
+void _validateWorkspaces(WorkspacesConfig workspaces, List<String> errors) {
+  if (workspaces.activeWorkspaceId.trim().isEmpty) {
+    errors.add('workspaces.activeWorkspaceId must not be empty');
+  }
+
+  final ids = <String>{};
+  for (final project in workspaces.projects) {
+    if (project.id.trim().isEmpty) {
+      errors.add('workspaces.projects contains an entry with an empty id');
+    } else if (project.id == WorkspacesConfig.defaultWorkspaceId) {
+      errors.add(
+        'workspaces.projects must not use reserved id "${WorkspacesConfig.defaultWorkspaceId}"',
+      );
+    } else if (ids.contains(project.id)) {
+      errors.add('Duplicate workspace project id: ${project.id}');
+    }
+    ids.add(project.id);
+
+    if (project.name.trim().isEmpty) {
+      errors.add('Workspace project ${project.id} must have a name');
+    }
+    if (project.rootPath.trim().isEmpty) {
+      errors.add('Workspace project ${project.id} must have a rootPath');
+    }
   }
 }

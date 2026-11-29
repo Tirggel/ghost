@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 import '../core/gateway.dart';
 import '../core/constants.dart';
+import '../engine/agent/slash_commands.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -216,6 +218,15 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
         final isTitleManual = msg['params']?['isTitleManual'] as bool?;
         final agentId = msg['params']?['agentId'] as String?;
         final agentName = msg['params']?['agentName'] as String?;
+        final workspaceId = msg['params']?['workspaceId'] as String?;
+        final workspaceName = msg['params']?['workspaceName'] as String?;
+        final hasApprovedSkills =
+            (msg['params'] as Map?)?.containsKey('approvedHitlSkills') ?? false;
+        final approvedSkills = hasApprovedSkills
+            ? ChatSession.parseApprovedSkills(
+                msg['params']?['approvedHitlSkills'],
+              )
+            : null;
         final edited = msg['params']?['edited'] == true;
         if (sessionId != null) {
           _sessionUpdateSeq++;
@@ -225,23 +236,20 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
           } else if (title != null ||
               isTitleManual != null ||
               agentId != null ||
-              agentName != null) {
+              agentName != null ||
+              workspaceId != null ||
+              workspaceName != null ||
+              hasApprovedSkills) {
             state = state.map((s) {
               if (s.id == sessionId) {
-                return ChatSession(
-                  id: s.id,
-                  title: title ?? s.title,
-                  isTitleManual: isTitleManual ?? s.isTitleManual,
-                  model: s.model,
-                  provider: s.provider,
-                  messageCount: s.messageCount,
-                  agentName: agentName ?? s.agentName,
-                  agentId: agentId ?? s.agentId,
-                  channelType: s.channelType,
-                  createdAt: s.createdAt,
-                  lastActiveAt: s.lastActiveAt,
-                  inputTokens: s.inputTokens,
-                  outputTokens: s.outputTokens,
+                return s.copyWith(
+                  title: title,
+                  isTitleManual: isTitleManual,
+                  workspaceId: workspaceId,
+                  workspaceName: workspaceName,
+                  agentName: agentName,
+                  agentId: agentId,
+                  approvedHitlSkills: approvedSkills,
                 );
               }
               return s;
@@ -327,6 +335,8 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
                 (hadConcurrentUpdate && existing.isTitleManual),
             model: s.model,
             provider: s.provider,
+            workspaceId: s.workspaceId ?? existing.workspaceId,
+            workspaceName: s.workspaceName ?? existing.workspaceName,
             messageCount: s.messageCount,
             agentName: s.agentName,
             agentId: s.agentId,
@@ -339,6 +349,7 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
             outputTokens: s.outputTokens > 0
                 ? s.outputTokens
                 : existing.outputTokens,
+            approvedHitlSkills: s.approvedHitlSkills,
           );
         }
         return s;
@@ -404,20 +415,9 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
     final pIndex = _pending.indexWhere((s) => s.id == sessionId);
     if (pIndex != -1) {
       final old = _pending[pIndex];
-      _pending[pIndex] = ChatSession(
-        id: old.id,
-        title: old.title,
-        isTitleManual: old.isTitleManual,
+      _pending[pIndex] = old.copyWith(
         model: model,
         provider: provider,
-        messageCount: old.messageCount,
-        agentName: old.agentName,
-        agentId: old.agentId,
-        channelType: old.channelType,
-        createdAt: old.createdAt,
-        lastActiveAt: old.lastActiveAt,
-        inputTokens: old.inputTokens,
-        outputTokens: old.outputTokens,
       );
     }
 
@@ -430,20 +430,9 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       // Update local state
       state = state.map((s) {
         if (s.id == sessionId) {
-          return ChatSession(
-            id: s.id,
-            title: s.title,
-            isTitleManual: s.isTitleManual,
+          return s.copyWith(
             model: model,
             provider: provider,
-            messageCount: s.messageCount,
-            agentName: s.agentName,
-            agentId: s.agentId,
-            channelType: s.channelType,
-            createdAt: s.createdAt,
-            lastActiveAt: s.lastActiveAt,
-            inputTokens: s.inputTokens,
-            outputTokens: s.outputTokens,
           );
         }
         return s;
@@ -459,20 +448,9 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
     final pIndex = _pending.indexWhere((s) => s.id == sessionId);
     if (pIndex != -1) {
       final old = _pending[pIndex];
-      _pending[pIndex] = ChatSession(
-        id: old.id,
+      _pending[pIndex] = old.copyWith(
         title: title,
         isTitleManual: true,
-        model: old.model,
-        provider: old.provider,
-        messageCount: old.messageCount,
-        agentName: old.agentName,
-        agentId: old.agentId,
-        channelType: old.channelType,
-        createdAt: old.createdAt,
-        lastActiveAt: old.lastActiveAt,
-        inputTokens: old.inputTokens,
-        outputTokens: old.outputTokens,
       );
     }
 
@@ -484,20 +462,36 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       // Update local state
       state = state.map((s) {
         if (s.id == sessionId) {
-          return ChatSession(
-            id: s.id,
+          return s.copyWith(
             title: title,
             isTitleManual: true,
-            model: s.model,
-            provider: s.provider,
-            messageCount: s.messageCount,
-            agentName: s.agentName,
-            agentId: s.agentId,
-            channelType: s.channelType,
-            createdAt: s.createdAt,
-            lastActiveAt: s.lastActiveAt,
-            inputTokens: s.inputTokens,
-            outputTokens: s.outputTokens,
+          );
+        }
+        return s;
+      }).toList();
+    } catch (_) {}
+  }
+
+  Future<void> revokeSessionSkillApproval(
+    String sessionId,
+    String skillSlug,
+  ) async {
+    final client = ref.read(gatewayClientProvider);
+    try {
+      final res = await client.call('agent.revokeSessionSkillApproval', {
+        'sessionId': sessionId,
+        'skillSlug': skillSlug,
+      });
+      final updatedList = (res is Map && res.containsKey('approvedHitlSkills'))
+          ? ChatSession.parseApprovedSkills(res['approvedHitlSkills'])
+          : null;
+      state = state.map((s) {
+        if (s.id == sessionId) {
+          return s.copyWith(
+            approvedHitlSkills: updatedList ??
+                s.approvedHitlSkills
+                    .where((a) => a.slug != skillSlug)
+                    .toList(),
           );
         }
         return s;
@@ -508,18 +502,7 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
   void updateTokenUsage(String sessionId, int input, int output) {
     state = state.map((s) {
       if (s.id == sessionId) {
-        return ChatSession(
-          id: s.id,
-          title: s.title,
-          isTitleManual: s.isTitleManual,
-          model: s.model,
-          provider: s.provider,
-          messageCount: s.messageCount,
-          agentName: s.agentName,
-          agentId: s.agentId,
-          channelType: s.channelType,
-          createdAt: s.createdAt,
-          lastActiveAt: s.lastActiveAt,
+        return s.copyWith(
           inputTokens: s.inputTokens + input,
           outputTokens: s.outputTokens + output,
         );
@@ -1311,3 +1294,552 @@ final currentModelCapabilitiesProvider = FutureProvider<ModelCapabilities>((
       .read(configProvider.notifier)
       .getModelCapabilities(provider, model);
 });
+
+// -----------------------------------------------------------------------------
+// Workspaces / Projects State
+// -----------------------------------------------------------------------------
+
+class WorkspacesState {
+  const WorkspacesState({
+    this.activeWorkspaceId,
+    this.defaultWorkspacePath = '',
+    this.activePath = '',
+    this.projects = const [],
+    this.isLoading = false,
+  });
+
+  /// `null` means General Chat Mode (no project selected in the sidebar).
+  /// Non-null means Project Mode (`'default'` or a registered project ID).
+  final String? activeWorkspaceId;
+  final String defaultWorkspacePath;
+  final String activePath;
+  final List<WorkspaceProject> projects;
+  final bool isLoading;
+
+  bool get isProjectMode =>
+      activeWorkspaceId != null && activeWorkspaceId!.isNotEmpty;
+
+  WorkspaceProject? get activeProject {
+    final id = activeWorkspaceId;
+    if (id == null || id.isEmpty) return null;
+    final match = projects.where((p) => p.id == id).firstOrNull;
+    if (match != null) return match;
+    if (id == 'default') {
+      final def =
+          projects.where((p) => p.id == 'default' || p.isDefault).firstOrNull;
+      if (def != null) return def;
+      return WorkspaceProject(
+        id: 'default',
+        name: 'Default Workspace',
+        rootPath: defaultWorkspacePath,
+        lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(0),
+        isDefault: true,
+      );
+    }
+    return null;
+  }
+
+  WorkspacesState copyWith({
+    String? activeWorkspaceId,
+    bool clearActiveWorkspace = false,
+    String? defaultWorkspacePath,
+    String? activePath,
+    List<WorkspaceProject>? projects,
+    bool? isLoading,
+  }) {
+    return WorkspacesState(
+      activeWorkspaceId: clearActiveWorkspace
+          ? null
+          : (activeWorkspaceId ?? this.activeWorkspaceId),
+      defaultWorkspacePath: defaultWorkspacePath ?? this.defaultWorkspacePath,
+      activePath: activePath ?? this.activePath,
+      projects: projects ?? this.projects,
+      isLoading: isLoading ?? this.isLoading,
+    );
+  }
+}
+
+final workspacesProvider =
+    NotifierProvider<WorkspacesNotifier, WorkspacesState>(() {
+  return WorkspacesNotifier();
+});
+
+class WorkspacesNotifier extends Notifier<WorkspacesState> {
+  bool _hasInitializedMode = false;
+  bool _isGeneralChatMode = true;
+  String? _lastSelectedProjectId;
+
+  @override
+  WorkspacesState build() {
+    ref.listen(connectionStatusProvider, (prev, next) {
+      if (next.value == ConnectionStatus.authenticated) {
+        refresh();
+      }
+    });
+
+    final status = ref.read(connectionStatusProvider).value;
+    if (status == ConnectionStatus.authenticated) {
+      Future.microtask(() => refresh());
+    }
+
+    final sub = ref.read(gatewayClientProvider).messages.listen((msg) {
+      final method = msg['method'];
+      if (method == 'workspaces.changed' || method == 'config.changed') {
+        refresh();
+      }
+    });
+    ref.onDispose(() => sub.cancel());
+
+    return const WorkspacesState();
+  }
+
+  void _applyPayload(
+    Map<String, dynamic> payload, {
+    bool fromExplicitMutation = false,
+  }) {
+    final rawList = (payload['workspaces'] as List<dynamic>?) ??
+        (payload['projects'] as List<dynamic>?) ??
+        const [];
+    final projects = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(WorkspaceProject.fromJson)
+        .toList();
+    final serverActiveId = payload['activeWorkspaceId'] as String?;
+    final defaultPath = payload['defaultWorkspacePath'] as String? ?? '';
+    final activePath = payload['activePath'] as String? ?? '';
+
+    String? resolvedUiActiveId;
+    if (fromExplicitMutation) {
+      _hasInitializedMode = true;
+      _isGeneralChatMode = false;
+      resolvedUiActiveId =
+          (serverActiveId != null && serverActiveId.isNotEmpty)
+              ? serverActiveId
+              : null;
+    } else if (!_hasInitializedMode) {
+      _hasInitializedMode = true;
+      if (serverActiveId != null &&
+          serverActiveId.isNotEmpty &&
+          serverActiveId != 'default') {
+        _isGeneralChatMode = false;
+        resolvedUiActiveId = serverActiveId;
+      } else {
+        _isGeneralChatMode = true;
+        resolvedUiActiveId = null;
+      }
+    } else if (_isGeneralChatMode) {
+      resolvedUiActiveId = null;
+    } else {
+      resolvedUiActiveId =
+          (serverActiveId != null && serverActiveId.isNotEmpty)
+              ? serverActiveId
+              : state.activeWorkspaceId;
+    }
+
+    state = WorkspacesState(
+      activeWorkspaceId: resolvedUiActiveId,
+      defaultWorkspacePath: defaultPath,
+      activePath: activePath,
+      projects: projects,
+      isLoading: false,
+    );
+    if (resolvedUiActiveId != null && resolvedUiActiveId.isNotEmpty) {
+      _lastSelectedProjectId = resolvedUiActiveId;
+    }
+  }
+
+  Future<void> refresh() async {
+    final client = ref.read(gatewayClientProvider);
+    try {
+      final result = await client.call('workspace.list');
+      if (result is Map) {
+        _applyPayload(Map<String, dynamic>.from(result));
+      }
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> addWorkspace(
+    String path, {
+    String? name,
+    String? icon,
+    bool select = true,
+  }) async {
+    final client = ref.read(gatewayClientProvider);
+    state = state.copyWith(isLoading: true);
+    try {
+      final result = await client.call('workspace.add', {
+        'path': path,
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+        if (icon != null && icon.trim().isNotEmpty) 'icon': icon.trim(),
+        'select': select,
+      });
+      final map = Map<String, dynamic>.from(result as Map);
+      _applyPayload(map, fromExplicitMutation: select);
+      await ref.read(configProvider.notifier).refresh();
+      if (select && state.activeWorkspaceId != null) {
+        ref
+            .read(shellProvider.notifier)
+            .setActiveWorkspace(state.activeWorkspaceId);
+        syncActiveSessionForWorkspace(state.activeWorkspaceId!);
+      }
+      return map;
+    } catch (e) {
+      state = state.copyWith(isLoading: false);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> createWorkspace({
+    required String parentDir,
+    required String name,
+    bool gitInit = false,
+    String? icon,
+    bool select = true,
+  }) async {
+    final client = ref.read(gatewayClientProvider);
+    state = state.copyWith(isLoading: true);
+    try {
+      final result = await client.call('workspace.create', {
+        'parentDir': parentDir,
+        'name': name,
+        'gitInit': gitInit,
+        if (icon != null && icon.trim().isNotEmpty) 'icon': icon.trim(),
+        'select': select,
+      });
+      final map = Map<String, dynamic>.from(result as Map);
+      _applyPayload(map, fromExplicitMutation: select);
+      await ref.read(configProvider.notifier).refresh();
+      if (select && state.activeWorkspaceId != null) {
+        ref
+            .read(shellProvider.notifier)
+            .setActiveWorkspace(state.activeWorkspaceId);
+        syncActiveSessionForWorkspace(state.activeWorkspaceId!);
+      }
+      return map;
+    } catch (e) {
+      state = state.copyWith(isLoading: false);
+      rethrow;
+    }
+  }
+
+  Future<void> selectWorkspace(String id) async {
+    final client = ref.read(gatewayClientProvider);
+    state = state.copyWith(isLoading: true);
+    try {
+      final result = await client.call('workspace.select', {'id': id});
+      final map = result is Map ? Map<String, dynamic>.from(result) : null;
+      final hasServerPayload = map != null &&
+          ((map['activeWorkspaceId'] as String?)?.isNotEmpty == true ||
+              map.containsKey('workspaces') ||
+              map.containsKey('projects'));
+      if (hasServerPayload) {
+        if (map['activeWorkspaceId'] == null ||
+            (map['activeWorkspaceId'] as String).isEmpty) {
+          map['activeWorkspaceId'] = id;
+        }
+        _applyPayload(map, fromExplicitMutation: true);
+      } else {
+        _hasInitializedMode = true;
+        _isGeneralChatMode = false;
+        _lastSelectedProjectId = id;
+        state = state.copyWith(activeWorkspaceId: id, isLoading: false);
+      }
+      await ref.read(configProvider.notifier).refresh();
+    } catch (e) {
+      state = state.copyWith(isLoading: false);
+      rethrow;
+    }
+  }
+
+  Future<void> removeWorkspace(String id) async {
+    final client = ref.read(gatewayClientProvider);
+    final prevActiveId = state.activeWorkspaceId;
+    if (_lastSelectedProjectId == id) {
+      _lastSelectedProjectId = null;
+    }
+    state = state.copyWith(isLoading: true);
+    try {
+      final result = await client.call('workspace.remove', {'id': id});
+      if (result is Map) {
+        _applyPayload(Map<String, dynamic>.from(result));
+      }
+      await ref.read(configProvider.notifier).refresh();
+      if (prevActiveId == id) {
+        final remainingCustom =
+            state.projects.where((p) => !p.isDefault && p.id != 'default');
+        final fallbackId = remainingCustom.isNotEmpty
+            ? remainingCustom.first.id
+            : 'default';
+        await activateWorkspaceAndSyncSession(fallbackId);
+      }
+    } catch (e) {
+      state = state.copyWith(isLoading: false);
+      rethrow;
+    }
+  }
+
+  /// Switches to General Chat Mode (`activeWorkspaceId = null`), clears any
+  /// project highlight in the sidebar, and opens either the most recent
+  /// project-free session or a new empty general session.
+  Future<String> enterGeneralChatMode({bool createNewSession = false}) async {
+    final prevActiveId = state.activeWorkspaceId;
+    _hasInitializedMode = true;
+    _isGeneralChatMode = true;
+    state = state.copyWith(clearActiveWorkspace: true);
+    final shellNotifier = ref.read(shellProvider.notifier);
+    shellNotifier.clearSecondaryViews();
+    shellNotifier.setActiveWorkspace(null);
+
+    if (prevActiveId != null && prevActiveId != 'default') {
+      try {
+        await ref
+            .read(gatewayClientProvider)
+            .call('workspace.select', {'id': 'default'});
+      } catch (_) {}
+    }
+
+    return syncGeneralChatSession(createNewSession: createNewSession);
+  }
+
+  /// Switches to `Code / Projekte` Mode (`activeWorkspaceId != null`), closes
+  /// any secondary view, and opens the current, last-used, first custom, or
+  /// default project along with its latest session (or creates one).
+  Future<String> enterProjectsMode() async {
+    final shellNotifier = ref.read(shellProvider.notifier);
+    shellNotifier.clearSecondaryViews();
+
+    final projects = state.projects;
+    String targetId = 'default';
+    final currentId = state.activeWorkspaceId;
+    if (currentId != null &&
+        currentId.isNotEmpty &&
+        (currentId == 'default' || projects.any((p) => p.id == currentId))) {
+      targetId = currentId;
+    } else if (_lastSelectedProjectId != null &&
+        projects.any((p) => p.id == _lastSelectedProjectId)) {
+      targetId = _lastSelectedProjectId!;
+    } else {
+      final firstCustom = projects.where((p) => !p.isDefault).firstOrNull;
+      if (firstCustom != null) {
+        targetId = firstCustom.id;
+      } else if (projects.isNotEmpty) {
+        targetId = projects.first.id;
+      }
+    }
+
+    return activateWorkspaceAndSyncSession(targetId);
+  }
+
+  /// Creates and opens a new project-free session specifically bound to an
+  /// agent from the General Chat Mode agent tree.
+  Future<String> createNewGeneralSessionForAgent({
+    required String agentId,
+    required String agentName,
+    String? model,
+    String? provider,
+  }) async {
+    final prevActiveId = state.activeWorkspaceId;
+    _hasInitializedMode = true;
+    _isGeneralChatMode = true;
+    state = state.copyWith(clearActiveWorkspace: true);
+
+    final shellNotifier = ref.read(shellProvider.notifier);
+    shellNotifier.clearSecondaryViews();
+    shellNotifier.setActiveWorkspace(null);
+    shellNotifier.expandFolder(agentName);
+
+    final newId = const Uuid().v4();
+    final config = ref.read(configProvider);
+    final now = DateTime.now();
+    ref.read(sessionsProvider.notifier).addPendingSession(
+          ChatSession(
+            id: newId,
+            model: (model != null && model.isNotEmpty) ? model : config.agent.model,
+            provider: (provider != null && provider.isNotEmpty)
+                ? provider
+                : config.agent.provider,
+            workspaceId: null,
+            workspaceName: null,
+            messageCount: 0,
+            agentId: agentId,
+            agentName: agentName,
+            createdAt: now,
+            lastActiveAt: now,
+          ),
+        );
+    shellNotifier.openSession(newId);
+
+    if (prevActiveId != null && prevActiveId != 'default') {
+      try {
+        await ref
+            .read(gatewayClientProvider)
+            .call('workspace.select', {'id': 'default'});
+      } catch (_) {}
+    }
+
+    return newId;
+  }
+
+  /// Opens a specific general (project-free) session and enters General Chat Mode.
+  Future<void> openGeneralSession(String sessionId) async {
+    final prevActiveId = state.activeWorkspaceId;
+    _hasInitializedMode = true;
+    _isGeneralChatMode = true;
+    state = state.copyWith(clearActiveWorkspace: true);
+    final shellNotifier = ref.read(shellProvider.notifier);
+    shellNotifier.setActiveWorkspace(null);
+    shellNotifier.openSession(sessionId);
+
+    if (prevActiveId != null && prevActiveId != 'default') {
+      try {
+        await ref
+            .read(gatewayClientProvider)
+            .call('workspace.select', {'id': 'default'});
+      } catch (_) {}
+    }
+  }
+
+  /// Synchronizes the active session for General Chat Mode (`workspaceId == null`).
+  String syncGeneralChatSession({bool createNewSession = false}) {
+    final sessions = ref.read(sessionsProvider);
+    final shellState = ref.read(shellProvider);
+    final shellNotifier = ref.read(shellProvider.notifier);
+    final activeSessionId = shellState.activeSessionId;
+
+    final generalSessions = sessions.where((s) {
+      if (s.workspaceId != null && s.workspaceId!.isNotEmpty) return false;
+      if (SlashCommandParser.isInternalSessionId(s.id)) return false;
+      if (s.channelType == 'automation' || s.channelType == 'system') {
+        return false;
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) {
+        final dateA = a.lastActiveAt ??
+            a.createdAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final dateB = b.lastActiveAt ??
+            b.createdAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return dateB.compareTo(dateA);
+      });
+
+    if (!createNewSession && generalSessions.isNotEmpty) {
+      final alreadyGeneral = activeSessionId != null &&
+          generalSessions.any((s) => s.id == activeSessionId);
+      final targetId =
+          alreadyGeneral ? activeSessionId : generalSessions.first.id;
+      shellNotifier.openSession(targetId);
+      return targetId;
+    }
+
+    final newId = const Uuid().v4();
+    final config = ref.read(configProvider);
+    final defaultAgentName = config.identity.name.trim().isNotEmpty
+        ? config.identity.name.trim()
+        : 'Ghost';
+    ref.read(sessionsProvider.notifier).addPendingSession(
+          ChatSession(
+            id: newId,
+            model: config.agent.model,
+            provider: config.agent.provider,
+            workspaceId: null,
+            workspaceName: null,
+            messageCount: 0,
+            agentId: 'default-agent',
+            agentName: defaultAgentName,
+            createdAt: DateTime.now(),
+            lastActiveAt: DateTime.now(),
+          ),
+        );
+    shellNotifier.openSession(newId);
+    return newId;
+  }
+
+  /// Selects [projectId] as the active workspace (Project Mode), ending any
+  /// General Chat highlight and strictly isolating the active chat session to
+  /// that project.
+  Future<String> activateWorkspaceAndSyncSession(
+    String projectId, {
+    bool createNewSession = false,
+  }) async {
+    _hasInitializedMode = true;
+    _isGeneralChatMode = false;
+    _lastSelectedProjectId = projectId;
+    await selectWorkspace(projectId);
+    ref.read(shellProvider.notifier).setActiveWorkspace(projectId);
+    return syncActiveSessionForWorkspace(
+      projectId,
+      createNewSession: createNewSession,
+    );
+  }
+
+  /// Synchronizes the active chat session in [shellProvider] so it belongs
+  /// strictly to [projectId], creating a new empty project-bound session if none
+  /// exists yet (or when [createNewSession] is `true`).
+  String syncActiveSessionForWorkspace(
+    String projectId, {
+    bool createNewSession = false,
+  }) {
+    final sessions = ref.read(sessionsProvider);
+    final shellState = ref.read(shellProvider);
+    final shellNotifier = ref.read(shellProvider.notifier);
+    final activeSessionId = shellState.activeSessionId;
+
+    final projectSessions = sessions.where((s) {
+      if (s.workspaceId != projectId) return false;
+      if (SlashCommandParser.isInternalSessionId(s.id)) return false;
+      if (s.channelType == 'automation' || s.channelType == 'system') {
+        return false;
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) {
+        final dateA = a.lastActiveAt ??
+            a.createdAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final dateB = b.lastActiveAt ??
+            b.createdAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return dateB.compareTo(dateA);
+      });
+
+    shellNotifier.setProjectExpanded(projectId, true);
+
+    if (!createNewSession && projectSessions.isNotEmpty) {
+      final alreadyInProject = activeSessionId != null &&
+          projectSessions.any((s) => s.id == activeSessionId);
+      final targetId =
+          alreadyInProject ? activeSessionId : projectSessions.first.id;
+      shellNotifier.openSession(targetId);
+      return targetId;
+    }
+
+    final newId = const Uuid().v4();
+    final config = ref.read(configProvider);
+    final project = state.projects.where((p) => p.id == projectId).firstOrNull;
+    final projectName = (project?.isDefault ?? (projectId == 'default'))
+        ? 'Default Workspace'
+        : (project?.name ?? projectId);
+
+    final defaultAgentName = config.identity.name.trim().isNotEmpty
+        ? config.identity.name.trim()
+        : 'Ghost';
+    ref.read(sessionsProvider.notifier).addPendingSession(
+          ChatSession(
+            id: newId,
+            model: config.agent.model,
+            provider: config.agent.provider,
+            workspaceId: projectId,
+            workspaceName: projectName,
+            messageCount: 0,
+            agentId: 'default-agent',
+            agentName: defaultAgentName,
+            createdAt: DateTime.now(),
+            lastActiveAt: DateTime.now(),
+          ),
+        );
+    shellNotifier.openSession(newId);
+    return newId;
+  }
+}

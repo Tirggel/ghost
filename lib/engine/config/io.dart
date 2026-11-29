@@ -65,6 +65,7 @@ Future<void> saveConfig(GhostConfig config, String path) async {
     includeSession: true,
     includeIntegrations: true,
     includeBilling: true,
+    includeWorkspaces: true,
   ));
   await file.writeAsString('$json\n');
   _log.info('Config saved to $path');

@@ -22,13 +22,25 @@ class AppSidebar extends StatelessWidget {
       decoration: const BoxDecoration(
         color: AppColors.pureBlack,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (header != null) header!,
-          Expanded(child: body),
-          if (footer != null) footer!,
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxFooterHeight = constraints.hasBoundedHeight
+              ? (constraints.maxHeight - 210.0)
+                  .clamp(120.0, constraints.maxHeight * 0.72)
+              : double.infinity;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (header != null) header!,
+              Expanded(child: body),
+              if (footer != null)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxFooterHeight),
+                  child: SingleChildScrollView(child: footer!),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

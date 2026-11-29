@@ -513,6 +513,104 @@ class BillingConfig {
   }
 }
 
+class WorkspaceProject {
+  const WorkspaceProject({
+    required this.id,
+    required this.name,
+    required this.rootPath,
+    required this.lastOpenedAt,
+    this.createdAt,
+    this.icon,
+    this.isDefault = false,
+    this.gitBranch,
+    this.isGitRepo = false,
+    this.exists = true,
+  });
+
+  factory WorkspaceProject.fromJson(Map<String, dynamic> json) {
+    return WorkspaceProject(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      rootPath: json['rootPath'] as String? ?? '',
+      lastOpenedAt: json['lastOpenedAt'] != null
+          ? DateTime.tryParse(json['lastOpenedAt'] as String) ?? DateTime.now()
+          : DateTime.now(),
+      createdAt: json['createdAt'] != null
+          ? DateTime.tryParse(json['createdAt'] as String)
+          : null,
+      icon: json['icon'] as String?,
+      isDefault: json['isDefault'] as bool? ?? false,
+      gitBranch: json['gitBranch'] as String?,
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      exists: json['exists'] as bool? ?? true,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String rootPath;
+  final DateTime lastOpenedAt;
+  final DateTime? createdAt;
+  final String? icon;
+  final bool isDefault;
+  final String? gitBranch;
+  final bool isGitRepo;
+  final bool exists;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'rootPath': rootPath,
+        'lastOpenedAt': lastOpenedAt.toIso8601String(),
+        if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+        if (icon != null) 'icon': icon,
+        'isDefault': isDefault,
+        if (gitBranch != null) 'gitBranch': gitBranch,
+        'isGitRepo': isGitRepo,
+        'exists': exists,
+      };
+}
+
+class WorkspacesConfig {
+  const WorkspacesConfig({
+    this.activeWorkspaceId = 'default',
+    this.defaultWorkspacePath = '',
+    this.projects = const [],
+  });
+
+  factory WorkspacesConfig.fromJson(Map<String, dynamic> json) {
+    final activeId = json['activeWorkspaceId'] as String?;
+    return WorkspacesConfig(
+      activeWorkspaceId:
+          (activeId == null || activeId.trim().isEmpty) ? 'default' : activeId,
+      defaultWorkspacePath: json['defaultWorkspacePath'] as String? ?? '',
+      projects: (json['projects'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(WorkspaceProject.fromJson)
+          .toList(),
+    );
+  }
+
+  final String activeWorkspaceId;
+  final String defaultWorkspacePath;
+  final List<WorkspaceProject> projects;
+
+  WorkspaceProject get activeProject {
+    final match =
+        projects.where((p) => p.id == activeWorkspaceId).firstOrNull;
+    if (match != null) return match;
+    final def = projects.where((p) => p.id == 'default' || p.isDefault).firstOrNull;
+    if (def != null) return def;
+    return WorkspaceProject(
+      id: 'default',
+      name: 'Default Workspace',
+      rootPath: defaultWorkspacePath,
+      lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(0),
+      isDefault: true,
+    );
+  }
+}
+
 class AppConfig {
 
   AppConfig({
@@ -523,6 +621,7 @@ class AppConfig {
     required this.tools,
     required this.security,
     required this.billing,
+    this.workspaces = const WorkspacesConfig(),
     this.vault = const {},
     this.channels = const {},
     this.integrations = const {},
@@ -542,6 +641,9 @@ class AppConfig {
       tools: ToolsConfig.fromJson(json['tools'] as Map<String, dynamic>? ?? {}),
       security: SecurityConfig.fromJson(json['security'] as Map<String, dynamic>? ?? {}),
       billing: BillingConfig.fromJson(json['billing'] as Map<String, dynamic>? ?? {}),
+      workspaces: WorkspacesConfig.fromJson(
+        json['workspaces'] as Map<String, dynamic>? ?? {},
+      ),
       vault: json['vault'] as Map<String, dynamic>? ?? {},
       channels: json['channels'] as Map<String, dynamic>? ?? {},
       integrations: json['integrations'] as Map<String, dynamic>? ?? {},
@@ -573,6 +675,7 @@ class AppConfig {
   final ToolsConfig tools;
   final SecurityConfig security;
   final BillingConfig billing;
+  final WorkspacesConfig workspaces;
   final Map<String, dynamic> vault;
   final Map<String, dynamic> channels;
   final Map<String, dynamic> integrations;
@@ -611,6 +714,7 @@ class AppConfig {
     ToolsConfig? tools,
     SecurityConfig? security,
     BillingConfig? billing,
+    WorkspacesConfig? workspaces,
     Map<String, dynamic>? vault,
     Map<String, dynamic>? channels,
     Map<String, dynamic>? integrations,
@@ -626,6 +730,7 @@ class AppConfig {
       tools: tools ?? this.tools,
       security: security ?? this.security,
       billing: billing ?? this.billing,
+      workspaces: workspaces ?? this.workspaces,
       vault: vault ?? this.vault,
       channels: channels ?? this.channels,
       integrations: integrations ?? this.integrations,

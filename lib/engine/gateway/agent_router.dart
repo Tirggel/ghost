@@ -40,6 +40,7 @@ class AgentRouter {
   final TaskOrchestrator? orchestrator;
   final SwarmManager? swarmManager;
   StreamSubscription<void>? _runsSubscription;
+  StreamSubscription<String>? _approvalsSubscription;
 
   /// Register all agent-related RPC methods to the gateway's registry.
   void register() {
@@ -63,6 +64,7 @@ class AgentRouter {
         final model = params?['model'] as String?;
         final provider = params?['provider'] as String?;
         final targetAgentId = params?['agentId'] as String?;
+        final workspaceId = params?['workspaceId'] as String?;
         final workspaceDir = params?['workspaceDir'] as String?;
 
         // Resolve session
@@ -95,6 +97,11 @@ class AgentRouter {
         if (provider != null) {
           session.provider = provider;
         }
+        final resolvedWsMeta = _resolveWorkspaceMetadata(workspaceId);
+        if (resolvedWsMeta != null) {
+          session.workspaceId = resolvedWsMeta.id;
+          session.workspaceName = resolvedWsMeta.name;
+        }
 
         // Add user message to history (skip internal HITL sentinel — agent handles it)
         if (content.trim() != '__HITL_DECLINED__') {
@@ -110,19 +117,32 @@ class AgentRouter {
               'model': ?model,
               'provider': ?provider,
               'agentId': ?targetAgentId,
+              if (session.workspaceId != null)
+                'workspaceId': session.workspaceId,
+              if (session.workspaceName != null)
+                'workspaceName': session.workspaceName,
             },
           );
           gateway.broadcast('agent.session_updated', {
             'sessionId': session.id,
             if (session.title != null) 'title': session.title,
             if (session.isTitleManual) 'isTitleManual': true,
+            if (session.workspaceId != null) 'workspaceId': session.workspaceId,
+            if (session.workspaceName != null)
+              'workspaceName': session.workspaceName,
           });
         }
 
 
         // Trigger agent processing in the background
-        unawaited(_processInAgent(session.id, content, targetAgentId,
-            attachments: attachments, workspaceDir: workspaceDir));
+        unawaited(_processInAgent(
+          session.id,
+          content,
+          targetAgentId,
+          attachments: attachments,
+          workspaceId: workspaceId,
+          workspaceDir: workspaceDir,
+        ));
 
         return {
           'sessionId': session.id,
@@ -152,6 +172,7 @@ class AgentRouter {
       final model = params?['model'] as String?;
       final provider = params?['provider'] as String?;
       final targetAgentId = params?['agentId'] as String?;
+      final workspaceId = params?['workspaceId'] as String?;
       final workspaceDir = params?['workspaceDir'] as String?;
 
       // Stop any active generation for this session before truncating
@@ -174,6 +195,11 @@ class AgentRouter {
       if (provider != null) {
         session.provider = provider;
       }
+      final resolvedWsMeta = _resolveWorkspaceMetadata(workspaceId);
+      if (resolvedWsMeta != null) {
+        session.workspaceId = resolvedWsMeta.id;
+        session.workspaceName = resolvedWsMeta.name;
+      }
 
       // Truncate history from the edited user message onwards
       await sessionManager.truncateFromUserMessage(session.id, userMessageIndex);
@@ -191,6 +217,9 @@ class AgentRouter {
           'model': ?session.model,
           'provider': ?session.provider,
           'agentId': session.agentId,
+          if (session.workspaceId != null) 'workspaceId': session.workspaceId,
+          if (session.workspaceName != null)
+            'workspaceName': session.workspaceName,
           'title': ?session.title,
           if (session.isTitleManual) 'manual': true,
           'edited': true,
@@ -202,12 +231,24 @@ class AgentRouter {
         'sessionId': session.id,
         if (session.title != null) 'title': session.title,
         if (session.isTitleManual) 'isTitleManual': true,
+        if (session.workspaceId != null) 'workspaceId': session.workspaceId,
+        if (session.workspaceName != null)
+          'workspaceName': session.workspaceName,
+        'approvedHitlSkills': session.approvedHitlSkills.values
+            .map((a) => a.toUiSummaryJson())
+            .toList(),
         'edited': true,
       });
 
       // Trigger agent processing in the background
-      unawaited(_processInAgent(session.id, content, targetAgentId,
-          attachments: attachments, workspaceDir: workspaceDir));
+      unawaited(_processInAgent(
+        session.id,
+        content,
+        targetAgentId,
+        attachments: attachments,
+        workspaceId: workspaceId,
+        workspaceDir: workspaceDir,
+      ));
 
       return {
         'sessionId': session.id,
@@ -378,6 +419,44 @@ class AgentRouter {
       gateway.broadcast('agent.runs_changed', {
         'activeCount': agentManager.activeRunTracker.activeRuns.length,
       });
+    });
+
+    // 6c. Session-scoped HITL skill approvals (Option A)
+    _approvalsSubscription?.cancel();
+    _approvalsSubscription =
+        sessionManager.onSessionApprovalsChanged.listen((sessionId) {
+      final session = sessionManager.getSession(sessionId);
+      if (session == null) return;
+      gateway.broadcast('agent.session_updated', {
+        'sessionId': sessionId,
+        'approvedHitlSkills': session.approvedHitlSkills.values
+            .map((a) => a.toUiSummaryJson())
+            .toList(),
+      });
+    });
+
+    gateway.rpcRegistry.register('agent.revokeSessionSkillApproval',
+        (params, context) async {
+      final sessionId = params?['sessionId'] as String?;
+      final skillSlug = params?['skillSlug'] as String?;
+      if (sessionId == null ||
+          sessionId.isEmpty ||
+          skillSlug == null ||
+          skillSlug.isEmpty) {
+        throw ProtocolError(
+            'Missing required parameter: sessionId or skillSlug');
+      }
+      final revoked =
+          await sessionManager.revokeSessionSkill(sessionId, skillSlug);
+      final current = await sessionManager.getApprovedHitlSkills(sessionId);
+      return {
+        'status': 'ok',
+        'sessionId': sessionId,
+        'skillSlug': skillSlug,
+        'revoked': revoked,
+        'approvedHitlSkills':
+            current.values.map((a) => a.toUiSummaryJson()).toList(),
+      };
     });
 
     gateway.rpcRegistry.register('agent.activeRuns', (params, context) async {
@@ -627,6 +706,7 @@ class AgentRouter {
   Future<void> _processInAgent(
       String sessionId, String content, String? agentId,
       {List<MessageAttachment> attachments = const [],
+      String? workspaceId,
       String? workspaceDir}) async {
     // --- Slash-command Kanban tracking + ontology routing ---
     final trimmed = content.trim();
@@ -738,12 +818,10 @@ class AgentRouter {
         });
       }
 
-      if (workspaceDir != null &&
-          workspaceDir.trim().isNotEmpty &&
-          Directory(workspaceDir.trim()).existsSync()) {
-        agent.workspaceDir = workspaceDir.trim();
-        _log.info('Dynamic workspace applied for agent ${agent.id}: ${agent.workspaceDir}');
-      }
+      final turnWorkspaceDir = _resolveTurnWorkspaceDir(
+        workspaceId: workspaceId ?? session?.workspaceId,
+        workspaceDir: workspaceDir,
+      );
 
       Future<void> postAndBroadcastAssistant(
         String text, {
@@ -869,6 +947,7 @@ class AgentRouter {
             attachments: attachments,
             model: session?.model,
             providerHint: session?.provider,
+            workspaceDirOverride: turnWorkspaceDir,
             onPartialResponse: (chunk) {
               gateway.broadcast('agent.stream', {
                 'sessionId': sessionId,
@@ -935,6 +1014,7 @@ class AgentRouter {
         attachments: attachments,
         model: session?.model,
         providerHint: session?.provider,
+        workspaceDirOverride: turnWorkspaceDir,
         metadata: extraMetadata,
         onPartialResponse: (chunk) {
           // Stream partial response to all authenticated gateway clients
@@ -1049,6 +1129,59 @@ class AgentRouter {
         _log.info('${parsedCommand.command} task ${kanbanTask.id} moved to review due to error.');
       }
     }
+  }
+
+  ({String id, String name})? _resolveWorkspaceMetadata(String? workspaceId) {
+    if (workspaceId == null || workspaceId.trim().isEmpty) return null;
+    final trimmed = workspaceId.trim();
+    if (trimmed == 'default') {
+      return (id: 'default', name: 'Default Workspace');
+    }
+    final match = agentManager.config.workspaces.projects
+        .where((p) => p.id == trimmed)
+        .firstOrNull;
+    if (match != null) {
+      return (id: match.id, name: match.name);
+    }
+    return null;
+  }
+
+  /// Resolves a trusted per-turn workspace override without mutating shared
+  /// agent state. Rejects unregistered arbitrary directory overrides.
+  String? _resolveTurnWorkspaceDir({
+    String? workspaceId,
+    String? workspaceDir,
+  }) {
+    final wm = agentManager.workspaceManager;
+    final cfg = agentManager.config;
+
+    if (workspaceId != null && workspaceId.trim().isNotEmpty) {
+      final trimmedId = workspaceId.trim();
+      if (trimmedId == 'default') {
+        return wm.defaultWorkspaceDir;
+      }
+      final project = cfg.workspaces.projects
+          .where((p) => p.id == trimmedId)
+          .firstOrNull;
+      if (project != null && Directory(project.rootPath).existsSync()) {
+        return project.rootPath;
+      }
+      _log.warning(
+        'Requested workspaceId "$trimmedId" not found or missing; falling back to active workspace.',
+      );
+      return null;
+    }
+
+    if (workspaceDir != null && workspaceDir.trim().isNotEmpty) {
+      final candidate = workspaceDir.trim();
+      if (wm.isTrustedWorkspacePath(cfg, candidate)) {
+        return candidate;
+      }
+      _log.warning(
+        'Rejected untrusted workspaceDir override "$candidate"; using active workspace.',
+      );
+    }
+    return null;
   }
 
   void _scheduleAutoTitle(Session? session, Agent agent) {

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../agent/ontology/ontology_extractor.dart';
 import '../agent/ontology/ontology_store_service.dart';
 import '../agent/rag_memory.dart';
+import '../models/provider.dart';
 import 'protocol.dart';
 
 final _log = Logger('Ghost.AcpContextProvider');
@@ -28,14 +29,19 @@ class AcpContextProvider {
 
   /// Index/sync the workspace directory into RAG.
   Future<void> syncWorkspace(String workspacePath) async {
+    final trimmed = workspacePath.trim();
+    if (trimmed.isEmpty || trimmed == '.') {
+      return;
+    }
     try {
-      final dir = Directory(workspacePath);
+      final canonical = p.canonicalize(trimmed);
+      final dir = Directory(canonical);
       if (!await dir.exists()) {
-        _log.warning('Workspace directory does not exist: $workspacePath');
+        _log.warning('Workspace directory does not exist: $canonical');
         return;
       }
-      _log.info('Syncing workspace for ACP context: $workspacePath');
-      await ragEngine.syncWorkspaceRag(workspacePath);
+      _log.info('Syncing workspace for ACP context: $canonical');
+      await ragEngine.syncWorkspaceRag(canonical);
     } catch (e) {
       _log.warning('Failed to sync workspace for ACP context: $e');
     }
@@ -46,9 +52,19 @@ class AcpContextProvider {
     String queryText, {
     String? workspacePath,
     int maxResults = 5,
+    AIModelProvider? testProvider,
   }) async {
     try {
-      final results = await ragEngine.query(queryText);
+      final canonicalWs = (workspacePath != null &&
+              workspacePath.trim().isNotEmpty &&
+              workspacePath.trim() != '.')
+          ? p.canonicalize(workspacePath.trim())
+          : null;
+      final results = await ragEngine.query(
+        queryText,
+        workspacePath: canonicalWs,
+        testProvider: testProvider,
+      );
       final items = <AcpContextItem>[];
 
       for (int i = 0; i < results.length && i < maxResults; i++) {

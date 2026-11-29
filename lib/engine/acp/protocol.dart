@@ -49,7 +49,7 @@ class AcpClientInfo {
 class AcpAgentInfo {
   const AcpAgentInfo({
     this.name = 'ghost',
-    this.version = '0.3.0',
+    this.version = '0.4.0',
     this.description = 'Ghost Personal AI Assistant & Antigravity Coding Agent',
   });
 

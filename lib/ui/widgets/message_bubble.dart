@@ -30,6 +30,7 @@ class MessageBubble extends ConsumerStatefulWidget {
     this.searchQuery = '',
     this.matchStartIndex = 0,
     this.activeMatchIndex = -1,
+    this.isLatestMessage = true,
   });
 
   final String role;
@@ -43,6 +44,7 @@ class MessageBubble extends ConsumerStatefulWidget {
   final String searchQuery;
   final int matchStartIndex;
   final int activeMatchIndex;
+  final bool isLatestMessage;
 
   @override
   ConsumerState<MessageBubble> createState() => _MessageBubbleState();
@@ -639,8 +641,11 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
     final toolCalls = widget.metadata?['tool_calls'] as List<dynamic>?;
     if (toolCalls == null || toolCalls.isEmpty) return false;
 
-    // Show buttons if hitl_blocked flag is set
-    if (widget.metadata?['hitl_blocked'] == true) return true;
+    // Show buttons if hitl_pending or hitl_blocked flag is set
+    if (widget.metadata?['hitl_pending'] == true ||
+        widget.metadata?['hitl_blocked'] == true) {
+      return true;
+    }
 
     // Also show if any sensitive tool name is in the tool calls list
     const sensitiveTools = {
@@ -670,6 +675,7 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
   /// AND the session HITL state is explicitly [HitlStatus.pending].
   /// This prevents old messages from re-showing buttons after a reset.
   bool _isHitlActive() {
+    if (!widget.isLatestMessage) return false;
     if (!_isHitlPending()) return false;
     final sid = widget.sessionId;
     if (sid == null) return false;

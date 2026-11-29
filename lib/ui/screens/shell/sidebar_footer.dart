@@ -8,14 +8,17 @@ import '../../widgets/avatar_widget.dart';
 import '../../widgets/settings_side_nav_tile.dart';
 
 class SidebarFooter extends ConsumerWidget {
-  const SidebarFooter({super.key, required this.onShowSettings});
+  const SidebarFooter({
+    super.key,
+    required this.onShowSettings,
+  });
   final VoidCallback onShowSettings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(configProvider);
     final identity = config.identity;
-    final name = identity.name;
+    final name = identity.name.trim().isNotEmpty ? identity.name.trim() : 'Ghost';
     final avatarPath = identity.avatar;
     final emoji = identity.emoji ?? '🫥';
     final showKanban = ref.watch(shellProvider.select((s) => s.showKanban));
@@ -24,27 +27,36 @@ class SidebarFooter extends ConsumerWidget {
         ref.watch(shellProvider.select((s) => s.showAutomations));
     final showSwarmBoard =
         ref.watch(shellProvider.select((s) => s.showSwarmBoard));
+    final activeWorkspaceId =
+        ref.watch(workspacesProvider.select((w) => w.activeWorkspaceId));
+    final hasSecondaryView =
+        showKanban || showEmail || showAutomations || showSwarmBoard;
+    final isProjectActive =
+        activeWorkspaceId != null && activeWorkspaceId.isNotEmpty;
 
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 24),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: const BoxDecoration(color: AppColors.pureBlack),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
           SettingsSideNavTile(
+            key: const ValueKey('nav_tile_chat'),
             label: 'common.chat'.tr(),
             icon: Icons.chat_bubble_outline,
-            isActive: !showKanban &&
-                !showEmail &&
-                !showAutomations &&
-                !showSwarmBoard,
-            onTap: () {
-              ref.read(shellProvider.notifier).setShowKanban(false);
-              ref.read(shellProvider.notifier).setShowEmail(false);
-              ref.read(shellProvider.notifier).setShowAutomations(false);
-              ref.read(shellProvider.notifier).setShowSwarmBoard(false);
-            },
+            isActive: !hasSecondaryView && !isProjectActive,
+            onTap: () =>
+                ref.read(workspacesProvider.notifier).enterGeneralChatMode(),
+          ),
+          const SizedBox(height: 4),
+          SettingsSideNavTile(
+            key: const ValueKey('nav_tile_projects'),
+            label: 'workspaces.section_title'.tr(),
+            icon: Icons.code,
+            isActive: !hasSecondaryView && isProjectActive,
+            onTap: () =>
+                ref.read(workspacesProvider.notifier).enterProjectsMode(),
           ),
           const SizedBox(height: 4),
           SettingsSideNavTile(
@@ -83,7 +95,7 @@ class SidebarFooter extends ConsumerWidget {
             isActive: false,
             onTap: onShowSettings,
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           // IDENTITY SECTION
           Padding(
             padding: const EdgeInsets.symmetric(

@@ -89,7 +89,7 @@ Unter **Einstellungen → Toolbox → Speicher → Ontologie** steht die komplet
 
 1. **Master- & Auto-Extraktions-Schalter**: Aktiviert/deaktiviert die Knowledge-Graph-Injektion (`ontologyEnabled`) und die System-1-geschützte Auto-Extraktion (`ontologyAutoExtract`).
 2. **Statistiken & Explorer-Panel**:
-   - Filter-Tabs: **Alle**, **Persönlich**, **Governance** und **Regeln** (T-Box-Definitionen).
+   - Filter-Tabs: **Alle**, **Persönlich**, **Governance** und **Regeln** (T-Box-Definitionen), inklusive getrennter Live-Metrik für persönliche vs. System-Kanten (`personalEdges` / `governanceEdges`).
    - Umschaltbar zwischen **Listenansicht** (**Fakten** mit Konfidenz, Funktional-/Inferenz-Badges und Löschfunktion; **Entitäten** mit Kantenanzahl und Kaskadenlöschung; **Regeln** mit `isFunctional` / `isTransitive`) und **interaktiver Graph-Ansicht** ([`OntologyGraphView`](../lib/ui/screens/shell/settings/widgets/ontology_graph_view.dart) — Force-Directed-Canvas mit Pan/Zoom, Node-Dragging, Detail-Inspektor-Karte, Vollbild-Modus und direkten Lösch-/Abfrageaktionen).
    - **+ Fakt hinzufügen**: Manuelles Erfassen oder Aktualisieren strukturierter Tripel.
 3. **SFT-Trainingsdatensatz-Export & -Import (`OntologyDatasetDialog`)**:
@@ -102,7 +102,7 @@ Unter **Einstellungen → Toolbox → Speicher → Ontologie** steht die komplet
 5. **Backup, Restore & Zurücksetzen**:
    - Portabler JSON-Export/-Import (`ghost_ontology.json`) mit `canonicalKey`-Neuzuordnung.
    - Eigene **unabhängig wählbare `ontology`-Backup-Sektion** (`ontology_backup.json` + `backup_manifest.json`) in **Einstellungen → Zurücksetzen → Backup & Wiederherstellung**, sauber getrennt von `objectbox_rag` und mit **Hot-Restore ohne Neustart** für reine `ontology`-Archive.
-   - Zurücksetzen löscht A-Box-Daten und erhält die Standard-T-Box-Regeln (`config.clearMemory` mit `type: "ontology"`).
+   - Zurücksetzen löscht dauerhaft gelernte persönliche Fakten und Entitäten, erhält jedoch die Standard-T-Box-Regeln sowie aktive Skill-/Agenten-Governance-Verknüpfungen (`config.clearMemory` mit `type: "ontology"`, liefert eine Zusammenfassung gelöschter persönlicher vs. aktiver System-Kanten).
 
 ---
 

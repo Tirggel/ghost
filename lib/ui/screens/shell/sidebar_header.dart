@@ -5,16 +5,19 @@ import '../../../core/constants.dart';
 class SidebarHeader extends StatelessWidget {
   const SidebarHeader({
     super.key,
-    required this.onNewChat,
     required this.searchController,
     this.showChatFunctions = true,
+    this.searchPlaceholder,
+    this.searchQuery = '',
   });
-  final VoidCallback onNewChat;
   final TextEditingController searchController;
   final bool showChatFunctions;
+  final String? searchPlaceholder;
+  final String searchQuery;
 
   @override
   Widget build(BuildContext context) {
+    final hasQuery = searchQuery.isNotEmpty || searchController.text.isNotEmpty;
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppConstants.sidebarPaddingHorizontal,
@@ -73,33 +76,14 @@ class SidebarHeader extends StatelessWidget {
             ],
           ),
           if (showChatFunctions) ...[
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: onNewChat,
-              icon: const Icon(Icons.add, size: 18),
-              label: Text('common.new_chat'.tr()),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.black,
-                minimumSize: const Size(double.infinity, 40),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(
-                    AppConstants.buttonBorderRadius,
-                  ),
-                ),
-                textStyle: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-              ),
-            ),
             const SizedBox(height: 12),
             TextField(
+              key: const ValueKey('sidebar_search_field'),
               controller: searchController,
               style: const TextStyle(color: AppColors.white, fontSize: 13),
               decoration: InputDecoration(
-                hintText: 'sidebar.search_placeholder'.tr(),
+                hintText:
+                    searchPlaceholder ?? 'sidebar.search_placeholder'.tr(),
                 hintStyle: TextStyle(
                   color: AppColors.textDim.withValues(alpha: 0.6),
                   fontSize: 13,
@@ -109,7 +93,7 @@ class SidebarHeader extends StatelessWidget {
                   size: 18,
                   color: AppColors.textDim,
                 ),
-                suffixIcon: searchController.text.isNotEmpty
+                suffixIcon: hasQuery
                     ? IconButton(
                         icon: const Icon(
                           Icons.clear,

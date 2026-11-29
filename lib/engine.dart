@@ -9,6 +9,9 @@ export 'engine/config/io.dart';
 export 'engine/config/schema.dart';
 export 'engine/config/secure_storage.dart';
 
+// Workspace
+export 'engine/workspace/workspace_manager.dart';
+
 // Infra
 export 'engine/infra/crypto.dart';
 export 'engine/infra/env.dart';
@@ -98,6 +101,7 @@ export 'engine/gateway/config_router.dart';
 export 'engine/gateway/kanban_router.dart';
 export 'engine/gateway/swarm_router.dart';
 export 'engine/gateway/email_router.dart';
+export 'engine/gateway/workspace_router.dart';
 
 // Email Integration
 export 'engine/email/email_models.dart';
@@ -106,6 +110,7 @@ export 'engine/email/email_poller.dart';
 
 // Agent Client Protocol (ACP)
 export 'engine/acp/protocol.dart';
+export 'engine/acp/acp_cli_support.dart';
 export 'engine/acp/acp_server.dart';
 export 'engine/acp/acp_stdio_transport.dart';
 export 'engine/acp/acp_ws_transport.dart';

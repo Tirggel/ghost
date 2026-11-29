@@ -154,6 +154,7 @@ class SwarmManager {
     required String coordinatorSessionId,
     String? model,
     String? providerHint,
+    String? workspaceDirOverride,
     void Function(String activity)? onActivityUpdate,
   }) async {
     await initialize();
@@ -199,6 +200,7 @@ class SwarmManager {
         goal: cleanGoal,
         model: model,
         providerHint: providerHint,
+        workspaceDirOverride: workspaceDirOverride,
       );
 
       if (_cancelledSwarmIds.contains(swarmId)) {
@@ -294,6 +296,7 @@ class SwarmManager {
               w,
               model: model,
               providerHint: providerHint,
+              workspaceDirOverride: workspaceDirOverride,
             ),
           ),
         );
@@ -316,6 +319,7 @@ class SwarmManager {
         verifier,
         model: model,
         providerHint: providerHint,
+        workspaceDirOverride: workspaceDirOverride,
       );
 
       if (_cancelledSwarmIds.contains(swarmId)) {
@@ -355,6 +359,7 @@ class SwarmManager {
     required String goal,
     String? model,
     String? providerHint,
+    String? workspaceDirOverride,
   }) async {
     final planSessionId = 'swarm_${swarmId}_decompose';
     final runKey = 'swarm_plan_$swarmId';
@@ -393,6 +398,7 @@ class SwarmManager {
         content: prompt,
         model: model,
         providerHint: providerHint,
+        workspaceDirOverride: workspaceDirOverride,
       );
 
       final session = agentManager.sessionManager.getSession(planSessionId);
@@ -469,6 +475,7 @@ class SwarmManager {
     SwarmMember worker, {
     String? model,
     String? providerHint,
+    String? workspaceDirOverride,
   }) async {
     if (_cancelledSwarmIds.contains(run.id)) {
       worker.state = SwarmMemberState.cancelled;
@@ -522,6 +529,7 @@ class SwarmManager {
         content: workerPrompt,
         model: model,
         providerHint: providerHint,
+        workspaceDirOverride: workspaceDirOverride,
         onActivityUpdate: (act) {
           agentManager.activeRunTracker.updateActivity(runKey, act);
         },
@@ -577,6 +585,7 @@ class SwarmManager {
     SwarmMember verifier, {
     String? model,
     String? providerHint,
+    String? workspaceDirOverride,
   }) async {
     if (_cancelledSwarmIds.contains(run.id)) {
       verifier.state = SwarmMemberState.cancelled;
@@ -629,6 +638,7 @@ class SwarmManager {
         content: verifierPrompt,
         model: model,
         providerHint: providerHint,
+        workspaceDirOverride: workspaceDirOverride,
         onActivityUpdate: (act) {
           agentManager.activeRunTracker.updateActivity(runKey, act);
         },

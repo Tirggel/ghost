@@ -14,11 +14,18 @@ echo "🚀 Starte Ghost Release-Build auf $OS_NAME..."
 flutter pub get
 
 if [[ "$OS_NAME" == "Linux" ]]; then
-  echo "📦 Kompiliere Linux Release (flutter build linux --release)..."
+  echo "📦 Kompiliere Linux Release (flutter build linux --release + ghost_acp)..."
   flutter build linux --release
 
   mkdir -p ghost-releases/linux/scripts
   cp -r build/linux/x64/release/bundle/* ghost-releases/linux/
+  dart build cli --target=bin/ghost_acp.dart -o build/cli/linux_x64
+  cp build/cli/linux_x64/bundle/bin/ghost_acp ghost-releases/linux/ghost_acp
+  if [ -d build/cli/linux_x64/bundle/lib ]; then
+    mkdir -p ghost-releases/linux/lib
+    cp -r build/cli/linux_x64/bundle/lib/* ghost-releases/linux/lib/ 2>/dev/null || true
+  fi
+  chmod +x ghost-releases/linux/ghost_acp
   cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/linux/scripts/
   if [ -d scripts/models ]; then
     mkdir -p ghost-releases/linux/scripts/models
@@ -27,11 +34,18 @@ if [[ "$OS_NAME" == "Linux" ]]; then
   echo "✅ Linux Release fertiggestellt unter: ghost-releases/linux/"
 
 elif [[ "$OS_NAME" == "Darwin" ]]; then
-  echo "📦 Kompiliere macOS Release (flutter build macos --release)..."
+  echo "📦 Kompiliere macOS Release (flutter build macos --release + ghost_acp)..."
   flutter build macos --release
 
   mkdir -p ghost-releases/mac/scripts
   cp -R build/macos/Build/Products/Release/Ghost.app ghost-releases/mac/
+  dart build cli --target=bin/ghost_acp.dart -o build/cli/macos
+  cp build/cli/macos/bundle/bin/ghost_acp ghost-releases/mac/ghost_acp
+  if [ -d build/cli/macos/bundle/lib ]; then
+    mkdir -p ghost-releases/mac/lib
+    cp -r build/cli/macos/bundle/lib/* ghost-releases/mac/lib/ 2>/dev/null || true
+  fi
+  chmod +x ghost-releases/mac/ghost_acp
   cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/mac/scripts/
   mkdir -p ghost-releases/mac/Ghost.app/Contents/Resources/scripts
   cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/mac/Ghost.app/Contents/Resources/scripts/

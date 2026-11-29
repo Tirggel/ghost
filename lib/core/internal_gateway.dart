@@ -244,10 +244,10 @@ class InternalGatewayManager {
       await taskManager.initialize();
 
       // 5. Initialize Agent Manager & Workspace
-      final wsDir = config.agent.workspace;
-      final resolvedWorkspaceDir = (wsDir == null || wsDir.isEmpty || wsDir == '.')
-          ? Env.defaultWorkspaceDir
-          : wsDir;
+      final workspaceManager = WorkspaceManager(stateDir: stateDir);
+      config = workspaceManager.migrateLegacyWorkspaceIfNeeded(config);
+      final resolvedWorkspaceDir =
+          workspaceManager.resolveActiveWorkspacePath(config);
 
       _agentManager = AgentManager(
         config: config,
@@ -260,6 +260,20 @@ class InternalGatewayManager {
         taskManager: taskManager,
       );
 
+      // Orchestrator & Swarm Manager (created before AcpServer so ACP inherits
+      // full ontology routing and /swarm capabilities)
+      _orchestrator = TaskOrchestrator(
+        taskManager: taskManager,
+        agentManager: _agentManager!,
+      );
+      _orchestrator!.initialize();
+
+      _swarmManager = SwarmManager(
+        agentManager: _agentManager!,
+        orchestrator: _orchestrator,
+      );
+      unawaited(_swarmManager!.initialize());
+
       // Setup ACP (Agent Client Protocol) for Antigravity & Zed
       final contextProvider = AcpContextProvider(
         ragEngine: _agentManager!.memorySystem.rag,
@@ -268,6 +282,8 @@ class InternalGatewayManager {
       final acpServer = AcpServer(
         agentManager: _agentManager!,
         taskManager: taskManager,
+        orchestrator: _orchestrator,
+        swarmManager: _swarmManager,
         contextProvider: contextProvider,
       );
 
@@ -299,13 +315,7 @@ class InternalGatewayManager {
       BlockchainTools.registerAll(toolRegistry, storage, _agentManager!);
       BinanceTools.registerAll(toolRegistry, storage);
 
-      // Orchestrator & Antigravity Kanban Bridge (Phase 3)
-      _orchestrator = TaskOrchestrator(
-        taskManager: taskManager,
-        agentManager: _agentManager!,
-      );
-      _orchestrator!.initialize();
-
+      // Antigravity Kanban Bridge (Phase 3)
       final automationStore = AutomationStore(stateDir: stateDir);
       _automationManager = AutomationManager(
         store: automationStore,
@@ -373,12 +383,6 @@ class InternalGatewayManager {
       });
 
       // 7. Routers
-      _swarmManager = SwarmManager(
-        agentManager: _agentManager!,
-        orchestrator: _orchestrator,
-      );
-      unawaited(_swarmManager!.initialize());
-
       _swarmRouter = SwarmRouter(
         gateway: _server!,
         swarmManager: _swarmManager!,
@@ -408,6 +412,13 @@ class InternalGatewayManager {
         agentManager: _agentManager!,
         channelManager: channelManager,
         automationManager: _automationManager,
+      ).register();
+
+      WorkspaceRouter(
+        gateway: _server!,
+        configPath: configPath,
+        agentManager: _agentManager!,
+        storage: storage,
       ).register();
 
       AutomationRouter(

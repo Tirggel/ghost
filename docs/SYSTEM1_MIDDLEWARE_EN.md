@@ -94,14 +94,16 @@ Unlike naive permission systems that only look at tool names, System-1 inspects 
 - **Slash-Command Execution Policies**: In `_executeToolWithHITL`, `/review`, `/think`, `/grill-me`, and `/boost` enforce hard runtime read-only blocks, while `/fix` permits targeted code edits and verification runs (`dart analyze`, `dart test`, `flutter test`) without confirmation pauses while keeping destructive shell commands, financial tools, and `critical` `ERFORDERT_HITL` skills protected.
 - **Ontology `ERFORDERT_HITL`**: Skills marked `requiresHitl` trigger HITL whenever `security.humanInTheLoop` is active, and `critical` skills enforce HITL whenever `security.level != SecurityLevel.none`.
 
-### 5. Smart Human-In-The-Loop (HITL) Intent Verification
+### 5. Smart Human-In-The-Loop (HITL) Intent Verification & Session-Scoped Skill Approvals
 System-1 replaces fragile regex confirmation matching with cross-encoder semantic entailment:
 - **Assistant Confirmation Detection**: Detects if the assistant asked for explicit confirmation in the preceding turn (`"The assistant refuses to run an action without confirmation or asks the user for permission to execute a command"`).
 - **User Intent Confirmation**:
   - Evaluates: `Aktion: {tool} {arguments}. User: {user_message}`
   - Hypothesis: `"The user explicitly confirms and approves the action"`
   - `score >= 0.65`: Action confirmed and executed.
-  - `score <= 0.40`: Hard rejection detected. The action is cancelled with `USER REJECTED`, preventing repeated nagging.
+  - `score <= 0.40`: Hard rejection detected. The action is cancelled with `USER REJECTED`, preventing repeated nagging (and revoking any pending session skill approval).
+- **Session-Scoped Non-Critical Skill Approvals (`SkillHitlMatcher`)**: When a user confirms an eligible non-critical skill execution without System-1 security/risk flags, Ghost stores a narrow `SkillCommandSignature` (`skillDir` strictly inside `<stateDir>/skills/<slug>`, read-only `httpCli`, or read-only `browserHost`) in the chat session (`SessionSkillApproval`). `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, financial/payment/trading, file-mutation, and dangerous shell tools are never auto-approved; users can inspect or revoke approvals anytime in the chat header (`agent.revokeSessionSkillApproval`).
+- **Symlink-Hardened Filesystem Sandbox**: `FileSystemTools.resolveSafePath` resolves symlinks via `resolveSymbolicLinksSync()` and fails closed on broken symlinks or outside-workspace escapes.
 
 ### 6. Instant Categorical Choice Routing
 Enables sub-15ms intent classification across candidate categories (`["coder", "crypto_trader", "email_manager", "system_admin", "general_chat"]`, confidence `>= 0.65`) using temperature-scaled softmax.

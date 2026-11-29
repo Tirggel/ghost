@@ -89,7 +89,7 @@ Navigate to **Settings → Toolbox → Memory → Ontology** to manage the Knowl
 
 1. **Master & Auto-Extraction Toggles**: Enable/disable Ontology Knowledge Graph injection (`ontologyEnabled`) and System-1-gated auto-extraction (`ontologyAutoExtract`).
 2. **Stats & Explorer Panel**:
-   - Filter views: **All**, **Personal**, **Governance**, and **Rules** (T-Box definitions).
+   - Filter views: **All**, **Personal**, **Governance**, and **Rules** (T-Box definitions), with live KPI breakdown of personal vs. system governance edges (`personalEdges` / `governanceEdges`).
    - Switch between **List Mode** (**Facts** with confidence, functional/inferred badges, and delete action; **Entities** with incident edge counts and cascading delete; **Rules** with `isFunctional` / `isTransitive` schemas) and **Interactive Graph Mode** ([`OntologyGraphView`](../lib/ui/screens/shell/settings/widgets/ontology_graph_view.dart) — force-directed pan/zoom canvas with node dragging, hover/click detail card, fullscreen toggle, and direct delete/inspect actions).
    - **+ Add Fact**: Add or update structured triples manually via dialog.
 3. **SFT Training Dataset Export & Import (`OntologyDatasetDialog`)**:
@@ -102,7 +102,7 @@ Navigate to **Settings → Toolbox → Memory → Ontology** to manage the Knowl
 5. **Backup, Restore & Clear**:
    - Export/import portable JSON backups (`ghost_ontology.json`) with canonical key remapping.
    - Tracked as an **independent selectable `ontology` section** (`ontology_backup.json` + `backup_manifest.json`) in **Settings → Reset → Backup & Restore**, isolated from `objectbox_rag` data and supporting **zero-restart hot-restore** for pure `ontology` archives.
-   - Clear the graph while preserving default T-Box rules (`config.clearMemory` with `type: "ontology"`).
+   - Clear learned personal facts and personal entities while preserving default T-Box rules and active skill/agent governance links (`config.clearMemory` with `type: "ontology"`, returning a reset summary of cleared personal vs. retained governance edges).
 
 ---
 

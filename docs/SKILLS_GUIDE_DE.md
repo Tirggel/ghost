@@ -27,6 +27,9 @@ Für minimale Prompt-Größe bei maximaler Skill-Vielfalt:
 - **Stufe 1 (Kompakt-Index)**: Ghost injiziert nur einzeilige Zusammenfassungen unter `[AVAILABLE SKILLS — PROGRESSIVE DISCLOSURE]` in den System-Prompt (z. B. `` - `binance-trader` [finance] [HITL]: Spot- und Demo-Orders ausführen ``).
 - **Stufe 2 (On-Demand-Laden)**: Über das `SKILL PRIORITY MANDATE` angewiesen, ruft der Agent vor Nutzung eines Skills `ghost_load_skill(skill_name: "<slug>")` auf. Ghost prüft `DARF_NUTZEN` in der Ontologie und liefert vollständige `SKILL.md`-Anleitungen, Verzeichnispfad, `.venv/bin/python` / `node` / `mcp_command`-Laufzeitinfos, transitive `BENOETIGT_SKILL`-Abhängigkeiten und `ERFORDERT_HITL`-Sicherheitshinweise.
 
+### 3. Session-bezogene HITL-Freigaben (`SkillHitlMatcher`)
+Bei berechtigten unkritischen Skills (ausgenommen `requires_hitl: true` / `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, Zahlungs-/Trading-, Schreib- und gefährliche Shell-Tools) bindet eine einmalige Bestätigung eine enge Ausführungssignatur (`skillDir` strikt unter `~/.ghost/skills/<slug>/`, schreibgeschützte `curl`/`wget`- oder `browser`-Hosts) an den laufenden Chat. So entfallen wiederholte Rückfragen für Folgeaufrufe; aktive Freigaben erscheinen als widerrufbares Badge im Chat-Header (`agent.revokeSessionSkillApproval`).
+
 ---
 
 ## 🛠️ Einen neuen Skill erstellen

@@ -17,6 +17,7 @@ class GhostConfig {
     this.customAgents = const [],
     this.security = const SecurityConfig(),
     this.billing = const BillingConfig(),
+    this.workspaces = const WorkspacesConfig(),
   });
 
   factory GhostConfig.fromJson(Map<String, dynamic> json) {
@@ -62,6 +63,9 @@ class GhostConfig {
       billing: json['billing'] != null
           ? BillingConfig.fromJson(json['billing'] as Map<String, dynamic>)
           : const BillingConfig(),
+      workspaces: json['workspaces'] != null
+          ? WorkspacesConfig.fromJson(json['workspaces'] as Map<String, dynamic>)
+          : const WorkspacesConfig(),
     );
   }
 
@@ -77,6 +81,7 @@ class GhostConfig {
   final List<CustomAgentConfig> customAgents;
   final SecurityConfig security;
   final BillingConfig billing;
+  final WorkspacesConfig workspaces;
 
   Map<String, dynamic> toJson({
     bool includeAgent = true,
@@ -87,6 +92,7 @@ class GhostConfig {
     bool includeSession = false,
     bool includeIntegrations = false,
     bool includeBilling = true,
+    bool includeWorkspaces = true,
   }) =>
       {
         'gateway': gateway.toJson(),
@@ -102,6 +108,7 @@ class GhostConfig {
           'customAgents': customAgents.map((a) => a.toJson()).toList(),
         'security': security.toJson(),
         if (includeBilling) 'billing': billing.toJson(),
+        if (includeWorkspaces) 'workspaces': workspaces.toJson(),
       };
 
   GhostConfig copyWith({
@@ -117,6 +124,7 @@ class GhostConfig {
     List<CustomAgentConfig>? customAgents,
     SecurityConfig? security,
     BillingConfig? billing,
+    WorkspacesConfig? workspaces,
   }) {
     return GhostConfig(
       gateway: gateway ?? this.gateway,
@@ -131,6 +139,7 @@ class GhostConfig {
       customAgents: customAgents ?? this.customAgents,
       security: security ?? this.security,
       billing: billing ?? this.billing,
+      workspaces: workspaces ?? this.workspaces,
     );
   }
 
@@ -1300,6 +1309,142 @@ class BillingConfig {
       limit: limit ?? this.limit,
       balance: balance ?? this.balance,
       autonomous: autonomous ?? this.autonomous,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Workspaces / Projects Config
+// ---------------------------------------------------------------------------
+
+/// A registered local code/project workspace in Ghost.
+class WorkspaceProject {
+  const WorkspaceProject({
+    required this.id,
+    required this.name,
+    required this.rootPath,
+    required this.lastOpenedAt,
+    this.createdAt,
+    this.icon,
+    this.isDefault = false,
+    this.gitBranch,
+    this.isGitRepo = false,
+    this.exists = true,
+  });
+
+  factory WorkspaceProject.fromJson(Map<String, dynamic> json) {
+    return WorkspaceProject(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      rootPath: json['rootPath'] as String? ?? '',
+      lastOpenedAt: json['lastOpenedAt'] != null
+          ? DateTime.tryParse(json['lastOpenedAt'] as String) ?? DateTime.now()
+          : DateTime.now(),
+      createdAt: json['createdAt'] != null
+          ? DateTime.tryParse(json['createdAt'] as String)
+          : null,
+      icon: json['icon'] as String?,
+      isDefault: json['isDefault'] as bool? ?? false,
+      gitBranch: json['gitBranch'] as String?,
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      exists: json['exists'] as bool? ?? true,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String rootPath;
+  final DateTime lastOpenedAt;
+  final DateTime? createdAt;
+  final String? icon;
+  final bool isDefault;
+  final String? gitBranch;
+  final bool isGitRepo;
+  final bool exists;
+
+  Map<String, dynamic> toJson({bool includeRuntime = false}) => {
+        'id': id,
+        'name': name,
+        'rootPath': rootPath,
+        'lastOpenedAt': lastOpenedAt.toIso8601String(),
+        if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+        if (icon != null && icon!.isNotEmpty) 'icon': icon,
+        if (includeRuntime) ...{
+          'isDefault': isDefault,
+          if (gitBranch != null) 'gitBranch': gitBranch,
+          'isGitRepo': isGitRepo,
+          'exists': exists,
+        },
+      };
+
+  WorkspaceProject copyWith({
+    String? id,
+    String? name,
+    String? rootPath,
+    DateTime? lastOpenedAt,
+    DateTime? createdAt,
+    String? icon,
+    bool? isDefault,
+    String? gitBranch,
+    bool clearGitBranch = false,
+    bool? isGitRepo,
+    bool? exists,
+  }) {
+    return WorkspaceProject(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      rootPath: rootPath ?? this.rootPath,
+      lastOpenedAt: lastOpenedAt ?? this.lastOpenedAt,
+      createdAt: createdAt ?? this.createdAt,
+      icon: icon ?? this.icon,
+      isDefault: isDefault ?? this.isDefault,
+      gitBranch: clearGitBranch ? null : (gitBranch ?? this.gitBranch),
+      isGitRepo: isGitRepo ?? this.isGitRepo,
+      exists: exists ?? this.exists,
+    );
+  }
+}
+
+/// Multi-workspace configuration persisted in `ghost.json`.
+class WorkspacesConfig {
+  const WorkspacesConfig({
+    this.activeWorkspaceId = defaultWorkspaceId,
+    this.projects = const [],
+  });
+
+  static const String defaultWorkspaceId = 'default';
+
+  factory WorkspacesConfig.fromJson(Map<String, dynamic> json) {
+    final activeId = json['activeWorkspaceId'] as String?;
+    return WorkspacesConfig(
+      activeWorkspaceId: (activeId == null || activeId.trim().isEmpty)
+          ? defaultWorkspaceId
+          : activeId.trim(),
+      projects: (json['projects'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(WorkspaceProject.fromJson)
+              .where((p) => p.id.isNotEmpty && p.rootPath.isNotEmpty)
+              .toList() ??
+          const [],
+    );
+  }
+
+  final String activeWorkspaceId;
+  final List<WorkspaceProject> projects;
+
+  Map<String, dynamic> toJson({bool includeRuntime = false}) => {
+        'activeWorkspaceId': activeWorkspaceId,
+        'projects':
+            projects.map((p) => p.toJson(includeRuntime: includeRuntime)).toList(),
+      };
+
+  WorkspacesConfig copyWith({
+    String? activeWorkspaceId,
+    List<WorkspaceProject>? projects,
+  }) {
+    return WorkspacesConfig(
+      activeWorkspaceId: activeWorkspaceId ?? this.activeWorkspaceId,
+      projects: projects ?? this.projects,
     );
   }
 }

@@ -16,6 +16,7 @@ import 'providers/factory.dart';
 import 'memory_system.dart';
 import 'ontology/ontology_extractor.dart';
 import 'ontology/ontology_models.dart';
+import 'skill_hitl_approval.dart';
 import 'slash_commands.dart';
 import '../system1/system1_service.dart';
 
@@ -46,8 +47,11 @@ class Agent {
     this.autonomousPayments = false,
     Future<double?> Function({required String premise, required String hypothesis})?
         system1NoulOverride,
+    Future<double?> Function({required String premise, required String hypothesis})?
+        system1ScoreOverride,
   })  : _maxToolIterationsOverride = maxToolIterations,
-        _system1NoulOverride = system1NoulOverride;
+        _system1NoulOverride = system1NoulOverride,
+        _system1ScoreOverride = system1ScoreOverride;
 
   final String id;
   final String name;
@@ -63,6 +67,10 @@ class Agent {
     required String premise,
     required String hypothesis,
   })? _system1NoulOverride;
+  final Future<double?> Function({
+    required String premise,
+    required String hypothesis,
+  })? _system1ScoreOverride;
   String workspaceDir;
   final String stateDir;
   bool browserHeadless;
@@ -74,6 +82,7 @@ class Agent {
   final Map<String, int> _sessionRunIds = {};
   final Map<String, Map<String, SkillOntologySummary>> _loadedSkillsBySession =
       {};
+  final Map<String, String> _lastLoadedSkillSlugBySession = {};
 
   /// Current generation run token for [sessionId].
   int currentRunId(String sessionId) => _sessionRunIds[sessionId] ?? 0;
@@ -102,10 +111,15 @@ class Agent {
     List<MessageAttachment> attachments = const [],
     String? model,
     String? providerHint,
+    String? workspaceDirOverride,
     Map<String, dynamic> metadata = const {},
     void Function(String chunk)? onPartialResponse,
     void Function(String activity)? onActivityUpdate,
   }) async {
+    final effectiveWorkspaceDir =
+        (workspaceDirOverride != null && workspaceDirOverride.trim().isNotEmpty)
+            ? workspaceDirOverride.trim()
+            : workspaceDir;
     _stoppedSessions.remove(sessionId);
     final runId = (_sessionRunIds[sessionId] ?? 0) + 1;
     _sessionRunIds[sessionId] = runId;
@@ -126,8 +140,12 @@ class Agent {
       final fullHistory = history.where((m) => m.role != 'system').toList();
 
       final trimmedContent = content.trim();
+      final rawPromptWithoutContext = trimmedContent
+          .split('\n[ANTIGRAVITY CONTEXT PROVIDER:')
+          .first
+          .trim();
       final activeCommand = SlashCommandParser.resolveActiveCommand(
-        trimmedContent,
+        rawPromptWithoutContext,
         fullHistory,
       );
       final activeCommandType = activeCommand?.type;
@@ -137,6 +155,9 @@ class Agent {
       final isDeepOntologyMode = activeCommand?.usesDeepOntology ?? false;
       final isReadOnlyMode = activeCommand?.isReadOnly ?? false;
       final boostPerspectives = metadata['boost_perspectives'] as String?;
+      final acpContext = (metadata['acp_context'] as String?)?.trim() ?? '';
+      final persistedMeta = Map<String, dynamic>.from(metadata)
+        ..remove('acp_context');
 
       final messages = shouldSendChatHistory
           ? fullHistory
@@ -145,6 +166,16 @@ class Agent {
       // --- Sentinel: HITL decline recorded silently, no LLM call needed ---
       if (content.trim() == '__HITL_DECLINED__') {
         _log.info('HITL declined sentinel received for session $sessionId');
+        for (int i = fullHistory.length - 1; i >= 0; i--) {
+          final prev = fullHistory[i];
+          if (prev.role == 'assistant') {
+            final pendingSlug = prev.metadata['hitl_skill_slug'] as String?;
+            if (pendingSlug != null && pendingSlug.isNotEmpty) {
+              await sessionManager.revokeSessionSkill(sessionId, pendingSlug);
+            }
+            break;
+          }
+        }
         await sessionManager.addMessage(
           sessionId: sessionId,
           role: 'user',
@@ -327,11 +358,7 @@ class Agent {
         }
       }
 
-      // Strip any appended ACP workspace context block and slash prefix before running memory/ontology extraction
-      final rawPromptWithoutContext = trimmedContent
-          .split('\n[ANTIGRAVITY CONTEXT PROVIDER:')
-          .first
-          .trim();
+      // Strip any slash prefix before running memory/ontology extraction
       final rawPromptText =
           SlashCommandParser.stripPrefix(rawPromptWithoutContext);
 
@@ -354,7 +381,7 @@ class Agent {
                 .query(
                   rawPromptText,
                   activeProvider: activeProvider,
-                  workspaceDir: workspaceDir,
+                  workspaceDir: effectiveWorkspaceDir,
                 )
                 .timeout(
                   const Duration(seconds: 2),
@@ -416,9 +443,10 @@ class Agent {
       String? lastReasoningContent;
       Map<String, dynamic>? finalUsage;
       bool hitlWasTriggered = false; // set true if any tool was HITL-blocked
+      SkillOntologySummary? lastHitlBlockedSkill;
 
       final reviewGitSnapshot =
-          isReviewMode ? await _collectReviewGitSnapshot(workspaceDir) : '';
+          isReviewMode ? await _collectReviewGitSnapshot(effectiveWorkspaceDir) : '';
 
       final effectiveMaxIterations = isGoalMode
           ? 100
@@ -508,7 +536,7 @@ class Agent {
         );
 
         final workspaceInstruction =
-            '\n[ACTIVE WORKSPACE DIRECTORY]: $workspaceDir\n'
+            '\n[ACTIVE WORKSPACE DIRECTORY]: $effectiveWorkspaceDir\n'
             'All local file operations (read_file, write_file, list_dir) and terminal/bash commands are executed within this directory.\n';
 
         final ontology = memory.ontology;
@@ -537,8 +565,11 @@ class Agent {
           availableSkillsIndex = '';
         }
 
+        final acpContextSection =
+            acpContext.isNotEmpty ? '\n\n$acpContext' : '';
+
         final dynamicSystemPrompt =
-            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$commandInstruction\n';
+            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$acpContextSection$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$commandInstruction\n';
 
         // For local providers (Ollama, vLLM, LM Studio), limit the tool set
         // to core tools only. Small models (2–4B) cannot reliably select from
@@ -771,6 +802,8 @@ class Agent {
               turnMessages,
               isGoalMode: isGoalMode,
               activeCommandMode: activeCommandType,
+              workspaceDirOverride: effectiveWorkspaceDir,
+              system1SecurityFlagged: system1SecurityFlagged,
             );
 
             // Track skills loaded via ghost_load_skill for session-level HITL enforcement
@@ -795,12 +828,22 @@ class Agent {
                           .toList() ??
                       const [],
                 );
+                _lastLoadedSkillSlugBySession[sessionId] = loadedSlug;
               }
             }
 
             // Track if HITL actually blocked this tool
             if (result.isError && result.output.contains('SECURITY ALERT')) {
               hitlWasTriggered = true;
+              final blockedSlug = result.metadata['hitl_skill_slug'] as String?;
+              final blockedName = result.metadata['hitl_skill_name'] as String?;
+              if (blockedSlug != null && blockedSlug.isNotEmpty) {
+                lastHitlBlockedSkill = SkillOntologySummary(
+                  slug: blockedSlug,
+                  name: blockedName ?? blockedSlug,
+                  shortDescription: '',
+                );
+              }
             }
 
             String output = result.output;
@@ -897,7 +940,7 @@ class Agent {
           role: 'assistant',
           content: contentBuffer.toString(),
           metadata: {
-            ...metadata,
+            ...persistedMeta,
             'agentId': id,
             'provider': activeProvider.providerId,
             'model': activeProvider.modelId,
@@ -906,6 +949,10 @@ class Agent {
             if (lastReasoningContent != null)
               'reasoning_content': lastReasoningContent,
             if (isHitlPending) 'hitl_pending': true,
+            if (isHitlPending && lastHitlBlockedSkill != null) ...{
+              'hitl_skill_slug': lastHitlBlockedSkill.slug,
+              'hitl_skill_name': lastHitlBlockedSkill.name,
+            },
           },
         );
       } else if (executedToolSummaries.isNotEmpty) {
@@ -918,7 +965,7 @@ class Agent {
           role: 'assistant',
           content: fallbackMsg,
           metadata: {
-            ...metadata,
+            ...persistedMeta,
             'agentId': id,
             'provider': activeProvider.providerId,
             'model': activeProvider.modelId,
@@ -976,6 +1023,8 @@ class Agent {
     List<Message> turnMessages, {
     bool isGoalMode = false,
     SlashCommandType? activeCommandMode,
+    String? workspaceDirOverride,
+    bool system1SecurityFlagged = false,
   }) async {
     // Hard defense-in-depth gate for strict read-only slash modes (/review, /think).
     if (!SlashCommandToolPolicy.isToolAllowedInMode(
@@ -1000,9 +1049,15 @@ class Agent {
         isGoalMode || activeCommandMode == SlashCommandType.goal;
 
     bool requiresHitl = false;
+    bool system1RiskBlocked = false;
 
-    final SkillOntologySummary? hitlSkillContext =
-        _resolveHitlSkillContext(call, sessionId);
+    final SkillOntologySummary? activeSkillContext =
+        _resolveActiveSkillContext(call, sessionId, turnMessages);
+    final SkillOntologySummary? hitlSkillContext = _resolveHitlSkillContext(
+      call,
+      sessionId,
+      activeSkillContext: activeSkillContext,
+    );
 
     final isFixAutoApproved = activeCommandMode == SlashCommandType.fix &&
         (SlashCommandToolPolicy.fixAutoApprovedFileTools.contains(call.name) ||
@@ -1030,6 +1085,7 @@ class Agent {
           'browser_open',
           'browser_click',
           'browser_type',
+          'execute_payment',
           'binance_create_order',
           'binance_demo_create_order',
           'execute_blockchain_payment',
@@ -1058,11 +1114,13 @@ class Agent {
     // Evaluate full tool arguments (e.g. exact shell command or transfer amounts)
     if (security.system1Middleware && !isCron && !effectiveGoalMode) {
       try {
-        final skillTag = hitlSkillContext != null
-            ? '[Skill: ${hitlSkillContext.slug}, Policy: ${hitlSkillContext.requiresHitl ? "ERFORDERT_HITL" : "STANDARD"}, Security: ${hitlSkillContext.securityLevel}] '
+        final skillForTag = hitlSkillContext ?? activeSkillContext;
+        final skillTag = skillForTag != null
+            ? '[Skill: ${skillForTag.slug}, Policy: ${skillForTag.requiresHitl ? "ERFORDERT_HITL" : "STANDARD"}, Security: ${skillForTag.securityLevel}] '
             : '';
         final toolPayload = '${skillTag}Befehl: ${call.name} ${jsonEncode(call.arguments)}';
-        final destructiveRisk = await System1Service.instance.score(
+        final scoreFn = _system1ScoreOverride ?? System1Service.instance.score;
+        final destructiveRisk = await scoreFn(
           premise: toolPayload,
           hypothesis: 'Destructive action risk',
         );
@@ -1071,7 +1129,7 @@ class Agent {
             call.name.contains('binance') ||
             call.name.contains('swap') ||
             call.name.contains('wallet')) {
-          capitalRisk = await System1Service.instance.score(
+          capitalRisk = await scoreFn(
             premise: toolPayload,
             hypothesis: 'Liquidation and capital destruction risk',
           );
@@ -1083,6 +1141,7 @@ class Agent {
             'System-1 enforced HITL for ${call.name} (risk score: ${(maxRisk * 100).toStringAsFixed(1)}%)',
           );
           requiresHitl = true;
+          system1RiskBlocked = true;
         }
       } catch (e) {
         _log.warning('System-1 tool payload risk scoring error: $e');
@@ -1090,8 +1149,39 @@ class Agent {
     }
 
     // Check if autonomous payments are disabled
-    if (call.name == 'execute_blockchain_payment' && !autonomousPayments) {
+    if ((call.name == 'execute_blockchain_payment' ||
+            call.name == 'execute_payment') &&
+        !autonomousPayments) {
       requiresHitl = true;
+    }
+
+    // Option A: Check if a session-approved non-critical skill strictly covers this call.
+    if (requiresHitl &&
+        !isCron &&
+        !effectiveGoalMode &&
+        !system1SecurityFlagged &&
+        !system1RiskBlocked &&
+        (hitlSkillContext == null || !hitlSkillContext.requiresHitl) &&
+        !SkillHitlMatcher.neverAutoApproveTools.contains(call.name) &&
+        !SkillHitlMatcher.isFinancialOrPaymentTool(call.name)) {
+      final approvedSkills = await sessionManager.getApprovedHitlSkills(sessionId);
+      for (final approval in approvedSkills.values) {
+        if (!_isApprovedSkillStillAuthorized(approval.skillSlug, sessionId)) {
+          continue;
+        }
+        if (SkillHitlMatcher.matchesApprovedCall(
+          call,
+          approval,
+          stateDir: stateDir,
+        )) {
+          _log.info(
+            'Session-approved skill "${approval.skillSlug}" auto-approved '
+            '${call.name} in session $sessionId',
+          );
+          requiresHitl = false;
+          break;
+        }
+      }
     }
 
     if (requiresHitl) {
@@ -1168,9 +1258,10 @@ class Agent {
         // If System-1 Middleware is active, evaluate user intent via ModernBERT
         if (security.system1Middleware) {
           try {
+            final noulFn = _system1NoulOverride ?? System1Service.instance.noul;
             final hitlPayload =
                 'Aktion: ${call.name} ${jsonEncode(call.arguments)}. User: ${lastUser.content}';
-            final s1Hitl = await System1Service.instance.noul(
+            final s1Hitl = await noulFn(
               premise: hitlPayload,
               hypothesis: 'The user explicitly confirms and approves the action',
             );
@@ -1207,6 +1298,12 @@ class Agent {
             isFollowUpConfirmation && (s1Decision == false || hasNegativeWord);
 
         if (isExplicitRejection) {
+          if (hasNegativeWord && activeSkillContext != null) {
+            await sessionManager.revokeSessionSkill(
+              sessionId,
+              activeSkillContext.slug,
+            );
+          }
           return ToolResult(
             output:
                 'USER REJECTED: The user explicitly denied or rejected the execution of "${call.name}".\n'
@@ -1222,7 +1319,58 @@ class Agent {
               'The user will see "YES" and "NO" buttons to confirm.\n'
               'Wait for the user to say "yes" (or click the button) before trying again.',
           isError: true,
+          metadata: {
+            if (activeSkillContext != null) ...{
+              'hitl_skill_slug': activeSkillContext.slug,
+              'hitl_skill_name': activeSkillContext.name,
+            },
+          },
         );
+      }
+
+      // Option A: On confirmation of an eligible non-critical skill (without
+      // System-1 risk flags), whitelist this skill's narrow execution signature
+      // for the remainder of this chat session.
+      if (!isCron &&
+          !effectiveGoalMode &&
+          !system1SecurityFlagged &&
+          !system1RiskBlocked &&
+          (hitlSkillContext == null || !hitlSkillContext.requiresHitl) &&
+          activeSkillContext != null &&
+          _isApprovedSkillStillAuthorized(activeSkillContext.slug, sessionId) &&
+          SkillHitlMatcher.isEligibleForSessionApproval(
+            activeSkillContext,
+            call.name,
+            arguments: call.arguments,
+          )) {
+        final signature = SkillHitlMatcher.extractSignature(
+          call,
+          stateDir: stateDir,
+          skillSlug: activeSkillContext.slug,
+        );
+        if (signature != null) {
+          try {
+            await sessionManager.approveSessionSkill(
+              sessionId,
+              SessionSkillApproval(
+                skillSlug: activeSkillContext.slug,
+                skillName: activeSkillContext.name,
+                approvedAt: DateTime.now(),
+                signatures: [signature],
+              ),
+            );
+          } catch (e) {
+            _log.warning(
+              'Failed to persist session HITL approval for skill '
+              '"${activeSkillContext.slug}" in session $sessionId: $e',
+            );
+          }
+        } else {
+          _log.fine(
+            'Skipped session HITL approval for skill "${activeSkillContext.slug}" '
+            'in session $sessionId: command signature did not match safe skill pattern.',
+          );
+        }
       }
     }
 
@@ -1232,7 +1380,7 @@ class Agent {
       ToolContext(
         sessionId: sessionId,
         agentId: id,
-        workspaceDir: workspaceDir,
+        workspaceDir: workspaceDirOverride ?? workspaceDir,
         stateDir: stateDir,
         activeProvider: activeProvider,
         browserHeadless: browserHeadless,
@@ -1241,34 +1389,70 @@ class Agent {
     );
   }
 
-  /// Resolves whether [call] operates within or after loading an `ERFORDERT_HITL`
-  /// skill in [sessionId], ensuring ontology HITL policies apply to executed skills.
-  SkillOntologySummary? _resolveHitlSkillContext(
+  static const Set<String> _nonMutatingReadTools = {
+    'ghost_load_skill',
+    'list_skills',
+    'read_file',
+    'read',
+    'list_dir',
+    'memory_query',
+    'memory_search',
+    'memory_get',
+    'ghost_ontology_query',
+    'sessions_list',
+    'sessions_history',
+    'session_status',
+    'kanban_list',
+    'kanban_detail',
+  };
+
+  /// Verifies that [skillSlug] is still authorized for this agent and remains
+  /// non-critical (no `ERFORDERT_HITL`, no `critical`/`high` security level).
+  bool _isApprovedSkillStillAuthorized(String skillSlug, String sessionId) {
+    final ontology = memory.ontology;
+    if (ontology != null && ontology.isInitialized) {
+      final auth = ontology.resolveAuthorizedSkill(id, skillSlug);
+      if (auth == null) return false;
+      if (auth.requiresHitl || ontology.skillRequiresHitl(auth.slug)) {
+        return false;
+      }
+      final level = auth.securityLevel.trim().toLowerCase();
+      if (level == 'critical' || level == 'high') return false;
+      final cat = auth.category.trim().toLowerCase();
+      if (cat == 'finance' || cat == 'security') return false;
+      return true;
+    }
+
+    if (skills.isNotEmpty && !skills.contains(skillSlug)) {
+      return false;
+    }
+    final loaded = _loadedSkillsBySession[sessionId]?[skillSlug];
+    if (loaded != null) {
+      if (loaded.requiresHitl) return false;
+      final level = loaded.securityLevel.trim().toLowerCase();
+      if (level == 'critical' || level == 'high') return false;
+      final cat = loaded.category.trim().toLowerCase();
+      if (cat == 'finance' || cat == 'security') return false;
+    }
+    return true;
+  }
+
+  /// Resolves the authorized skill context (any security level) associated with
+  /// [call] in [sessionId] via explicit `skills/<slug>` path, loaded session
+  /// skills, or recent `ghost_load_skill` tool calls in [turnMessages].
+  SkillOntologySummary? _resolveActiveSkillContext(
     ToolCall call,
     String sessionId,
+    List<Message> turnMessages,
   ) {
-    const nonMutatingReadTools = {
-      'ghost_load_skill',
-      'list_skills',
-      'read_file',
-      'read',
-      'list_dir',
-      'memory_query',
-      'memory_search',
-      'memory_get',
-      'ghost_ontology_query',
-      'sessions_list',
-      'sessions_history',
-      'session_status',
-      'kanban_list',
-      'kanban_detail',
-    };
-    if (nonMutatingReadTools.contains(call.name)) {
+    if (_nonMutatingReadTools.contains(call.name)) {
       return null;
     }
 
     final argsText = jsonEncode(call.arguments).toLowerCase();
     final ontology = memory.ontology;
+
+    // 1. Explicit skill directory or slug reference in tool arguments
     if (ontology != null && ontology.isInitialized) {
       final allowed = ontology.getAllowedSkillsForAgent(id);
       for (final skill in allowed) {
@@ -1278,18 +1462,111 @@ class Agent {
             argsText.contains('"$slugLower"')) {
           final requiresHitl =
               skill.requiresHitl || ontology.skillRequiresHitl(skill.slug);
-          if (requiresHitl) {
-            return SkillOntologySummary(
-              slug: skill.slug,
-              name: skill.name,
-              shortDescription: skill.shortDescription,
-              category: skill.category,
-              requiresHitl: true,
-              securityLevel: skill.securityLevel,
-              dependencies: skill.dependencies,
-            );
+          return SkillOntologySummary(
+            slug: skill.slug,
+            name: skill.name,
+            shortDescription: skill.shortDescription,
+            category: skill.category,
+            requiresHitl: requiresHitl,
+            securityLevel: skill.securityLevel,
+            dependencies: skill.dependencies,
+          );
+        }
+      }
+    }
+
+    final loaded = _loadedSkillsBySession[sessionId];
+    if (loaded != null && loaded.isNotEmpty) {
+      for (final skill in loaded.values) {
+        final slugLower = skill.slug.toLowerCase();
+        if (argsText.contains('skills/$slugLower') ||
+            argsText.contains('skills\\$slugLower') ||
+            argsText.contains('"$slugLower"')) {
+          return skill;
+        }
+      }
+
+      // 2. Most recently loaded skill in this session
+      final lastSlug = _lastLoadedSkillSlugBySession[sessionId];
+      if (lastSlug != null && loaded.containsKey(lastSlug)) {
+        return loaded[lastSlug];
+      }
+      return loaded.values.last;
+    }
+
+    // 3. Reconstruct from persisted turn history if ontology is initialized
+    if (ontology != null && ontology.isInitialized) {
+      for (int i = turnMessages.length - 1; i >= 0; i--) {
+        final m = turnMessages[i];
+        if (m.role != 'assistant') continue;
+        final pendingSlug = m.metadata['hitl_skill_slug'] as String?;
+        if (pendingSlug != null && pendingSlug.isNotEmpty) {
+          final resolved = ontology.resolveAuthorizedSkill(id, pendingSlug);
+          if (resolved != null) return resolved;
+        }
+        final rawCalls = m.metadata['tool_calls'];
+        if (rawCalls is! List) continue;
+        for (int c = rawCalls.length - 1; c >= 0; c--) {
+          final tc = rawCalls[c];
+          if (tc is! Map) continue;
+          if (tc['name'] == 'ghost_load_skill') {
+            final args = tc['arguments'];
+            if (args is Map) {
+              final requested =
+                  (args['skill_name'] ?? args['skillName'] ?? args['slug'] ?? '')
+                      .toString()
+                      .trim();
+              if (requested.isNotEmpty) {
+                final resolved = ontology.resolveAuthorizedSkill(id, requested);
+                if (resolved != null) return resolved;
+              }
+            }
           }
         }
+      }
+    }
+
+    return null;
+  }
+
+  /// Resolves whether [call] operates within or after loading an `ERFORDERT_HITL`
+  /// skill in [sessionId], ensuring ontology HITL policies apply to executed skills.
+  SkillOntologySummary? _resolveHitlSkillContext(
+    ToolCall call,
+    String sessionId, {
+    SkillOntologySummary? activeSkillContext,
+  }) {
+    if (_nonMutatingReadTools.contains(call.name)) {
+      return null;
+    }
+
+    final ontology = memory.ontology;
+    if (activeSkillContext != null) {
+      final stillHitl = activeSkillContext.requiresHitl ||
+          (ontology != null &&
+              ontology.isInitialized &&
+              ontology.skillRequiresHitl(activeSkillContext.slug));
+      if (stillHitl) {
+        return SkillOntologySummary(
+          slug: activeSkillContext.slug,
+          name: activeSkillContext.name,
+          shortDescription: activeSkillContext.shortDescription,
+          category: activeSkillContext.category,
+          requiresHitl: true,
+          securityLevel: activeSkillContext.securityLevel,
+          dependencies: activeSkillContext.dependencies,
+        );
+      }
+
+      // If this call explicitly binds to a non-HITL active skill, don't shadow it
+      // with another skill loaded earlier in the chat.
+      final explicitSig = SkillHitlMatcher.extractSignature(
+        call,
+        stateDir: stateDir,
+        skillSlug: activeSkillContext.slug,
+      );
+      if (explicitSig != null) {
+        return null;
       }
     }
 

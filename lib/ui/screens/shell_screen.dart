@@ -212,10 +212,19 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
 
     if (result != null) {
       final newId = const Uuid().v4();
-      ref.read(shellProvider.notifier).setActiveSession(newId);
+      final shellNotifier = ref.read(shellProvider.notifier);
+      shellNotifier.setShowKanban(false);
+      shellNotifier.setShowEmail(false);
+      shellNotifier.setShowAutomations(false);
+      shellNotifier.setShowSwarmBoard(false);
+      shellNotifier.setActiveSession(newId);
 
       final config = ref.read(configProvider);
       final identityName = config.identity.name;
+      final activeWorkspace = ref.read(workspacesProvider).activeProject;
+      if (activeWorkspace != null) {
+        shellNotifier.setProjectExpanded(activeWorkspace.id, true);
+      }
 
       // Optimistically add to list
       ref
@@ -225,9 +234,12 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
               id: newId,
               model: result['model'],
               provider: result['provider'],
+              workspaceId: activeWorkspace?.id,
+              workspaceName: activeWorkspace?.name,
               messageCount: 0,
               agentName: identityName,
               createdAt: DateTime.now(),
+              lastActiveAt: DateTime.now(),
             ),
           );
 
@@ -336,7 +348,6 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
             children: [
               if (!isSwarmFullscreen)
                 MainSidebar(
-                  onNewChat: _newChat,
                   searchController: _searchController,
                   onShowSettings: () => _showSettings(context),
                   onConfirmDeleteFolder: (agentName, sessions) =>

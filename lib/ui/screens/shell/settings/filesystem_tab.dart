@@ -43,8 +43,8 @@ class _FilesystemTabState extends ConsumerState<FilesystemTab> with SettingsSave
   Widget build(BuildContext context) {
     ref.listen(configProvider, (prev, next) {
       if (isSaveLoading) return;
-      final ws = next.agent.workspace;
-      if (ws != null && ws.isNotEmpty && _controller.text.isEmpty) {
+      final ws = next.agent.workspace ?? '';
+      if (ws != (prev?.agent.workspace ?? '')) {
         _controller.text = ws;
       }
     });

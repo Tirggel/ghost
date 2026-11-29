@@ -207,6 +207,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final agentModel = currentSession?.model ?? config.agent.model;
       final agentProvider = currentSession?.provider ?? config.agent.provider;
       final sessionAgentId = currentSession?.agentId;
+      final sessionWorkspaceId = currentSession != null
+          ? currentSession.workspaceId
+          : ref.read(workspacesProvider).activeWorkspaceId;
 
       await ref.read(gatewayClientProvider).call('agent.chat', {
         'content': text,
@@ -214,6 +217,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         'model': agentModel,
         'provider': agentProvider,
         if (sessionAgentId != null) 'agentId': sessionAgentId,
+        if (sessionWorkspaceId != null && sessionWorkspaceId.isNotEmpty)
+          'workspaceId': sessionWorkspaceId,
         'attachments': chatAttachments.map((a) => a.toJson()).toList(),
       });
     } catch (_) {}
@@ -325,6 +330,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final ChatSession? currentSession = sessions
         .where((s) => s.id == widget.sessionId)
         .firstOrNull;
+    final workspacesState = ref.watch(workspacesProvider);
+    final effectiveWorkspaceId = currentSession != null
+        ? currentSession.workspaceId
+        : workspacesState.activeWorkspaceId;
+    final activeWorkspace = (effectiveWorkspaceId != null &&
+            effectiveWorkspaceId.isNotEmpty)
+        ? workspacesState.projects
+            .where((p) => p.id == effectiveWorkspaceId)
+            .firstOrNull
+        : null;
 
     // Auto-scroll on new content
     ref.listen(chatProvider, (prev, next) {
@@ -397,47 +412,91 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                if (currentSession?.agentName != null &&
-                                    currentSession!.agentName!.isNotEmpty) ...[
-                                  const SizedBox(height: 3),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.primary
-                                          .withValues(alpha: 0.1),
-                                      border: Border.all(
-                                        color: AppColors.primary
-                                            .withValues(alpha: 0.35),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          (currentSession.agentId != null &&
-                                                  currentSession.agentId !=
-                                                      'default' &&
-                                                  currentSession.agentId !=
-                                                      'default-agent')
-                                              ? Icons.hub_outlined
-                                              : Icons.smart_toy_outlined,
-                                          size: 11,
-                                          color: AppColors.primary,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '${'chat.active_agent'.tr()}: ${currentSession.agentName!}',
-                                          style: const TextStyle(
-                                            color: AppColors.primary,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
+                                if ((currentSession?.agentName != null &&
+                                        currentSession!
+                                            .agentName!
+                                            .isNotEmpty) ||
+                                    activeWorkspace != null ||
+                                    workspacesState.projects.isNotEmpty ||
+                                    (currentSession
+                                            ?.approvedHitlSkills.isNotEmpty ??
+                                        false)) ...[
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (currentSession?.agentName != null &&
+                                          currentSession!
+                                              .agentName!
+                                              .isNotEmpty)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.primary
+                                                .withValues(alpha: 0.1),
+                                            border: Border.all(
+                                              color: AppColors.primary
+                                                  .withValues(alpha: 0.35),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                (currentSession.agentId !=
+                                                            null &&
+                                                        currentSession
+                                                                .agentId !=
+                                                            'default' &&
+                                                        currentSession
+                                                                .agentId !=
+                                                            'default-agent')
+                                                    ? Icons.hub_outlined
+                                                    : Icons.smart_toy_outlined,
+                                                size: 11,
+                                                color: AppColors.primary,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                '${'chat.active_agent'.tr()}: ${currentSession.agentName!}',
+                                                style: const TextStyle(
+                                                  color: AppColors.primary,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                      _ActiveWorkspaceBadge(
+                                        workspacesState: workspacesState,
+                                        activeProject: activeWorkspace,
+                                        onSelectWorkspace: (id) => ref
+                                            .read(workspacesProvider.notifier)
+                                            .activateWorkspaceAndSyncSession(id),
+                                        onSelectGeneralChat: () => ref
+                                            .read(workspacesProvider.notifier)
+                                            .enterGeneralChatMode(),
+                                      ),
+                                      if (currentSession != null)
+                                        for (final skill in currentSession
+                                            .approvedHitlSkills)
+                                          _SessionApprovedSkillChip(
+                                            skill: skill,
+                                            onRevoke: () => ref
+                                                .read(sessionsProvider.notifier)
+                                                .revokeSessionSkillApproval(
+                                                  widget.sessionId,
+                                                  skill.slug,
+                                                ),
+                                          ),
+                                    ],
                                   ),
                                 ],
                               ],
@@ -621,6 +680,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   );
                 }
                 final m = visibleMessages[index];
+                final isLatest =
+                    !chatState.isProcessing &&
+                    index == visibleMessages.length - 1;
                 return Container(
                   key: key,
                   child: MessageBubble(
@@ -633,6 +695,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     searchQuery: _searchQuery,
                     matchStartIndex: messageMatchOffsets[index] ?? 0,
                     activeMatchIndex: _currentSearchIndex,
+                    isLatestMessage: isLatest,
                   ),
                 );
               },
@@ -672,6 +735,250 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         },
       },
       child: Focus(autofocus: true, child: contentColumn),
+    );
+  }
+}
+
+class _ActiveWorkspaceBadge extends StatelessWidget {
+  const _ActiveWorkspaceBadge({
+    required this.workspacesState,
+    required this.activeProject,
+    required this.onSelectWorkspace,
+    required this.onSelectGeneralChat,
+  });
+
+  static const String _generalMenuValue = '__general__';
+
+  final WorkspacesState workspacesState;
+  final WorkspaceProject? activeProject;
+  final Future<void> Function(String id) onSelectWorkspace;
+  final Future<void> Function() onSelectGeneralChat;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = activeProject;
+    final isGeneralMode = active == null;
+    final displayName = isGeneralMode
+        ? 'workspaces.general_chat_badge'.tr()
+        : (active.isDefault ? 'workspaces.default_name'.tr() : active.name);
+    final branchSuffix = (!isGeneralMode &&
+            active.isGitRepo &&
+            active.gitBranch != null &&
+            active.gitBranch!.isNotEmpty)
+        ? ' · ${active.gitBranch}'
+        : '';
+    final projects = workspacesState.projects;
+
+    return Tooltip(
+      message: isGeneralMode
+          ? 'workspaces.general_chat_tooltip'.tr()
+          : (active.rootPath.isNotEmpty
+              ? active.rootPath
+              : '~/.ghost/workspace'),
+      child: PopupMenuButton<String>(
+        key: const ValueKey('chat_active_workspace_badge'),
+        tooltip: 'workspaces.switch_tooltip'.tr(),
+        color: AppColors.surface,
+        padding: EdgeInsets.zero,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
+          side: BorderSide(color: AppColors.border),
+        ),
+        onSelected: (value) {
+          if (value == _generalMenuValue) {
+            onSelectGeneralChat();
+          } else {
+            onSelectWorkspace(value);
+          }
+        },
+        itemBuilder: (ctx) => [
+          PopupMenuItem<String>(
+            value: _generalMenuValue,
+            child: Row(
+              children: [
+                Icon(
+                  isGeneralMode ? Icons.check : Icons.chat_bubble_outline,
+                  size: 14,
+                  color: isGeneralMode ? AppColors.primary : AppColors.textDim,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'workspaces.general_chat_badge'.tr(),
+                    style: TextStyle(
+                      color:
+                          isGeneralMode ? AppColors.primary : AppColors.textMain,
+                      fontSize: 12,
+                      fontWeight:
+                          isGeneralMode ? FontWeight.w800 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (projects.isNotEmpty) const PopupMenuDivider(height: 1),
+          ...projects.map((proj) {
+            final isSelected = !isGeneralMode && proj.id == active.id;
+            final label =
+                proj.isDefault ? 'workspaces.default_name'.tr() : proj.name;
+            return PopupMenuItem<String>(
+              value: proj.id,
+              child: Row(
+                children: [
+                  Icon(
+                    isSelected
+                        ? Icons.check
+                        : (proj.isDefault
+                            ? Icons.home_work_outlined
+                            : Icons.folder_outlined),
+                    size: 14,
+                    color: isSelected ? AppColors.primary : AppColors.textDim,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color:
+                            isSelected ? AppColors.primary : AppColors.textMain,
+                        fontSize: 12,
+                        fontWeight:
+                            isSelected ? FontWeight.w800 : FontWeight.w500,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (proj.isGitRepo && proj.gitBranch != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      proj.gitBranch!,
+                      style: const TextStyle(
+                        color: AppColors.textDim,
+                        fontSize: 10,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }),
+        ],
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(
+              color: (!isGeneralMode && !active.exists)
+                  ? AppColors.warning
+                  : AppColors.border,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isGeneralMode
+                    ? Icons.chat_bubble_outline
+                    : (!active.exists
+                        ? Icons.warning_amber_rounded
+                        : (active.isDefault
+                            ? Icons.home_work_outlined
+                            : Icons.code)),
+                size: 11,
+                color: (!isGeneralMode && !active.exists)
+                    ? AppColors.warning
+                    : (isGeneralMode ? AppColors.textDim : AppColors.textMain),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '$displayName$branchSuffix',
+                style: TextStyle(
+                  color:
+                      isGeneralMode ? AppColors.textDim : AppColors.textMain,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 2),
+              const Icon(
+                Icons.keyboard_arrow_down,
+                size: 12,
+                color: AppColors.textDim,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionApprovedSkillChip extends StatelessWidget {
+  const _SessionApprovedSkillChip({
+    required this.skill,
+    required this.onRevoke,
+  });
+
+  final SessionSkillApprovalInfo skill;
+  final VoidCallback onRevoke;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = skill.name.trim().isNotEmpty ? skill.name : skill.slug;
+    return Tooltip(
+      message: 'chat.session_skill_approved_tooltip'.tr(
+        namedArgs: {'skill': label},
+      ),
+      child: Container(
+        key: ValueKey('session_skill_chip_${skill.slug}'),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.verified_user_outlined,
+              size: 11,
+              color: AppColors.textDim,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              skill.slug,
+              style: const TextStyle(
+                color: AppColors.textMain,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Tooltip(
+              message: 'chat.revoke_skill_approval_tooltip'.tr(
+                namedArgs: {'skill': label},
+              ),
+              child: InkWell(
+                key: ValueKey('revoke_session_skill_${skill.slug}'),
+                onTap: onRevoke,
+                hoverColor: Colors.transparent,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                child: const Padding(
+                  padding: EdgeInsets.all(1),
+                  child: Icon(
+                    Icons.close,
+                    size: 11,
+                    color: AppColors.textDim,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

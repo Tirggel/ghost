@@ -129,8 +129,12 @@ class MemoryQueryTool extends Tool {
     }
 
     try {
-      final results = await engine.query(query,
-          limit: limit, activeProvider: context.activeProvider);
+      final results = await engine.query(
+        query,
+        limit: limit,
+        activeProvider: context.activeProvider,
+        workspaceDir: context.workspaceDir,
+      );
 
       if (results.isEmpty) {
         return const ToolResult(output: 'No relevant memories found.');
