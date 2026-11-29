@@ -80,7 +80,7 @@ Die asynchrone Post-Turn-Faktenextraktion (`OntologyExtractor.extractAndAssertFa
 ```dart
 security.system1Middleware && !system1SecurityFlagged && !hitlWasTriggered && !isAborted()
 ```
-Manipulierte, phishingsensitive oder HITL-abgefangene Eingaben (ebenso wie `cron_`, `run_` und `auto_`-Sessions) können somit niemals gefälschte Fakten in den ObjectBox Knowledge Graph einschleusen.
+Manipulierte, phishingsensitive oder HITL-abgefangene Eingaben – ebenso wie schreibgeschützte Slash-Modi (`/review`, `/think`, `/grill-me`, `/boost`) und interne Sessions (`auto_`, `cron_`, `run_`, `swarm_`, `team_`, `browser_` über `SlashCommandParser.isInternalSessionId`) – können somit niemals gefälschte Fakten in den ObjectBox Knowledge Graph einschleusen.
 
 ### 4. Dynamisches Tool-Payload-Risiko-Scoring & Ontologie-Governance (`ERFORDERT_HITL`)
 Statt Werkzeuge nur nach ihrem Namen einzustufen, analysiert System-1 die **vollständigen Argumente** inklusive Ontologie-Governance-Kontext (`[Skill: <slug>, Policy: ERFORDERT_HITL|STANDARD, Security: <level>]`):
@@ -91,6 +91,7 @@ Statt Werkzeuge nur nach ihrem Namen einzustufen, analysiert System-1 die **voll
   - Wird bei Zahlungs-, Wallet-, Binance- oder Swap-Tools automatisch hinzugezogen.
   - `hypothesis`: `"Liquidation and capital destruction risk"`
 - **Schwellenwert**: Bei `maxRisk >= 0.65` verlangt Ghost zwingend eine Nutzerbestätigung (HITL) – ausgenommen im unbeaufsichtigten `cron_`/`auto_`- oder `/goal`-Betrieb.
+- **Slash-Command-Ausführungsrichtlinien**: In `_executeToolWithHITL` erzwingen `/review`, `/think`, `/grill-me` und `/boost` harte Read-Only-Laufzeitsperren, während `/fix` gezielte Code-Edits und Verifikationsläufe (`dart analyze`, `dart test`, `flutter test`) ohne Bestätigungspausen erlaubt und destruktive Shell-Befehle, Finanz-Tools sowie `critical` `ERFORDERT_HITL`-Skills weiter über System-1/HITL schützt.
 - **Ontologie `ERFORDERT_HITL`**: Skills mit `requiresHitl` triggern HITL bei aktivem `security.humanInTheLoop`; `critical`-Skills erzwingen HITL bereits sobald `security.level != SecurityLevel.none` ist.
 
 ### 5. Smarte Human-In-The-Loop (HITL) Intent-Prüfung

@@ -51,8 +51,9 @@ Never delete `lib/engine/infra/objectbox_flutter_libs_stub.dart`.
   - `isTransitive = true` (e.g., `LIEGT_IN`, `TEIL_VON`, `BENOETIGT_SKILL`): supports recursive multi-hop traversal (`queryFactsForEntity`, up to depth 4).
 - **Pre/Post-Turn Pipeline (`lib/engine/agent/ontology/ontology_extractor.dart`)**:
   - Pre-turn injects compact non-governance triples as `[KNOWLEDGE GRAPH (VERIFIED STRUCTURED FACTS)]`.
-  - Post-turn async extraction (`OntologyExtractor.extractAndAssertFacts`) in `lib/engine/agent/agent.dart` **must remain strictly gated** behind System-1 security checks (`security.system1Middleware && !system1SecurityFlagged && !hitlWasTriggered && !isAborted()`) to prevent **Memory Poisoning** (and skipped for `cron_`, `run_`, `auto_` sessions).
-- **UI**: `lib/ui/screens/shell/settings/widgets/ontology_section.dart`, `ontology_explorer_panel.dart`, and `ontology_query_inspector.dart`.
+  - Post-turn async extraction (`OntologyExtractor.extractAndAssertFacts`) in `lib/engine/agent/agent.dart` **must remain strictly gated** behind System-1 security checks (`security.system1Middleware && !system1SecurityFlagged && !hitlWasTriggered && !isAborted()`) to prevent **Memory Poisoning** (and skipped for internal sessions matching `SlashCommandParser.isInternalSessionId`: `cron_`, `run_`, `auto_`, `swarm_`, `team_`, `browser_`).
+- **UI & Dataset**: `lib/ui/screens/shell/settings/widgets/ontology_section.dart`, `ontology_explorer_panel.dart`, `ontology_graph_view.dart`, `ontology_query_inspector.dart`, `ontology_dataset_dialog.dart`, and `lib/engine/agent/ontology/ontology_dataset_exporter.dart` (`memory.ontology.exportDataset` / `importDataset`).
+- **System Backup & Restore**: `ontology` is an independent section in `config.backup` / `config.inspectBackup` / `config.restore` (`lib/engine/gateway/config_router.dart`) tracked via `backup_manifest.json` (isolating shared `objectbox_rag` data when `memory` is restored without `ontology`, and supporting zero-restart hot-restore for pure `ontology` archives).
 
 ---
 
@@ -65,6 +66,10 @@ Never delete `lib/engine/infra/objectbox_flutter_libs_stub.dart`.
   - Phishing / fraud check
 - **Tool Execution & HITL (`_executeToolWithHITL`)**:
   - Sensitive tools (`bash`, `write_file`, `edit_file`, `delete_file`, `browser*`, `binance_*`, `execute_blockchain_payment`, `execute_token_swap`, etc.) require HITL when `security.humanInTheLoop` is enabled (unless `isCron` or `isGoalMode`).
+  - **Slash-Command Execution Policies (`lib/engine/agent/slash_commands.dart`)**:
+    - `/review`, `/think`, `/grill-me`, and `/boost` enforce **strict read-only guarantees** via pre-LLM tool filtering and a hard runtime block in `_executeToolWithHITL` (also skipping post-turn `OntologyExtractor` writes). `/review` injects a pre-turn `git status`/`git diff` snapshot via `Process.run('git', ...)` and permits only allowlisted read-only `bash` commands; `/think` and `/boost` disable `bash` completely and query the Knowledge Graph with `maxDepth: 4, maxFacts: 30`; `/grill-me` is sticky read-only for interactive Q&A with answer options.
+    - `/fix` allows targeted code edits (`edit_file`, `apply_patch`, `write_file`) and verification runs (`dart analyze`, `dart test`, `flutter test`) without an upfront plan pause, while destructive shell commands, financial tools, and `critical` `ERFORDERT_HITL` skills remain protected by System-1 and HITL.
+    - `/browser` isolates execution in `browser_*` subagent sessions restricted to browser/web/read-only inspection tools (`BrowserTool` in `lib/engine/tools/browser.dart`).
   - **Ontology HITL Governance (`ERFORDERT_HITL`)**: Skills marked `requiresHitl` in ObjectBox trigger HITL; `critical` skills enforce HITL whenever `security.level != SecurityLevel.none`.
   - **Dynamic Payload Risk Scoring**: System-1 scores full tool payloads (`Destructive action risk`, plus `Liquidation and capital destruction risk` for financial/wallet tools); scores `>= 0.65` force HITL.
   - **Smart HITL Confirmation**: System-1 verifies follow-up user intent before executing pending HITL actions.
@@ -87,11 +92,19 @@ Never delete `lib/engine/infra/objectbox_flutter_libs_stub.dart`.
 - **Automatic `HAT_KOMPETENZ` Derivation**: `OntologyStoreService.syncAgentCompetencies` merges explicit `competencies` (`1.0`), prompt/profile keyword inference (`0.65..0.78`), and skill-domain distribution (`DARF_NUTZEN` → `GEHOERT_ZU_DOMAIN`).
 - **Routing & Delegation**:
   - `TaskOrchestrator.evaluateAgentRouting` (`lib/engine/tasks/task_orchestrator.dart`) scores enabled agents by competency match, skill match, name match, and active workload penalty (`minSpecialistScore = 15.0`, `minMarginOverDefault = 8.0`).
-  - Automatically routes `/goal`, `/plan` (`lib/engine/gateway/agent_router.dart`), `Auto (Ontologie)` Kanban tasks, and `ghost_delegate_task` (`lib/engine/tools/kanban.dart`, `maxDelegationDepth = 2`).
+  - Automatically routes `/goal`, `/plan`, `/fix` (Kanban + `coding` bias), `/boost` (Kanban + 3 parallel read-only specialist perspectives via `MultiAgentOrchestrator`), `/teamwork` (3-phase Kanban `dependsOnIds` pipeline), `/swarm` & `/swarm board` (`SwarmManager` + `SwarmRouter` + `SwarmBoardScreen`, fullscreen `Alt + S`), `/browser` (isolated `browser_*` subagent), `/grill-me` (Kanban-free sticky interview), `/review` (Kanban-free, `coding` bias), `/think` (Kanban-free), `/agents` (UI Agent Manager + `ActiveSubagentsTab`), `Auto (Ontologie)` Kanban tasks, and `ghost_delegate_task` (`lib/engine/tools/kanban.dart`, `maxDelegationDepth = 2`).
 
 ---
 
-## 7. "The Monolith" Design Tokens (`DESIGN.md`)
+## 7. Automations & Scheduled Workflows (`AutomationManager`)
+
+- **Single Source of Scheduling (`AutomationManager`)**: All new recurring tasks and agent schedules **must** be created via `AutomationManager` (`lib/engine/automations/automation_manager.dart`) or the `manage_automations` tool (`lib/engine/tools/automations.dart`). Never create duplicate legacy crons on `CustomAgentConfig.cronSchedule` (`lib/engine/config/config.dart`), which is kept solely for backward compatibility (`ManageAgentsTool` in `lib/engine/tools/agents.dart` bridges any `cronSchedule` input directly to `AutomationManager.createAutomation`).
+- **Run Session Isolation (`auto_`, `run_`, `cron_`, `swarm_`, `team_`, `browser_`)**: Internal automation, swarm, boost, teamwork, and browser subagent sessions **must stay hidden** from the regular chat sidebar (`SlashCommandParser.isInternalSessionId(s.id)` in `lib/ui/screens/shell/widgets/main_sidebar.dart` and `lib/ui/screens/shell_screen.dart`) and are excluded from post-turn `OntologyExtractor.extractAndAssertFacts` in `lib/engine/agent/agent.dart`. Active runs are surfaced via `ActiveRunTracker` (`lib/engine/agent/active_run_tracker.dart`) in `/agents` → **Active Subagents**.
+- **Safe Custom-Agent Deletion Fallback**: Deleting a custom agent must **never** delete automations bound to it. Both `ConfigRouter` (`lib/engine/gateway/config_router.dart`) and `ManageAgentsTool._deleteAgent` (`lib/engine/tools/agents.dart`) call `AutomationManager.reassignDeletedAgentToAuto(agentId)` so affected automations safely fall back to `Auto (Ontologie)` (`Automation.autoAgentId = 'auto'`).
+
+---
+
+## 8. "The Monolith" Design Tokens (`DESIGN.md`)
 
 All Flutter UI work must adhere strictly to **Ghost Minimalist Noir ("The Monolith")** defined in `DESIGN.md`, `lib/core/constants.dart`, `lib/core/theme.dart`, and `lib/ui/widgets/app_styles.dart`:
 

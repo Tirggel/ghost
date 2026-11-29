@@ -33,12 +33,17 @@ export 'engine/models/provider.dart';
 
 // Agent
 export 'engine/agent/agent.dart';
+export 'engine/agent/active_run_tracker.dart';
+export 'engine/agent/multi_agent_orchestrator.dart';
+export 'engine/agent/session_title_generator.dart';
+export 'engine/agent/slash_commands.dart';
 export 'engine/agent/manager.dart'; // Wait, double engine? No, agent/manager.dart.
 export 'engine/agent/memory_system.dart';
 export 'engine/agent/ontology/agent_domain_taxonomy.dart';
 export 'engine/agent/ontology/ontology_models.dart';
 export 'engine/agent/ontology/ontology_store_service.dart';
 export 'engine/agent/ontology/ontology_extractor.dart';
+export 'engine/agent/ontology/ontology_dataset_exporter.dart';
 export 'engine/agent/providers/anthropic.dart';
 export 'engine/agent/providers/openai.dart';
 export 'engine/agent/providers/factory.dart';
@@ -81,11 +86,17 @@ export 'engine/automations/cron_utils.dart';
 export 'engine/automations/automation_store.dart';
 export 'engine/automations/automation_manager.dart';
 
+// Swarm
+export 'engine/swarm/swarm_models.dart';
+export 'engine/swarm/swarm_store.dart';
+export 'engine/swarm/swarm_manager.dart';
+
 // Routers
 export 'engine/gateway/agent_router.dart';
 export 'engine/gateway/automation_router.dart';
 export 'engine/gateway/config_router.dart';
 export 'engine/gateway/kanban_router.dart';
+export 'engine/gateway/swarm_router.dart';
 export 'engine/gateway/email_router.dart';
 
 // Email Integration

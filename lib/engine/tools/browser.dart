@@ -1,13 +1,17 @@
 // Ghost — Browser Tool using Puppeteer
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:puppeteer/puppeteer.dart' as puppeteer;
 import 'package:logging/logging.dart';
 
+import 'fs.dart';
 import 'registry.dart';
 
 final _log = Logger('Ghost.Tools.Browser');
 
-/// Tool for interacting with a headless browser.
+/// Tool for interacting with a headless browser (navigation, UI tests, DOM/console debugging, screenshots).
 class BrowserTool extends Tool {
   BrowserTool();
 
@@ -16,7 +20,7 @@ class BrowserTool extends Tool {
 
   @override
   String get description =>
-      'Interacts with a headless web browser to navigate pages, click elements, fill forms, and read text. Useful for single-page applications or pages requiring JavaScript. Note: keep interactions simple.';
+      'Interacts with a headless web browser to navigate pages, wait for selectors, click elements, fill forms, inspect interactive DOM elements, capture console logs, take screenshots, and read text.';
 
   @override
   Map<String, dynamic> get inputSchema => {
@@ -24,7 +28,18 @@ class BrowserTool extends Tool {
         'properties': {
           'action': {
             'type': 'string',
-            'enum': ['goto', 'click', 'type', 'getText', 'evaluate'],
+            'enum': [
+              'goto',
+              'waitForSelector',
+              'click',
+              'type',
+              'getText',
+              'evaluate',
+              'inspectDom',
+              'getConsoleLogs',
+              'getPageInfo',
+              'screenshot',
+            ],
             'description': 'The action to perform in the browser.',
           },
           'url': {
@@ -33,7 +48,8 @@ class BrowserTool extends Tool {
           },
           'selector': {
             'type': 'string',
-            'description': 'The CSS selector for click, type, or getText.',
+            'description':
+                'The CSS selector for waitForSelector, click, type, or getText.',
           },
           'text': {
             'type': 'string',
@@ -42,6 +58,15 @@ class BrowserTool extends Tool {
           'expression': {
             'type': 'string',
             'description': 'The JS expression to evaluate (required for evaluate).',
+          },
+          'path': {
+            'type': 'string',
+            'description':
+                'Relative workspace path for screenshot (defaults to .ghost/screenshots/screenshot_<ts>.png).',
+          },
+          'timeoutMs': {
+            'type': 'integer',
+            'description': 'Optional timeout in milliseconds for waitForSelector (default: 5000).',
           },
         },
         'required': ['action'],
@@ -53,6 +78,8 @@ class BrowserTool extends Tool {
     switch (action) {
       case 'goto':
         return 'Navigating to ${input['url']}';
+      case 'waitForSelector':
+        return 'Waiting for ${input['selector']}';
       case 'click':
         return 'Clicking ${input['selector']}';
       case 'type':
@@ -61,6 +88,14 @@ class BrowserTool extends Tool {
         return 'Reading text from ${input['selector'] ?? 'page'}';
       case 'evaluate':
         return 'Evaluating JS snippet';
+      case 'inspectDom':
+        return 'Inspecting interactive DOM elements';
+      case 'getConsoleLogs':
+        return 'Reading browser console logs';
+      case 'getPageInfo':
+        return 'Reading page URL & title';
+      case 'screenshot':
+        return 'Capturing screenshot';
       default:
         return 'Browser action: $action';
     }
@@ -69,6 +104,16 @@ class BrowserTool extends Tool {
   puppeteer.Browser? _browser;
   puppeteer.Page? _page;
   bool? _lastHeadless;
+  final List<String> _consoleLogs = [];
+  StreamSubscription<puppeteer.ConsoleMessage>? _consoleSub;
+  StreamSubscription<dynamic>? _errorSub;
+
+  void _recordConsole(String entry) {
+    _consoleLogs.add(entry);
+    if (_consoleLogs.length > 80) {
+      _consoleLogs.removeAt(0);
+    }
+  }
 
   Future<void> _ensureBrowser(bool headless) async {
     if (_browser != null && _lastHeadless != headless) {
@@ -83,6 +128,12 @@ class BrowserTool extends Tool {
         args: headless ? ['--headless=new'] : [],
       );
       _page = await _browser!.newPage();
+      _consoleSub = _page!.onConsole.listen((msg) {
+        _recordConsole('[${msg.typeName}] ${msg.text ?? ''}');
+      });
+      _errorSub = _page!.onError.listen((err) {
+        _recordConsole('[pageError] $err');
+      });
       _lastHeadless = headless;
     }
   }
@@ -103,8 +154,21 @@ class BrowserTool extends Tool {
         case 'goto':
           final url = input['url'] as String?;
           if (url == null) return const ToolResult.error('Missing url for goto');
+          _consoleLogs.clear();
           await page.goto(url, wait: puppeteer.Until.networkIdle);
           return ToolResult(output: 'Successfully navigated to $url');
+
+        case 'waitForSelector':
+          final selector = input['selector'] as String?;
+          if (selector == null) {
+            return const ToolResult.error('Missing selector for waitForSelector');
+          }
+          final timeoutMs = (input['timeoutMs'] as num?)?.toInt() ?? 5000;
+          await page.waitForSelector(
+            selector,
+            timeout: Duration(milliseconds: timeoutMs.clamp(200, 30000)),
+          );
+          return ToolResult(output: 'Selector "$selector" is present');
 
         case 'click':
           final selector = input['selector'] as String?;
@@ -112,8 +176,7 @@ class BrowserTool extends Tool {
             return const ToolResult.error('Missing selector for click');
           }
           await page.click(selector);
-          // Wait a bit for potential navigation or DOM update
-          await Future<void>.delayed(const Duration(milliseconds: 1000));
+          await Future<void>.delayed(const Duration(milliseconds: 500));
           return ToolResult(output: 'Clicked on $selector');
 
         case 'type':
@@ -131,7 +194,6 @@ class BrowserTool extends Tool {
             final text = await page.$eval<String?>(selector, 'el => el.textContent');
             return ToolResult(output: (text ?? '').toString().trim());
           } else {
-            // Get text of entire body
             final text = await page.$eval<String?>('body', 'el => el.innerText');
             return ToolResult(output: (text ?? '').toString().trim());
           }
@@ -144,6 +206,68 @@ class BrowserTool extends Tool {
           final result = await page.evaluate<dynamic>(expression);
           return ToolResult(output: jsonEncode(result));
 
+        case 'inspectDom':
+          final summary = await page.evaluate<dynamic>('''() => {
+            const pick = (sel, limit) => Array.from(document.querySelectorAll(sel))
+              .slice(0, limit)
+              .map(el => ({
+                tag: el.tagName.toLowerCase(),
+                id: el.id || undefined,
+                type: el.getAttribute('type') || undefined,
+                text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80),
+                href: el.getAttribute('href') || undefined,
+              }));
+            return {
+              title: document.title,
+              url: window.location.href,
+              buttons: pick('button, [role="button"]', 20),
+              inputs: pick('input, textarea, select', 20),
+              links: pick('a[href]', 20),
+            };
+          }''');
+          return ToolResult(output: const JsonEncoder.withIndent('  ').convert(summary));
+
+        case 'getConsoleLogs':
+          if (_consoleLogs.isEmpty) {
+            return const ToolResult(output: '(no console logs or page errors captured)');
+          }
+          return ToolResult(output: _consoleLogs.join('\n'));
+
+        case 'getPageInfo':
+          final title = await page.title;
+          return ToolResult(
+            output: jsonEncode({
+              'url': page.url,
+              'title': title ?? '',
+            }),
+          );
+
+        case 'screenshot':
+          final relPath = (input['path'] as String?)?.trim().isNotEmpty == true
+              ? (input['path'] as String).trim()
+              : p.join(
+                  '.ghost',
+                  'screenshots',
+                  'screenshot_${DateTime.now().millisecondsSinceEpoch}.png',
+                );
+          final safePath = FileSystemTools.resolveSafePath(
+            context.workspaceDir,
+            relPath,
+          );
+          if (safePath == null) {
+            return ToolResult.error(
+              'Access denied: Path "$relPath" is outside the workspace directory.',
+            );
+          }
+          final bytes = await page.screenshot();
+          final outFile = File(safePath);
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(bytes);
+          return ToolResult(
+            output: 'Saved screenshot to $relPath (${bytes.length} bytes)',
+            metadata: {'path': relPath, 'bytes': bytes.length},
+          );
+
         default:
           return ToolResult.error('Unsupported action: $action');
       }
@@ -152,9 +276,12 @@ class BrowserTool extends Tool {
     }
   }
 
-  /// Optional: Provide a way to cleanly close the browser if needed contextually.
-  /// Currently, the browser stays open until the server stops or it crashes.
+  /// Closes the underlying headless browser and console listeners.
   Future<void> close() async {
+    await _consoleSub?.cancel();
+    await _errorSub?.cancel();
+    _consoleSub = null;
+    _errorSub = null;
     if (_browser != null) {
       await _browser!.close();
       _browser = null;

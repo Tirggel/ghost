@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -13,6 +14,7 @@ import '../../core/constants.dart';
 import 'chat_screen.dart';
 import 'automations/automations_screen.dart';
 import 'kanban/kanban_screen.dart';
+import 'swarm/swarm_board_screen.dart';
 import 'email/email_screen.dart';
 import 'setup_wizard_screen.dart';
 import '../../providers/shell_provider.dart';
@@ -266,7 +268,6 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
 
     final shellState = ref.watch(shellProvider);
     final activeSessionId = shellState.activeSessionId;
-    final query = shellState.searchQuery.toLowerCase();
 
     ref.listen<String?>(authErrorProvider, (previous, next) {
       if (next != null) {
@@ -312,65 +313,54 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
     final showPendingNew =
         activeSessionId != null && !storedIds.contains(activeSessionId);
 
-    final Map<String, List<ChatSession>> groupedSessions = {};
-    final defaultAgentName = ref.watch(configProvider).identity.name;
+    final isSwarmFullscreen =
+        shellState.showSwarmBoard && shellState.swarmBoardFullscreen;
 
-    if (showPendingNew) {
-      bool matches = true;
-      if (query.isNotEmpty) {
-        matches =
-            'new conversation'.contains(query) ||
-            (defaultAgentName.toLowerCase().contains(query));
-      }
-      if (matches) {
-        groupedSessions[defaultAgentName] = [
-          ChatSession(
-            id: activeSessionId,
-            messageCount: 0,
-            agentName: defaultAgentName,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, alt: true): () {
+          ref.read(shellProvider.notifier).toggleSwarmBoardFullscreen();
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (shellState.swarmBoardFullscreen) {
+            ref
+                .read(shellProvider.notifier)
+                .setShowSwarmBoard(true, fullscreen: false);
+          }
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Row(
+            children: [
+              if (!isSwarmFullscreen)
+                MainSidebar(
+                  onNewChat: _newChat,
+                  searchController: _searchController,
+                  onShowSettings: () => _showSettings(context),
+                  onConfirmDeleteFolder: (agentName, sessions) =>
+                      _confirmDeleteFolder(agentName, sessions, showPendingNew),
+                ),
+              Expanded(
+                child: shellState.showEmail
+                    ? const EmailScreen()
+                    : shellState.showKanban
+                        ? const KanbanScreen()
+                        : shellState.showSwarmBoard
+                            ? const SwarmBoardScreen()
+                            : shellState.showAutomations
+                                ? const AutomationsScreen()
+                                : activeSessionId == null
+                                    ? _buildEmptyState()
+                                    : ChatScreen(
+                                        key: ValueKey(activeSessionId),
+                                        sessionId: activeSessionId,
+                                      ),
+              ),
+            ],
           ),
-        ];
-      }
-    }
-
-    for (final s in sessions.reversed) {
-      if (s.id.startsWith('auto_')) continue;
-      final agentName = s.agentName ?? defaultAgentName;
-      final title = (s.title ?? '').toLowerCase();
-      final agentLower = agentName.toLowerCase();
-
-      if (query.isEmpty ||
-          title.contains(query) ||
-          agentLower.contains(query)) {
-        groupedSessions.putIfAbsent(agentName, () => []).add(s);
-      }
-    }
-
-    return Scaffold(
-      body: Row(
-        children: [
-          MainSidebar(
-            onNewChat: _newChat,
-            searchController: _searchController,
-            onShowSettings: () => _showSettings(context),
-            onConfirmDeleteFolder: (agentName, sessions) =>
-                _confirmDeleteFolder(agentName, sessions, showPendingNew),
-          ),
-          Expanded(
-            child: shellState.showEmail
-                ? const EmailScreen()
-                : shellState.showKanban
-                    ? const KanbanScreen()
-                    : shellState.showAutomations
-                        ? const AutomationsScreen()
-                        : activeSessionId == null
-                            ? _buildEmptyState()
-                            : ChatScreen(
-                                key: ValueKey(activeSessionId),
-                                sessionId: activeSessionId,
-                              ),
-          ),
-        ],
+        ),
       ),
     );
   }

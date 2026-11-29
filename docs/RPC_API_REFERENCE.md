@@ -155,7 +155,7 @@ Retrieves the Google OAuth client IDs and secrets from the vault.
 ## 🤖 Agent Methods
 
 ### `agent.chat`
-Sends a message to an agent (supports `/goal` and `/plan` commands with automatic Ontology routing when no explicit `agentId` is pinned).
+Sends a message to an agent (supports `/goal`, `/plan`, `/review`, `/fix`, `/think`, `/boost`, `/grill-me`, `/swarm`, `/teamwork`, and `/browser` commands with automatic Ontology routing when no explicit `agentId` is pinned).
 **Params:**
 - `content`: (String) The message text.
 - `agentId`: (String, optional) Target agent profile ID (`"__auto__"` triggers Ontology routing for `/goal`/`/plan`).
@@ -201,10 +201,16 @@ Deletes all persisted sessions and broadcasts `agent.sessions_cleared`.
 Updates the LLM model and optional provider for a specific session (`sessionId`, `model`, optional `provider`).
 
 ### `agent.setSessionTitle`
-Manually renames a session (`sessionId`, `title`) and broadcasts `agent.session_updated`.
+Manually renames a session (`sessionId`, `title`) with `isTitleManual: true` protection against automatic re-titling, and broadcasts `agent.session_updated`.
 
 ### `agent.stop`
 Interrupts active generation/streaming for a session (`sessionId`).
+
+### `agent.activeRuns`
+Lists all currently running and recently finished agent/subagent runs (`runs`, `activeCount`) tracked by `ActiveRunTracker` (including `boost`, `swarm`, `teamwork`, `browser`, `cron`, and `subagent` runs).
+
+### `agent.stopRun`
+Cancels a specific running agent or subagent run by `sessionId` (`stopped`: true).
 
 ---
 
@@ -252,6 +258,22 @@ Executes a multi-hop graph traversal (`1–4` hops) and returns both `result` an
 - `maxDepth`: (Int, optional) `1–4` (default `2`).
 - `maxResults`: (Int, optional) Default `30`.
 - `includeIncoming`: (Boolean, optional) Default `true`.
+
+### `memory.ontology.exportDataset`
+Exports Knowledge Graph triples into Unsloth/HuggingFace-compatible `messages` JSONL training data.
+**Params:**
+- `options`: (Object, optional) `{ includePersonalFacts, includeContactDetails, includeGovernance, allowedPredicates, excludedPredicates, includeExtractionTasks, includeQaTasks, includeNegativeExamples, anonymizePii }`.
+
+**Response:**
+- `jsonl`: (String) Full JSONL payload.
+- `stats`: (Object) Counts (`totalExamples`, `extractionCount`, `qaCount`, `negativeCount`, `includedTriplesCount`, `anonymized`).
+- `previews`: (Array of Strings) Sample JSONL lines.
+
+### `memory.ontology.importDataset`
+Imports structured facts from SFT JSONL extraction rows (`jsonl`: String) and broadcasts `ontology.changed`.
+**Response:**
+- `result`: `{ linesProcessed, extractionRows, importedFacts, duplicateFacts, replacedFacts, skippedRows, errors }`.
+- `stats`: Updated ontology statistics.
 
 ### `config.clearMemory`
 Wipes the specified memory database.
@@ -395,6 +417,27 @@ Adds a comment to a task (`taskId`, `content`, optional `authorId`, `authorName`
 
 ---
 
+## 🐝 Swarm Board & Collaboration
+
+Implemented in [`SwarmRouter`](../lib/engine/gateway/swarm_router.dart):
+
+### `swarm.list`
+Lists all persisted and active Swarm runs sorted newest-first (`swarms`).
+
+### `swarm.get`
+Retrieves a single Swarm run including its roster (`members`) and board messages (`id`: String → `swarm`).
+
+### `swarm.active`
+Returns the currently active Swarm run or the latest finished run (`swarm`).
+
+### `swarm.postMessage`
+Posts a live user steering message onto the shared Swarm Board (`id`: String, `content`: String → `message`).
+
+### `swarm.cancel`
+Cancels an active Swarm run and its running workers (`id`: String → `cancelled`: true).
+
+---
+
 ## 📧 Email Integration
 
 ### `email.listAccounts` / `email.getAccount` / `email.saveAccount` / `email.deleteAccount` / `email.testAccount`
@@ -419,16 +462,19 @@ Wipes the entire application state, including all databases, automations, ontolo
 - `confirm`: (String, required if unauthenticated) Must be `"CONFIRM_RESET"`.
 
 ### `config.backup`
-Creates an encrypted ZIP archive of the system state.
+Creates an encrypted ZIP archive of the system state with a `backup_manifest.json`.
 **Params:**
-- `sections`: (Array of Strings, optional) Any combination of `["config", "vault", "sessions", "skills", "design", "automations", "memory"]` (defaults to all). When `"memory"` is included, also exports portable `ontology_backup.json`.
+- `sections`: (Array of Strings, optional) Any combination of `["config", "vault", "sessions", "skills", "design", "automations", "memory", "ontology"]` (defaults to all). `"ontology"` exports portable `ontology_backup.json` independently from `objectbox_rag`.
 
 **Response:**
 - `path`: (String) Path to the temporary ZIP file on the host.
 - `filename`: (String) Suggested filename.
 
+### `config.inspectBackup`
+Inspects a backup ZIP archive (`path` or base64 `zip`) and returns its contained sections (`hasManifest`, `sections`, `createdAt`).
+
 ### `config.restore`
-Restores the system from a ZIP archive (`path` or base64 `zip`) and restarts cleanly.
+Restores full or selected sections (`sections`, `path` or base64 `zip`) from a backup archive. Supports zero-restart live hot-restore (`restartRequired: false`, broadcasting `ontology.changed`) when only `"ontology"` is restored; other sections trigger a clean gateway restart (`restartRequired: true`).
 
 ---
 
@@ -447,12 +493,15 @@ The gateway broadcasts real-time events to all authenticated clients:
 - `agent.activity`: Live tool/status activity `{ "sessionId": "...", "activity": "..." }`
 - `agent.response`: Final assistant message `{ "sessionId": "...", "message": { ... } }`
 - `agent.error`: Turn execution error `{ "sessionId": "...", "error": "..." }`
-- `agent.session_updated`: Session title, agent routing, or edit update `{ "sessionId": "...", "title": "...", ... }`
+- `agent.session_updated`: Session title, manual rename flag (`isTitleManual`), agent routing, or edit update `{ "sessionId": "...", "title": "...", ... }`
 - `agent.session_deleted` / `agent.sessions_cleared`: Session deletion notifications
+- `agent.runs_changed`: Active subagent runs updated `{ "activeCount": 2 }`
 - `config.changed` / `skills.changed` / `design.changed`: Configuration or asset updates
 - `ontology.changed`: Knowledge Graph nodes, edges, or rules updated
 - `automations.changed`: Automation created, updated, deleted, or run state changed `{ "automationId": "...", "action": "..." }`
 - `automations.run_updated`: Live run progress/completion `{ "automationId": "...", "run": { ... } }`
+- `swarm.changed`: Swarm run status or roster changed `{ "swarmId": "..." }`
+- `swarm.message`: New message posted on the Swarm Board `{ "swarmId": "...", "message": { ... } }`
 - `kanban.changed`: Task created, updated, routed, moved, or deleted
 - `email.accountsChanged` / `email.changed`: Email account or mailbox updates
 - `gateway.error` / `gateway.log`: Channel errors and live gateway logs

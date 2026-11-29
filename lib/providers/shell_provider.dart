@@ -12,6 +12,8 @@ class ShellState {
     this.showKanban = false,
     this.showEmail = false,
     this.showAutomations = false,
+    this.showSwarmBoard = false,
+    this.swarmBoardFullscreen = false,
   });
   final String? activeSessionId;
   final String searchQuery;
@@ -22,6 +24,8 @@ class ShellState {
   final bool showKanban;
   final bool showEmail;
   final bool showAutomations;
+  final bool showSwarmBoard;
+  final bool swarmBoardFullscreen;
 
   ShellState copyWith({
     String? activeSessionId,
@@ -34,6 +38,8 @@ class ShellState {
     bool? showKanban,
     bool? showEmail,
     bool? showAutomations,
+    bool? showSwarmBoard,
+    bool? swarmBoardFullscreen,
   }) {
     return ShellState(
       activeSessionId: clearActiveSession
@@ -47,6 +53,8 @@ class ShellState {
       showKanban: showKanban ?? this.showKanban,
       showEmail: showEmail ?? this.showEmail,
       showAutomations: showAutomations ?? this.showAutomations,
+      showSwarmBoard: showSwarmBoard ?? this.showSwarmBoard,
+      swarmBoardFullscreen: swarmBoardFullscreen ?? this.swarmBoardFullscreen,
     );
   }
 }
@@ -102,6 +110,8 @@ class ShellNotifier extends Notifier<ShellState> {
       showKanban: false,
       showEmail: false,
       showAutomations: false,
+      showSwarmBoard: false,
+      swarmBoardFullscreen: false,
     );
   }
 
@@ -110,6 +120,8 @@ class ShellNotifier extends Notifier<ShellState> {
       showKanban: !state.showKanban,
       showEmail: false,
       showAutomations: false,
+      showSwarmBoard: false,
+      swarmBoardFullscreen: false,
     );
   }
 
@@ -118,6 +130,8 @@ class ShellNotifier extends Notifier<ShellState> {
       showKanban: value,
       showEmail: value ? false : state.showEmail,
       showAutomations: value ? false : state.showAutomations,
+      showSwarmBoard: value ? false : state.showSwarmBoard,
+      swarmBoardFullscreen: value ? false : state.swarmBoardFullscreen,
     );
   }
 
@@ -126,6 +140,8 @@ class ShellNotifier extends Notifier<ShellState> {
       showEmail: !state.showEmail,
       showKanban: false,
       showAutomations: false,
+      showSwarmBoard: false,
+      swarmBoardFullscreen: false,
     );
   }
 
@@ -134,6 +150,8 @@ class ShellNotifier extends Notifier<ShellState> {
       showEmail: value,
       showKanban: value ? false : state.showKanban,
       showAutomations: value ? false : state.showAutomations,
+      showSwarmBoard: value ? false : state.showSwarmBoard,
+      swarmBoardFullscreen: value ? false : state.swarmBoardFullscreen,
     );
   }
 
@@ -142,6 +160,8 @@ class ShellNotifier extends Notifier<ShellState> {
       showAutomations: !state.showAutomations,
       showKanban: false,
       showEmail: false,
+      showSwarmBoard: false,
+      swarmBoardFullscreen: false,
     );
   }
 
@@ -150,6 +170,36 @@ class ShellNotifier extends Notifier<ShellState> {
       showAutomations: value,
       showKanban: value ? false : state.showKanban,
       showEmail: value ? false : state.showEmail,
+      showSwarmBoard: value ? false : state.showSwarmBoard,
+      swarmBoardFullscreen: value ? false : state.swarmBoardFullscreen,
+    );
+  }
+
+  void setShowSwarmBoard(bool value, {bool fullscreen = false}) {
+    state = state.copyWith(
+      showSwarmBoard: value,
+      swarmBoardFullscreen: value ? fullscreen : false,
+      showKanban: value ? false : state.showKanban,
+      showEmail: value ? false : state.showEmail,
+      showAutomations: value ? false : state.showAutomations,
+    );
+  }
+
+  void toggleSwarmBoardFullscreen() {
+    if (state.showSwarmBoard && state.swarmBoardFullscreen) {
+      state = state.copyWith(swarmBoardFullscreen: false);
+    } else {
+      setShowSwarmBoard(true, fullscreen: true);
+    }
+  }
+
+  void openAgentsManager({int subTabIndex = 1}) {
+    final updatedSubTabs = Map<int, int>.from(state.settingsSubTabIndices);
+    updatedSubTabs[1] = subTabIndex;
+    state = state.copyWith(
+      settingsTabIndex: 1,
+      settingsSubTabIndices: updatedSubTabs,
+      pendingSettingsOpen: true,
     );
   }
 }

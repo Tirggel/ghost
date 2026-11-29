@@ -70,7 +70,7 @@ After the assistant responds, Ghost runs `OntologyExtractor.extractAndAssertFact
 > [!IMPORTANT]
 > **Strict System-1 Memory-Poisoning Protection**: Automatic post-turn fact extraction is **strictly gated** by:
 > `security.system1Middleware && !system1SecurityFlagged && !hitlWasTriggered && !isAborted()`
-> and is skipped for short greetings as well as automated `cron_`, `run_`, and `auto_` sessions. Prompt-injection or phishing-flagged inputs can **never** poison long-term Knowledge Graph memory.
+> and is skipped for short greetings, read-only slash modes (`/review`, `/think`, `/grill-me`, `/boost`), and internal sessions (`auto_`, `cron_`, `run_`, `swarm_`, `team_`, `browser_` via `SlashCommandParser.isInternalSessionId`). Prompt-injection or phishing-flagged inputs can **never** poison long-term Knowledge Graph memory.
 
 ---
 
@@ -83,21 +83,25 @@ Agents can read and write structured knowledge directly using two built-in tools
 
 ---
 
-## 🖥️ Settings UI: Monolith Graph Explorer & Query Inspector
+## 🖥️ Settings UI: Monolith Graph Explorer, Interactive Graph View & SFT Dataset Export
 
 Navigate to **Settings → Toolbox → Memory → Ontology** to manage the Knowledge Graph interactively:
 
 1. **Master & Auto-Extraction Toggles**: Enable/disable Ontology Knowledge Graph injection (`ontologyEnabled`) and System-1-gated auto-extraction (`ontologyAutoExtract`).
 2. **Stats & Explorer Panel**:
    - Filter views: **All**, **Personal**, **Governance**, and **Rules** (T-Box definitions).
-   - Switch between **Facts** (triples with confidence, functional/inferred badges, and delete action), **Entities** (nodes with incident edge counts and cascading delete), and **Rules** (`isFunctional` / `isTransitive` schemas).
+   - Switch between **List Mode** (**Facts** with confidence, functional/inferred badges, and delete action; **Entities** with incident edge counts and cascading delete; **Rules** with `isFunctional` / `isTransitive` schemas) and **Interactive Graph Mode** ([`OntologyGraphView`](../lib/ui/screens/shell/settings/widgets/ontology_graph_view.dart) — force-directed pan/zoom canvas with node dragging, hover/click detail card, fullscreen toggle, and direct delete/inspect actions).
    - **+ Add Fact**: Add or update structured triples manually via dialog.
-3. **Multi-Hop Query Inspector**:
+3. **SFT Training Dataset Export & Import (`OntologyDatasetDialog`)**:
+   - Implemented in [`OntologyDatasetExporter`](../lib/engine/agent/ontology/ontology_dataset_exporter.dart) and [`OntologyDatasetDialog`](../lib/ui/screens/shell/settings/widgets/ontology_dataset_dialog.dart).
+   - Export Knowledge Graph facts into **Unsloth / HuggingFace `messages` JSONL** across `ontology_extraction`, `ontology_qa`, and `ontology_negative` tasks.
+   - Choose between **Public Preset** (excludes contact details and applies consistent PII anonymization) and **Private Preset** (full personal & contact facts for local fine-tuning), toggle individual predicates via chips, preview generated rows live, or import curated JSONL extraction rows back into the graph.
+4. **Multi-Hop Query Inspector**:
    - Enter any entity (e.g. `Peter`, `user:primary`, `Zürich`) and select traversal depth (`1–4` hops).
    - Displays matched root nodes, direct facts, transitive/inferred chains (`[via: ...]`), and the exact **Pre-Turn System Prompt Preview**.
-4. **Backup, Restore & Clear**:
+5. **Backup, Restore & Clear**:
    - Export/import portable JSON backups (`ghost_ontology.json`) with canonical key remapping.
-   - Included automatically in **Settings → Reset → Backup & Restore** (`ontology_backup.json` inside `memory` backups).
+   - Tracked as an **independent selectable `ontology` section** (`ontology_backup.json` + `backup_manifest.json`) in **Settings → Reset → Backup & Restore**, isolated from `objectbox_rag` data and supporting **zero-restart hot-restore** for pure `ontology` archives.
    - Clear the graph while preserving default T-Box rules (`config.clearMemory` with `type: "ontology"`).
 
 ---
@@ -112,6 +116,8 @@ Navigate to **Settings → Toolbox → Memory → Ontology** to manage the Knowl
 | `memory.ontology.deleteEdge` | Delete a single edge by `edgeId` |
 | `memory.ontology.deleteNode` | Delete a node and all incident edges by `canonicalKey` |
 | `memory.ontology.query` | Run 1–4 hop query and return `result` + `promptPreview` |
+| `memory.ontology.exportDataset` | Export Unsloth/HuggingFace JSONL SFT training data with filtering & PII anonymization options |
+| `memory.ontology.importDataset` | Import structured facts from SFT JSONL extraction rows (broadcasts `ontology.changed`) |
 | `memory.ontology.backup` / `restore` | Export or import portable Knowledge Graph JSON |
 
 See the **[RPC API Reference](RPC_API_REFERENCE.md)** for full request parameters and payload details.

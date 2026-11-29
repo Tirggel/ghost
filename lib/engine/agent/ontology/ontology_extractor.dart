@@ -35,34 +35,58 @@ class OntologyExtractor {
       return '';
     }
 
+    final matchedNodes = ontology.findMatchingNodesInText(userMessage, limit: 8);
     final queryTargets = <String>[];
     final isPersonal = _personalPronounsRegex.hasMatch(userMessage);
 
-    // Always include primary user anchor when personal pronouns appear,
-    // or as baseline context if the graph has user facts.
-    if (isPersonal || ontology.getStats().edgeCount > 0) {
-      queryTargets.add(OntologyStoreService.primaryUserKey);
+    void addPrimaryUserTargets() {
+      if (!queryTargets.contains(OntologyStoreService.primaryUserKey)) {
+        queryTargets.add(OntologyStoreService.primaryUserKey);
+      }
       final userName = userConfig?.name.trim() ?? '';
-      if (userName.isNotEmpty) {
+      if (userName.isNotEmpty && !queryTargets.contains(userName)) {
         queryTargets.add(userName);
       }
     }
 
-    // Match existing Knowledge Graph node labels present in the user prompt
-    final matchedNodes = ontology.findMatchingNodesInText(userMessage, limit: 5);
-    for (final node in matchedNodes) {
-      if (!queryTargets.contains(node.canonicalKey)) {
-        queryTargets.add(node.canonicalKey);
+    void addMatchedTargets() {
+      for (final node in matchedNodes) {
+        if (!queryTargets.contains(node.canonicalKey)) {
+          queryTargets.add(node.canonicalKey);
+        }
+      }
+    }
+
+    // Prioritize explicitly matched entities (e.g. "wer ist levin ineichen")
+    // when no personal pronouns anchor the turn, so baseline user facts never starve them.
+    if (isPersonal) {
+      addPrimaryUserTargets();
+      addMatchedTargets();
+    } else {
+      addMatchedTargets();
+      if (ontology.getStats().edgeCount > 0) {
+        addPrimaryUserTargets();
       }
     }
 
     if (queryTargets.isEmpty) return '';
 
+    final hasDistinctMatchedEntities = matchedNodes.any(
+      (n) => n.canonicalKey != OntologyStoreService.primaryUserKey,
+    );
     final seenLines = <String>{};
     final formattedLines = <String>[];
 
     for (final target in queryTargets) {
       if (formattedLines.length >= maxFacts) break;
+
+      final remaining = maxFacts - formattedLines.length;
+      final isPrimaryBaseline = isPersonal &&
+          hasDistinctMatchedEntities &&
+          target == OntologyStoreService.primaryUserKey;
+      final targetLineCap = isPrimaryBaseline
+          ? ((maxFacts * 2) ~/ 3).clamp(1, remaining)
+          : remaining;
 
       final result = await ontology.queryFactsForEntity(
         target,
@@ -74,7 +98,7 @@ class OntologyExtractor {
       if (result.isEmpty) continue;
 
       final compact = result.toCompactPromptString(
-        maxLines: maxFacts - formattedLines.length,
+        maxLines: targetLineCap,
       );
       for (final line in compact.split('\n')) {
         final trimmed = line.trim();
@@ -140,11 +164,18 @@ Preferred predicates (you may create a concise UPPER_SNAKE_CASE predicate only i
 $relationHints
 
 Rules:
-1. Extract ONLY facts explicitly stated by the user (e.g. residence, name, job, projects, locations, preferences).
-2. Do NOT extract temporary questions, commands, greetings, hypotheses, or speculative statements.
-3. Output ONLY a valid JSON array. If no durable facts are present, output [].
-4. Each element must have:
-   {"subject": "...", "subjectType": "Person|Place|Project|Organization|Technology|Entity", "predicate": "UPPER_SNAKE_CASE", "object": "...", "objectType": "Person|Place|Project|Organization|Technology|Text|Entity", "confidence": 0.0-1.0}
+1. Extract ONLY facts explicitly stated by the user (e.g. residence, address, phone, email, birthday, family relationships, name, job, projects, locations, preferences).
+2. Always map contact details to the standard T-Box predicates when stated:
+   - Full street/postal address -> HAT_ADRESSE (objectType: "Place"). If the address includes a city/town (e.g. "Zwirnerhalde 22, 8041 Zürich"), ALSO emit WOHNT_IN with the city/town (e.g. "Zürich", objectType: "Place").
+   - Phone / mobile number -> HAT_TELEFON (objectType: "Contact").
+   - Email address -> HAT_EMAIL (objectType: "Contact").
+   - Birthday / birth date -> HAT_GEBURTSTAG (objectType: "Date").
+3. Always map family & close personal relationships between people (subjectType: "Person", objectType: "Person") to the standard T-Box predicates:
+   - Child -> IST_KIND_VON, Son -> IST_SOHN_VON, Daughter -> IST_TOCHTER_VON, Parent -> IST_ELTERNTEIL_VON, Partner/Spouse -> IST_PARTNER_VON.
+4. Do NOT extract temporary questions, commands, greetings, hypotheses, or speculative statements.
+5. Output ONLY a valid JSON array. If no durable facts are present, output [].
+6. Each element must have:
+   {"subject": "...", "subjectType": "Person|Place|Project|Organization|Technology|Entity", "predicate": "UPPER_SNAKE_CASE", "object": "...", "objectType": "Person|Place|Contact|Date|Role|Language|Project|Organization|Technology|Text|Entity", "confidence": 0.0-1.0}
 ''';
 
       final response = await provider
@@ -157,7 +188,7 @@ Rules:
               ),
             ],
             systemPrompt: extractionSystemPrompt,
-            maxTokens: 350,
+            maxTokens: 600,
             temperature: 0.0,
           )
           .timeout(const Duration(seconds: 10));

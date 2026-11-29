@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import '../../../../../core/constants.dart';
 import '../../../../../core/models/ontology_ui_models.dart';
 import '../../../../widgets/app_styles.dart';
+import 'ontology_graph_view.dart';
 
 enum OntologyExplorerFilter { all, personal, governance, rules }
 
 enum OntologyExplorerView { facts, nodes }
+
+enum OntologyExplorerDisplayMode { list, graph }
 
 class OntologyExplorerPanel extends StatefulWidget {
   const OntologyExplorerPanel({
@@ -25,15 +28,21 @@ class OntologyExplorerPanel extends StatefulWidget {
     required this.onDeleteEdge,
     required this.onDeleteNode,
     required this.onInspectEntity,
+    this.displayMode = OntologyExplorerDisplayMode.list,
+    this.onDisplayModeChanged,
+    this.queryResult,
   });
 
   final OntologyExplorerFilter filter;
   final OntologyExplorerView viewMode;
+  final OntologyExplorerDisplayMode displayMode;
   final String searchQuery;
   final bool loading;
   final OntologyListResponseDto listData;
+  final OntologyQueryResponseDto? queryResult;
   final ValueChanged<OntologyExplorerFilter> onFilterChanged;
   final ValueChanged<OntologyExplorerView> onViewModeChanged;
+  final ValueChanged<OntologyExplorerDisplayMode>? onDisplayModeChanged;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onAddFactPressed;
   final ValueChanged<OntologyTripleDto> onDeleteEdge;
@@ -102,28 +111,47 @@ class _OntologyExplorerPanelState extends State<OntologyExplorerPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header + Add Fact button
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const AppSectionLabel(
-                      'settings.memory.ontology_explorer_title',
+          // Header + Display Mode Toggle (List | Graph) + Add Fact button
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final titleBlock = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const AppSectionLabel(
+                    'settings.memory.ontology_explorer_title',
+                  ),
+                  Text(
+                    'settings.memory.ontology_explorer_desc'.tr(),
+                    style: const TextStyle(
+                      color: AppColors.textDim,
+                      fontSize: 12,
                     ),
-                    Text(
-                      'settings.memory.ontology_explorer_desc'.tr(),
-                      style: const TextStyle(
-                        color: AppColors.textDim,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              ElevatedButton.icon(
+                  ),
+                ],
+              );
+
+              final displayToggle = widget.onDisplayModeChanged != null
+                  ? _MonolithSegmentGroup<OntologyExplorerDisplayMode>(
+                      value: isRulesTab
+                          ? OntologyExplorerDisplayMode.list
+                          : widget.displayMode,
+                      onChanged: widget.onDisplayModeChanged!,
+                      items: [
+                        (
+                          value: OntologyExplorerDisplayMode.list,
+                          label: 'settings.memory.ontology_view_list'.tr(),
+                          icon: Icons.view_list_outlined,
+                        ),
+                        (
+                          value: OntologyExplorerDisplayMode.graph,
+                          label: 'settings.memory.ontology_view_graph'.tr(),
+                          icon: Icons.hub_outlined,
+                        ),
+                      ],
+                    )
+                  : null;
+
+              final addFactButton = ElevatedButton.icon(
                 onPressed: widget.onAddFactPressed,
                 icon: const Icon(Icons.add, size: 16),
                 label: Text(
@@ -145,13 +173,44 @@ class _OntologyExplorerPanelState extends State<OntologyExplorerPanel> {
                     vertical: 12,
                   ),
                 ),
-              ),
-            ],
+              );
+
+              if (constraints.maxWidth >= 620) {
+                return Row(
+                  children: [
+                    Expanded(child: titleBlock),
+                    if (displayToggle != null) ...[
+                      const SizedBox(width: 12),
+                      displayToggle,
+                    ],
+                    const SizedBox(width: 10),
+                    addFactButton,
+                  ],
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  titleBlock,
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (displayToggle != null) displayToggle,
+                      addFactButton,
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 14),
 
-          // Search + View Toggle
+          // Search + List Sub-View Toggle
           Row(
             children: [
               Expanded(
@@ -187,7 +246,8 @@ class _OntologyExplorerPanelState extends State<OntologyExplorerPanel> {
                   ),
                 ),
               ),
-              if (!isRulesTab) ...[
+              if (!isRulesTab &&
+                  widget.displayMode == OntologyExplorerDisplayMode.list) ...[
                 const SizedBox(width: 10),
                 _MonolithSegmentGroup<OntologyExplorerView>(
                   value: widget.viewMode,
@@ -196,10 +256,12 @@ class _OntologyExplorerPanelState extends State<OntologyExplorerPanel> {
                     (
                       value: OntologyExplorerView.facts,
                       label: 'settings.memory.ontology_view_facts'.tr(),
+                      icon: null,
                     ),
                     (
                       value: OntologyExplorerView.nodes,
                       label: 'settings.memory.ontology_view_nodes'.tr(),
+                      icon: null,
                     ),
                   ],
                 ),
@@ -262,6 +324,14 @@ class _OntologyExplorerPanelState extends State<OntologyExplorerPanel> {
             )
           else if (isRulesTab)
             _buildRelationsList()
+          else if (widget.displayMode == OntologyExplorerDisplayMode.graph)
+            OntologyGraphView(
+              listData: widget.listData,
+              queryResult: widget.queryResult,
+              onInspectEntity: widget.onInspectEntity,
+              onDeleteNode: widget.onDeleteNode,
+              onDeleteEdge: widget.onDeleteEdge,
+            )
           else if (widget.viewMode == OntologyExplorerView.nodes)
             _buildNodesList()
           else
@@ -767,7 +837,7 @@ class _MonolithSegmentGroup<T> extends StatelessWidget {
   });
 
   final T value;
-  final List<({T value, String label})> items;
+  final List<({T value, String label, IconData? icon})> items;
   final ValueChanged<T> onChanged;
 
   @override
@@ -785,13 +855,29 @@ class _MonolithSegmentGroup<T> extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               color: isSelected ? AppColors.primary : AppColors.background,
-              child: Text(
-                item.label.toUpperCase(),
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  color: isSelected ? AppColors.background : AppColors.textDim,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item.icon != null) ...[
+                    Icon(
+                      item.icon,
+                      size: 13,
+                      color: isSelected
+                          ? AppColors.background
+                          : AppColors.textDim,
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Text(
+                    item.label.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      color:
+                          isSelected ? AppColors.background : AppColors.textDim,
+                    ),
+                  ),
+                ],
               ),
             ),
           );

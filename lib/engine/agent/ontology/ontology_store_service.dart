@@ -101,6 +101,69 @@ const List<Map<String, dynamic>> _defaultRelations = [
     'isTransitive': false,
   },
   {
+    'predicate': 'HAT_ADRESSE',
+    'domainType': 'Person',
+    'rangeType': 'Place',
+    'isFunctional': true,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'HAT_TELEFON',
+    'domainType': 'Person',
+    'rangeType': 'Contact',
+    'isFunctional': true,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'HAT_EMAIL',
+    'domainType': 'Person',
+    'rangeType': 'Contact',
+    'isFunctional': true,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'HAT_GEBURTSTAG',
+    'domainType': 'Person',
+    'rangeType': 'Date',
+    'isFunctional': true,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'IST_KIND_VON',
+    'domainType': 'Person',
+    'rangeType': 'Person',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'IST_SOHN_VON',
+    'domainType': 'Person',
+    'rangeType': 'Person',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'IST_TOCHTER_VON',
+    'domainType': 'Person',
+    'rangeType': 'Person',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'IST_ELTERNTEIL_VON',
+    'domainType': 'Person',
+    'rangeType': 'Person',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'IST_PARTNER_VON',
+    'domainType': 'Person',
+    'rangeType': 'Person',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
     'predicate': 'DARF_NUTZEN',
     'domainType': 'Agent',
     'rangeType': 'Skill',
@@ -700,45 +763,181 @@ class OntologyStoreService {
     );
   }
 
+  static const Set<String> _personNameStopwords = {
+    'von',
+    'van',
+    'der',
+    'den',
+    'des',
+    'dem',
+    'die',
+    'das',
+    'del',
+    'dos',
+    'und',
+    'mit',
+    'bei',
+    'aus',
+    'zum',
+    'zur',
+    'fuer',
+    'für',
+    'the',
+    'and',
+    'for',
+    'wer',
+    'wie',
+    'was',
+    'ist',
+    'hat',
+    'war',
+    'sind',
+    'who',
+    'what',
+    'how',
+    'has',
+    'have',
+    'user',
+  };
+
   /// Finds existing [OntologyNode]s whose labels appear in [text] without LLM calls.
+  ///
+  /// Matches full labels (whitespace-normalized & umlaut-aware) first, and also
+  /// supports partial token matches on multi-part `Person` node labels when
+  /// [includePartialPersonMatches] is `true`.
   List<OntologyNode> findMatchingNodesInText(
     String text, {
     int limit = 5,
     Set<String> excludeEntityTypes = governanceEntityTypes,
+    bool includePartialPersonMatches = true,
   }) {
     if (!_initialized || _nodeBox == null) return const [];
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return const [];
+    final normalizedText = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (normalizedText.isEmpty) return const [];
 
-    final textLower = trimmed.toLowerCase();
+    final textLower = normalizedText.toLowerCase();
+    final textSlugBounded = '_${_slugify(normalizedText)}_';
     final allNodes = _nodeBox!
         .getAll()
         .where((n) => !excludeEntityTypes.contains(n.entityType))
         .toList();
-    final matches = <OntologyNode>[];
 
-    // Sort longest labels first so specific entities match before shorter substrings
+    // Sort longest labels first so specific multi-part entities match before substrings
     allNodes.sort((a, b) => b.label.length.compareTo(a.label.length));
 
+    final scoredMatches = <({OntologyNode node, int score})>[];
+    final matchedKeys = <String>{};
+    final coveredPersonTokens = <String>{};
+
+    // Pass 1: Full-label matches (word-boundary regex or umlaut-folded slug boundary)
     for (final node in allNodes) {
-      if (matches.length >= limit) break;
-      final label = node.label.trim();
-      if (label.length < 3) continue;
+      final normalizedLabel = node.label.trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (normalizedLabel.length < 3) continue;
 
-      final labelLower = label.toLowerCase();
-      if (!textLower.contains(labelLower)) continue;
+      final isFullMatch = _matchesTextCandidate(
+        normalizedText: normalizedText,
+        textLower: textLower,
+        textSlugBounded: textSlugBounded,
+        candidate: normalizedLabel,
+      );
 
-      final escaped = RegExp.escape(labelLower);
+      if (isFullMatch && matchedKeys.add(node.canonicalKey)) {
+        scoredMatches.add((node: node, score: 1000 + normalizedLabel.length));
+        if (node.entityType == 'Person') {
+          for (final token in _extractPersonTokens(normalizedLabel)) {
+            coveredPersonTokens.add(token.toLowerCase());
+            coveredPersonTokens.add(_slugify(token));
+          }
+        }
+      }
+    }
+
+    // Pass 2: Partial token matches on known multi-part Person nodes
+    if (includePartialPersonMatches) {
+      for (final node in allNodes) {
+        if (node.entityType != 'Person') continue;
+        if (matchedKeys.contains(node.canonicalKey)) continue;
+
+        final tokens = _extractPersonTokens(node.label);
+        if (tokens.length < 2) continue;
+
+        var matchedTokenCount = 0;
+        var matchedCharCount = 0;
+        for (final token in tokens) {
+          final tokenLower = token.toLowerCase();
+          final tokenSlug = _slugify(token);
+          if (coveredPersonTokens.contains(tokenLower) ||
+              coveredPersonTokens.contains(tokenSlug)) {
+            continue;
+          }
+
+          if (_matchesTextCandidate(
+            normalizedText: normalizedText,
+            textLower: textLower,
+            textSlugBounded: textSlugBounded,
+            candidate: token,
+          )) {
+            matchedTokenCount++;
+            matchedCharCount += token.length;
+          }
+        }
+
+        if (matchedTokenCount > 0 && matchedKeys.add(node.canonicalKey)) {
+          scoredMatches.add((
+            node: node,
+            score: matchedTokenCount * 100 + matchedCharCount,
+          ));
+        }
+      }
+    }
+
+    scoredMatches.sort((a, b) {
+      final cmp = b.score.compareTo(a.score);
+      if (cmp != 0) return cmp;
+      return b.node.label.length.compareTo(a.node.label.length);
+    });
+
+    return scoredMatches.take(limit).map((m) => m.node).toList();
+  }
+
+  static bool _matchesTextCandidate({
+    required String normalizedText,
+    required String textLower,
+    required String textSlugBounded,
+    required String candidate,
+  }) {
+    final candidateLower = candidate.toLowerCase();
+    if (textLower.contains(candidateLower)) {
+      final escaped = RegExp.escape(candidateLower);
+      final suffix = candidate.length >= 4
+          ? "(?:['\\u2019]?s)?"
+          : "(?:['\\u2019]s)?";
       final wordPattern = RegExp(
-        '(^|[^\\p{L}\\p{N}_])$escaped(\$|[^\\p{L}\\p{N}_])',
+        '(^|[^\\p{L}\\p{N}_])$escaped$suffix(\$|[^\\p{L}\\p{N}_])',
         caseSensitive: false,
         unicode: true,
       );
-      if (wordPattern.hasMatch(text)) {
-        matches.add(node);
+      if (wordPattern.hasMatch(normalizedText)) {
+        return true;
       }
     }
-    return matches;
+
+    final candidateSlug = _slugify(candidate);
+    return candidateSlug.length >= 3 &&
+        candidateSlug != 'unknown' &&
+        textSlugBounded.contains('_${candidateSlug}_');
+  }
+
+  static List<String> _extractPersonTokens(String label) {
+    return label
+        .trim()
+        .split(RegExp(r'[\s\-,]+'))
+        .map((t) => t.trim())
+        .where(
+          (t) =>
+              t.length >= 3 && !_personNameStopwords.contains(t.toLowerCase()),
+        )
+        .toList();
   }
 
   /// Returns whether a triple belongs to the Skill / Agent governance layer.
@@ -806,6 +1005,43 @@ class OntologyStoreService {
       personalEdgeCount: personalEdgeCount,
       governanceEdgeCount: governanceEdgeCount,
     );
+  }
+
+  /// Returns all resolved triples in the ontology without pagination caps,
+  /// sorted newest-first.
+  List<OntologyTriple> getAllTriples() {
+    if (!_initialized || _nodeBox == null || _edgeBox == null) {
+      return const [];
+    }
+
+    final nodeCache = <int, OntologyNode>{
+      for (final n in _nodeBox!.getAll()) n.obxId: n,
+    };
+    final edges = _edgeBox!.getAll();
+    final triples = <OntologyTriple>[];
+
+    for (final edge in edges) {
+      final subj = nodeCache[edge.subjectId];
+      final obj = nodeCache[edge.objectId];
+      if (subj == null || obj == null) continue;
+
+      triples.add(
+        OntologyTriple(
+          edgeId: edge.obxId,
+          subject: subj,
+          predicate: edge.predicate,
+          object: obj,
+          confidence: edge.confidence,
+          createdAt: edge.createdAt,
+          isInferred: false,
+          hopDepth: 1,
+          isGovernance: isGovernanceTriple(subj, edge.predicate, obj),
+        ),
+      );
+    }
+
+    triples.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return triples;
   }
 
   /// Lists resolved triples filtered by [category] (`all`, `personal`, `governance`)

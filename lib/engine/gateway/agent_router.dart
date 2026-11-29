@@ -6,8 +6,14 @@ import 'package:logging/logging.dart';
 
 import '../infra/errors.dart';
 import '../gateway/server.dart';
+import '../agent/active_run_tracker.dart';
+import '../agent/agent.dart';
 import '../agent/manager.dart';
+import '../agent/multi_agent_orchestrator.dart';
+import '../agent/slash_commands.dart';
+import '../agent/ontology/ontology_dataset_exporter.dart';
 import '../agent/ontology/ontology_store_service.dart';
+import '../swarm/swarm_manager.dart';
 
 import '../models/message.dart';
 import '../sessions/manager.dart';
@@ -25,12 +31,15 @@ class AgentRouter {
     required this.gateway,
     required this.sessionManager,
     this.orchestrator,
+    this.swarmManager,
   });
 
   final AgentManager agentManager;
   final GatewayServer gateway;
   final SessionManager sessionManager;
   final TaskOrchestrator? orchestrator;
+  final SwarmManager? swarmManager;
+  StreamSubscription<void>? _runsSubscription;
 
   /// Register all agent-related RPC methods to the gateway's registry.
   void register() {
@@ -106,6 +115,7 @@ class AgentRouter {
           gateway.broadcast('agent.session_updated', {
             'sessionId': session.id,
             if (session.title != null) 'title': session.title,
+            if (session.isTitleManual) 'isTitleManual': true,
           });
         }
 
@@ -182,6 +192,7 @@ class AgentRouter {
           'provider': ?session.provider,
           'agentId': session.agentId,
           'title': ?session.title,
+          if (session.isTitleManual) 'manual': true,
           'edited': true,
         },
       );
@@ -190,6 +201,7 @@ class AgentRouter {
       gateway.broadcast('agent.session_updated', {
         'sessionId': session.id,
         if (session.title != null) 'title': session.title,
+        if (session.isTitleManual) 'isTitleManual': true,
         'edited': true,
       });
 
@@ -294,7 +306,7 @@ class AgentRouter {
       return {'status': 'ok', 'sessionId': sessionId, 'model': model};
     });
 
-    // 5b. Set title for a specific session
+    // 5b. Set title for a specific session (manual user rename)
     gateway.rpcRegistry.register('agent.setSessionTitle',
         (params, context) async {
       final sessionId = params?['sessionId'] as String?;
@@ -302,29 +314,51 @@ class AgentRouter {
       if (sessionId == null || title == null) {
         throw ProtocolError('Missing required parameter: sessionId or title');
       }
-      final session = sessionManager.getSession(sessionId);
-      if (session != null) {
-        session.title = title;
-        await sessionManager.addMessage(
-          sessionId: sessionId,
-          role: 'system',
-          content: 'session_rename',
-          metadata: {'title': title},
-        );
-        // Broadcast update
-        gateway.broadcast('agent.session_updated', {
-          'sessionId': sessionId,
-          'title': title,
-        });
+      final trimmedTitle = title.trim();
+      if (trimmedTitle.isEmpty) {
+        throw ProtocolError('Title must not be empty');
       }
-      return {'status': 'ok', 'sessionId': sessionId, 'title': title};
+      final session = sessionManager.getSession(sessionId) ??
+          sessionManager.createSession(
+            id: sessionId,
+            channelType: 'gateway',
+            peerId: context.clientId ?? 'ui',
+          );
+      session.title = trimmedTitle;
+      session.isTitleManual = true;
+      await sessionManager.addMessage(
+        sessionId: sessionId,
+        role: 'system',
+        content: 'session_rename',
+        metadata: {
+          'title': trimmedTitle,
+          'manual': true,
+        },
+      );
+      // Broadcast update
+      gateway.broadcast('agent.session_updated', {
+        'sessionId': sessionId,
+        'title': trimmedTitle,
+        'isTitleManual': true,
+      });
+      return {
+        'status': 'ok',
+        'sessionId': sessionId,
+        'title': trimmedTitle,
+        'isTitleManual': true,
+      };
     });
 
     // 5c. Listen for renames in the manager and broadcast
     agentManager.onSessionRenamed = (sessionId, title) {
+      final session = sessionManager.getSession(sessionId);
       gateway.broadcast('agent.session_updated', {
         'sessionId': sessionId,
         'title': title,
+        if (session != null && session.agentId.isNotEmpty)
+          'agentId': session.agentId,
+        if (session?.agentName != null) 'agentName': session!.agentName,
+        if (session?.isTitleManual == true) 'isTitleManual': true,
       });
     };
 
@@ -334,8 +368,36 @@ class AgentRouter {
       if (sessionId == null) {
         throw ProtocolError('Missing required parameter: sessionId');
       }
-      agentManager.stop(sessionId);
+      agentManager.stopSessionRun(sessionId);
       return {'status': 'ok', 'sessionId': sessionId};
+    });
+
+    // 6b. Active agent & subagent runs (used by /agents manager)
+    _runsSubscription?.cancel();
+    _runsSubscription = agentManager.activeRunTracker.onChanged.listen((_) {
+      gateway.broadcast('agent.runs_changed', {
+        'activeCount': agentManager.activeRunTracker.activeRuns.length,
+      });
+    });
+
+    gateway.rpcRegistry.register('agent.activeRuns', (params, context) async {
+      final runs = agentManager.activeRunTracker.allRuns
+          .map((r) => r.toJson())
+          .toList();
+      return {
+        'status': 'ok',
+        'runs': runs,
+        'activeCount': agentManager.activeRunTracker.activeRuns.length,
+      };
+    });
+
+    gateway.rpcRegistry.register('agent.stopRun', (params, context) async {
+      final sessionId = params?['sessionId'] as String?;
+      if (sessionId == null || sessionId.isEmpty) {
+        throw ProtocolError('Missing required parameter: sessionId');
+      }
+      agentManager.stopSessionRun(sessionId);
+      return {'status': 'ok', 'sessionId': sessionId, 'stopped': true};
     });
 
     // 7. Memory backup and restore
@@ -526,16 +588,50 @@ class AgentRouter {
         'promptPreview': result.toCompactPromptString(),
       };
     });
+
+    gateway.rpcRegistry.register('memory.ontology.exportDataset', (params, context) async {
+      final rawOptions = params?['options'] is Map
+          ? Map<String, dynamic>.from(params!['options'] as Map)
+          : (params ?? const <String, dynamic>{});
+      final options = OntologyDatasetExportOptions.fromJson(rawOptions);
+      final exporter = OntologyDatasetExporter(agentManager.ontologyStoreService);
+      final exportResult = exporter.exportDataset(options: options);
+      return {
+        'status': 'ok',
+        ...exportResult.toJson(),
+      };
+    });
+
+    gateway.rpcRegistry.register('memory.ontology.importDataset', (params, context) async {
+      final jsonl = params?['jsonl'];
+      if (jsonl is! String || jsonl.trim().isEmpty) {
+        throw ProtocolError('Missing required parameter: jsonl');
+      }
+      final exporter = OntologyDatasetExporter(agentManager.ontologyStoreService);
+      try {
+        final importResult = await exporter.importDatasetFromJsonl(jsonl);
+        if (importResult.importedFacts > 0 || importResult.replacedFacts > 0) {
+          gateway.broadcast('ontology.changed', {});
+        }
+        return {
+          'status': 'ok',
+          'result': importResult.toJson(),
+          'stats': agentManager.ontologyStoreService.getStats().toJson(),
+        };
+      } on FormatException catch (e) {
+        throw ProtocolError(e.message);
+      }
+    });
   }
 
   Future<void> _processInAgent(
       String sessionId, String content, String? agentId,
       {List<MessageAttachment> attachments = const [],
       String? workspaceDir}) async {
-    // --- /goal and /plan Kanban tracking + ontology routing ---
+    // --- Slash-command Kanban tracking + ontology routing ---
     final trimmed = content.trim();
-    final isGoal = trimmed.startsWith('/goal');
-    final isPlan = trimmed.startsWith('/plan');
+    final parsedCommand = SlashCommandParser.parse(trimmed);
+    final commandType = parsedCommand?.type;
     final taskManager = agentManager.taskManager;
     KanbanTask? kanbanTask;
     AgentRoutingDecision? routingDecision;
@@ -564,9 +660,11 @@ class AgentRouter {
           id;
     }
 
-    if ((isGoal || isPlan) && taskManager != null) {
-      final rawCommandText = trimmed.substring(5).trim();
-      final prefix = isGoal ? '🎯' : '📋';
+    if (parsedCommand != null && parsedCommand.createsKanbanTask && taskManager != null) {
+      final rawCommandText = parsedCommand.argument.isNotEmpty
+          ? parsedCommand.argument
+          : parsedCommand.defaultTitle;
+      final prefix = parsedCommand.kanbanPrefix;
       final shortTitle = rawCommandText.length > 60
           ? '$prefix ${rawCommandText.substring(0, 60)}...'
           : '$prefix $rawCommandText';
@@ -581,6 +679,7 @@ class AgentRouter {
         title: shortTitle,
         description: trimmed,
         status: TaskStatus.inProgress,
+        labels: parsedCommand.routingDomainLabels,
         assignedAgentId: initialAgentId,
         assignedAgentName: initialAgentName,
         sessionId: sessionId,
@@ -595,13 +694,16 @@ class AgentRouter {
       }
 
       gateway.broadcast('kanban.changed');
-      _log.info('/${isGoal ? "goal" : "plan"} task created: ${kanbanTask.id} -> $effectiveAgentId');
-    } else if ((isGoal || isPlan) && explicitAgentId == null && orchestrator != null) {
-      final synthetic = KanbanTask(
-        title: trimmed.substring(5).trim(),
+      _log.info('${parsedCommand.command} task created: ${kanbanTask.id} -> $effectiveAgentId');
+    } else if (parsedCommand != null && explicitAgentId == null && orchestrator != null) {
+      final routingTitle = parsedCommand.argument.isNotEmpty
+          ? parsedCommand.argument
+          : parsedCommand.defaultTitle;
+      routingDecision = await orchestrator!.evaluateRoutingForRequest(
+        title: routingTitle,
         description: trimmed,
+        labels: parsedCommand.routingDomainLabels,
       );
-      routingDecision = await orchestrator!.evaluateAgentRouting(synthetic);
       effectiveAgentId = routingDecision.selectedAgentId;
     }
 
@@ -616,7 +718,7 @@ class AgentRouter {
         session.agentName = effectiveAgentName;
       }
 
-      if (routingDecision != null && (isGoal || isPlan)) {
+      if (routingDecision != null && parsedCommand != null) {
         await sessionManager.addMessage(
           sessionId: sessionId,
           role: 'system',
@@ -643,6 +745,189 @@ class AgentRouter {
         _log.info('Dynamic workspace applied for agent ${agent.id}: ${agent.workspaceDir}');
       }
 
+      Future<void> postAndBroadcastAssistant(
+        String text, {
+        Map<String, dynamic> extraMetadata = const {},
+      }) async {
+        final meta = {'agentId': agent.id, ...extraMetadata};
+        await sessionManager.addMessage(
+          sessionId: sessionId,
+          role: 'assistant',
+          content: text,
+          metadata: meta,
+        );
+        final saved = (session != null && session.history.isNotEmpty)
+            ? session.history.last
+            : Message(
+                role: 'assistant',
+                content: text,
+                timestamp: DateTime.now(),
+                metadata: meta,
+              );
+        gateway.broadcast('agent.response', {
+          'sessionId': sessionId,
+          'message': saved.toJson(),
+        });
+        _scheduleAutoTitle(session, agent);
+      }
+
+      // --- UI-only commands fallback (if sent via RPC instead of Flutter UI) ---
+      if (commandType == SlashCommandType.agents ||
+          commandType == SlashCommandType.swarmBoard) {
+        final hint = commandType == SlashCommandType.agents
+            ? 'Öffne den Agent Manager über Einstellungen → Agenten & Profile (oder direkt über `/agents` im Chat).'
+            : 'Öffne das Swarm Board über die Seitenleiste oder per Tastenkombination `Alt + S`.';
+        await postAndBroadcastAssistant(hint);
+        return;
+      }
+
+      // --- /swarm <task> (Shared Swarm Board + Parallel Workers + Verifier) ---
+      if (commandType == SlashCommandType.swarm && swarmManager != null) {
+        final swarmRun = await swarmManager!.startSwarm(
+          goal: parsedCommand!.argument.isNotEmpty
+              ? parsedCommand.argument
+              : parsedCommand.defaultTitle,
+          coordinatorSessionId: sessionId,
+          model: session?.model,
+          providerHint: session?.provider,
+          onActivityUpdate: (activity) {
+            gateway.broadcast('agent.activity', {
+              'sessionId': sessionId,
+              'activity': activity,
+            });
+          },
+        );
+        gateway.broadcast('agent.activity', {
+          'sessionId': sessionId,
+          'activity': '',
+        });
+        await postAndBroadcastAssistant(
+          swarmRun.finalSummary.isNotEmpty
+              ? swarmRun.finalSummary
+              : 'Swarm `${swarmRun.id}` finished (${swarmRun.status.name}).',
+          extraMetadata: {'swarmId': swarmRun.id},
+        );
+        return;
+      }
+
+      // --- /teamwork <task> (Collaborative Multi-Agent Kanban Pipeline) ---
+      if (commandType == SlashCommandType.teamwork && taskManager != null) {
+        final multiOrch = MultiAgentOrchestrator(
+          agentManager: agentManager,
+          orchestrator: orchestrator,
+        );
+        final result = await multiOrch.launchTeamworkPipeline(
+          goal: parsedCommand!.argument.isNotEmpty
+              ? parsedCommand.argument
+              : parsedCommand.defaultTitle,
+          sessionId: sessionId,
+          explicitAgentId: explicitAgentId,
+        );
+        if (kanbanTask != null) {
+          await taskManager.moveTask(kanbanTask.id, TaskStatus.done);
+          await taskManager.addComment(
+            kanbanTask.id,
+            authorId: agent.id,
+            authorName: resolveDisplayName(agent.id),
+            content: 'Teamwork-Pipeline gestartet 🤝 (${result.tasks.length} Phasen)',
+          );
+        }
+        gateway.broadcast('kanban.changed');
+        await postAndBroadcastAssistant(result.summary);
+        return;
+      }
+
+      // --- /browser <task> (Isolated Browser Subagent Delegation) ---
+      if (commandType == SlashCommandType.browser) {
+        final subSessionId = 'browser_${DateTime.now().millisecondsSinceEpoch}';
+        final runId = subSessionId;
+        agentManager.activeRunTracker.startRun(
+          runId: runId,
+          sessionId: subSessionId,
+          agentId: agent.id,
+          agentName: effectiveAgentName,
+          kind: ActiveRunKind.browser,
+          label: 'Browser: ${parsedCommand!.argument}',
+          parentSessionId: sessionId,
+        );
+        try {
+          if (sessionManager.getSession(subSessionId) == null) {
+            sessionManager.createSession(
+              id: subSessionId,
+              channelType: 'browser',
+              peerId: 'subagent',
+            );
+          }
+          await sessionManager.addMessage(
+            sessionId: subSessionId,
+            role: 'user',
+            content: content,
+          );
+          await agent.processMessage(
+            sessionId: subSessionId,
+            content: content,
+            attachments: attachments,
+            model: session?.model,
+            providerHint: session?.provider,
+            onPartialResponse: (chunk) {
+              gateway.broadcast('agent.stream', {
+                'sessionId': sessionId,
+                'chunk': chunk,
+              });
+            },
+            onActivityUpdate: (activity) {
+              agentManager.activeRunTracker.updateActivity(runId, activity);
+              gateway.broadcast('agent.activity', {
+                'sessionId': sessionId,
+                'activity': activity,
+              });
+            },
+          );
+          final subSession = sessionManager.getSession(subSessionId);
+          final report = (subSession != null && subSession.history.isNotEmpty)
+              ? subSession.history.last.content
+              : 'Browser-Subagent hat keine Ausgabe erzeugt.';
+          agentManager.activeRunTracker.finishRun(runId);
+
+          await postAndBroadcastAssistant(
+            report,
+            extraMetadata: {'subagentSessionId': subSessionId},
+          );
+        } catch (e) {
+          agentManager.activeRunTracker.finishRun(
+            runId,
+            status: ActiveRunStatus.failed,
+            activity: '$e',
+          );
+          rethrow;
+        }
+        return;
+      }
+
+      // --- /boost <task> (Parallel Multi-Perspective Reasoning + Synthesis) ---
+      Map<String, dynamic> extraMetadata = const {};
+      if (commandType == SlashCommandType.boost) {
+        final multiOrch = MultiAgentOrchestrator(
+          agentManager: agentManager,
+          orchestrator: orchestrator,
+        );
+        final perspectives = await multiOrch.runBoostPerspectives(
+          topic: parsedCommand!.argument.isNotEmpty
+              ? parsedCommand.argument
+              : parsedCommand.defaultTitle,
+          parentSessionId: sessionId,
+          model: session?.model,
+          providerHint: session?.provider,
+          onActivityUpdate: (activity) {
+            gateway.broadcast('agent.activity', {
+              'sessionId': sessionId,
+              'activity': activity,
+            });
+          },
+        );
+        extraMetadata = {'boost_perspectives': perspectives};
+      }
+
       final expectedRunId = agent.currentRunId(sessionId) + 1;
       await agent.processMessage(
         sessionId: sessionId,
@@ -650,6 +935,7 @@ class AgentRouter {
         attachments: attachments,
         model: session?.model,
         providerHint: session?.provider,
+        metadata: extraMetadata,
         onPartialResponse: (chunk) {
           // Stream partial response to all authenticated gateway clients
           gateway.broadcast('agent.stream', {
@@ -685,12 +971,15 @@ class AgentRouter {
       }
 
       // Auto-rename in background AFTER response is delivered so chat is never blocked
-      if (session != null && session.title == null && session.history.length <= 2) {
-        unawaited(agentManager.autoRenameSession(session, agent));
-      }
+      _scheduleAutoTitle(session, agent);
 
-      // --- /goal abgeschlossen → Task auf "done" ---
-      if (isGoal && kanbanTask != null && taskManager != null) {
+      // --- /goal, /fix, /boost, or /teamwork abgeschlossen → Task auf "done" ---
+      if ((commandType == SlashCommandType.goal ||
+              commandType == SlashCommandType.fix ||
+              commandType == SlashCommandType.boost ||
+              commandType == SlashCommandType.teamwork) &&
+          kanbanTask != null &&
+          taskManager != null) {
         await taskManager.moveTask(kanbanTask.id, TaskStatus.done);
         final session = sessionManager.getSession(sessionId);
         String summary = '';
@@ -698,18 +987,29 @@ class AgentRouter {
           summary = session.history.last.content;
           if (summary.length > 500) summary = '${summary.substring(0, 500)}...';
         }
+        final doneComment = switch (commandType) {
+          SlashCommandType.fix =>
+            'Fix abgeschlossen & verifiziert 🔧✅\n\nZusammenfassung:\n$summary',
+          SlashCommandType.boost =>
+            'Multi-Agent Deep Reasoning abgeschlossen ⚡✅\n\nZusammenfassung:\n$summary',
+          SlashCommandType.teamwork =>
+            'Teamwork-Projekt abgeschlossen 🤝✅\n\nZusammenfassung:\n$summary',
+          _ => 'Ziel erreicht ✅\n\nZusammenfassung:\n$summary',
+        };
         await taskManager.addComment(
           kanbanTask.id,
           authorId: agent.id,
           authorName: resolveDisplayName(agent.id),
-          content: 'Ziel erreicht ✅\n\nZusammenfassung:\n$summary',
+          content: doneComment,
         );
         gateway.broadcast('kanban.changed');
-        _log.info('/goal task ${kanbanTask.id} marked as done.');
+        _log.info('${parsedCommand!.command} task ${kanbanTask.id} marked as done.');
       }
 
       // --- /plan abgeschlossen → Task auf "review" (wartet auf User-Feedback) ---
-      if (isPlan && kanbanTask != null && taskManager != null) {
+      if (commandType == SlashCommandType.plan &&
+          kanbanTask != null &&
+          taskManager != null) {
         await taskManager.moveTask(kanbanTask.id, TaskStatus.review);
         final session = sessionManager.getSession(sessionId);
         String summary = '';
@@ -733,8 +1033,11 @@ class AgentRouter {
         'error': e.toString(),
       });
 
-      // --- /goal oder /plan Fehler → Task auf "review" ---
-      if ((isGoal || isPlan) && kanbanTask != null && taskManager != null) {
+      // --- /goal, /plan oder /fix Fehler → Task auf "review" ---
+      if (parsedCommand != null &&
+          parsedCommand.createsKanbanTask &&
+          kanbanTask != null &&
+          taskManager != null) {
         await taskManager.moveTask(kanbanTask.id, TaskStatus.review);
         await taskManager.addComment(
           kanbanTask.id,
@@ -743,8 +1046,15 @@ class AgentRouter {
           content: 'Fehler bei der Ausführung: $e',
         );
         gateway.broadcast('kanban.changed');
-        _log.info('/${isGoal ? "goal" : "plan"} task ${kanbanTask.id} moved to review due to error.');
+        _log.info('${parsedCommand.command} task ${kanbanTask.id} moved to review due to error.');
       }
     }
+  }
+
+  void _scheduleAutoTitle(Session? session, Agent agent) {
+    if (session == null) return;
+    if (SlashCommandParser.isInternalSessionId(session.id)) return;
+    if (!agentManager.shouldAutoTitleSession(session)) return;
+    unawaited(agentManager.autoRenameSession(session, agent));
   }
 }

@@ -102,7 +102,7 @@ Pushe deinen Skill-Ordner auf GitHub und nutze **Von URL importieren** (z. B. `h
 
 ### Option 3: Skill- oder System-Backup
 - Skills einzeln exportieren/importieren unter **Einstellungen → Toolbox → Skills → Backup / Wiederherstellen** (`ghost_skills.json`).
-- Oder das komplette System (inklusive `skills`, `automations`, `design`, `memory`, `sessions`, `config`, `vault`) unter **Einstellungen → Zurücksetzen → Backup & Wiederherstellung** sichern.
+- Oder das komplette System (inklusive `skills`, `automations`, `design`, `memory`, `ontology`, `sessions`, `config`, `vault`) unter **Einstellungen → Zurücksetzen → Backup & Wiederherstellung** sichern.
 
 ---
 

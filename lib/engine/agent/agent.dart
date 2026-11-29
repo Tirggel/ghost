@@ -2,6 +2,8 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
 import 'package:logging/logging.dart';
 
 import '../models/message.dart';
@@ -14,6 +16,7 @@ import 'providers/factory.dart';
 import 'memory_system.dart';
 import 'ontology/ontology_extractor.dart';
 import 'ontology/ontology_models.dart';
+import 'slash_commands.dart';
 import '../system1/system1_service.dart';
 
 final _log = Logger('Ghost.Agent');
@@ -123,41 +126,17 @@ class Agent {
       final fullHistory = history.where((m) => m.role != 'system').toList();
 
       final trimmedContent = content.trim();
-      final startsWithGoal = trimmedContent.startsWith('/goal');
-      final startsWithPlan = trimmedContent.startsWith('/plan');
-
-      // Check the latest slash command in conversation history to maintain active mode
-      final lastCommandMsg = fullHistory.reversed.firstWhere(
-        (m) {
-          final c = m.content.trim();
-          return m.role == 'user' && (c.startsWith('/goal') || c.startsWith('/plan'));
-        },
-        orElse: () => Message(role: '', content: '', timestamp: DateTime.now()),
+      final activeCommand = SlashCommandParser.resolveActiveCommand(
+        trimmedContent,
+        fullHistory,
       );
-      final lastCommandContent = lastCommandMsg.content.trim();
-
-      bool isGoalMode = false;
-      bool isPlanMode = false;
-      String activeGoal = '';
-      String activePlan = '';
-
-      if (startsWithGoal) {
-        isGoalMode = true;
-        activeGoal = trimmedContent.substring(5).trim();
-      } else if (startsWithPlan) {
-        isPlanMode = true;
-        activePlan = trimmedContent.substring(5).trim();
-      } else if (lastCommandContent.startsWith('/goal')) {
-        isGoalMode = true;
-        activeGoal = lastCommandContent.startsWith('/goal')
-            ? lastCommandContent.substring(5).trim()
-            : lastCommandContent;
-      } else if (lastCommandContent.startsWith('/plan')) {
-        isPlanMode = true;
-        activePlan = lastCommandContent.startsWith('/plan')
-            ? lastCommandContent.substring(5).trim()
-            : lastCommandContent;
-      }
+      final activeCommandType = activeCommand?.type;
+      final isGoalMode = activeCommandType == SlashCommandType.goal;
+      final isReviewMode = activeCommandType == SlashCommandType.review;
+      final isFixMode = activeCommandType == SlashCommandType.fix;
+      final isDeepOntologyMode = activeCommand?.usesDeepOntology ?? false;
+      final isReadOnlyMode = activeCommand?.isReadOnly ?? false;
+      final boostPerspectives = metadata['boost_perspectives'] as String?;
 
       final messages = shouldSendChatHistory
           ? fullHistory
@@ -348,11 +327,13 @@ class Agent {
         }
       }
 
-      // Strip any appended ACP workspace context block before running memory/ontology extraction
-      final rawPromptText = trimmedContent
+      // Strip any appended ACP workspace context block and slash prefix before running memory/ontology extraction
+      final rawPromptWithoutContext = trimmedContent
           .split('\n[ANTIGRAVITY CONTEXT PROVIDER:')
           .first
           .trim();
+      final rawPromptText =
+          SlashCommandParser.stripPrefix(rawPromptWithoutContext);
 
       // 2.5 Query Memory (RAG + Knowledge Graph Ontology) — skip for short greetings & enforce strict timeout
       List<String> memoryContext = [];
@@ -388,6 +369,8 @@ class Agent {
                 .queryOntology(
                   rawPromptText,
                   userConfig: userConfig,
+                  maxDepth: isDeepOntologyMode ? 4 : 2,
+                  maxFacts: isDeepOntologyMode ? 30 : 15,
                 )
                 .timeout(
                   const Duration(seconds: 2),
@@ -434,7 +417,12 @@ class Agent {
       Map<String, dynamic>? finalUsage;
       bool hitlWasTriggered = false; // set true if any tool was HITL-blocked
 
-      final effectiveMaxIterations = isGoalMode ? 100 : maxToolIterations;
+      final reviewGitSnapshot =
+          isReviewMode ? await _collectReviewGitSnapshot(workspaceDir) : '';
+
+      final effectiveMaxIterations = isGoalMode
+          ? 100
+          : (isFixMode ? math.max(maxToolIterations, 40) : maxToolIterations);
       final totalToolsLimit = effectiveMaxIterations * 2;
       var totalToolsExecuted = 0;
 
@@ -513,32 +501,11 @@ class Agent {
             '  * DO NOT refuse in text with "Ich kann das aus Sicherheitsgründen nicht ausführen" without invoking the tool — always invoke the tool so the user gets the interactive confirmation dialog.\n'
             '  * Only when a tool returns a "SECURITY ALERT" or "USER REJECTED" error should you explain the block to the user and await their confirmation.\n';
 
-        final goalInstruction = isGoalMode
-            ? '\n[AUTONOMOUS GOAL MODE ACTIVE (Google Antigravity 2.0)]\n'
-                '1. The user initiated this request with `/goal`. Your active goal is: "$activeGoal"\n'
-                '2. You must work autonomously to complete the task fully.\n'
-                '3. Do NOT ask the user for confirmation, permission, or clarification. Assume approval for all tool and command executions.\n'
-                '4. Do NOT output intermediate questions or requests for feedback. If you encounter a problem, find a workaround using your tools.\n'
-                '5. Continue to execute tools and refine your work in subsequent iterations until the task is completely finished.\n'
-                '6. Only produce your final response when the goal is fully achieved. Highlight what you did and show verification/testing results.'
-            : '';
-
-        final planInstruction = isPlanMode
-            ? '\n[STRUCTURED PLANNING MODE ACTIVE (Google Antigravity 2.0)]\n'
-                '1. The user initiated this request with `/plan`. Your target for planning is: "$activePlan"\n'
-                '2. Your goal is to formulate a comprehensive, high-quality, step-by-step implementation plan and architectural roadmap BEFORE any code or files are modified.\n'
-                '3. YOU SHOULD INSPECT the project using read-only tools (read_file, list_dir, web_search, terminal/bash read-only commands) to ensure your plan reflects the real codebase, configurations, and dependencies.\n'
-                '4. STRICT READ-ONLY SAFETY: Do NOT modify any existing files, write new source files, run destructive terminal commands, or commit changes during planning mode.\n'
-                '5. Structure your plan clearly:\n'
-                '   - 🎯 **Objective & Scope**: Definition of done and key requirements.\n'
-                '   - 🔍 **Current State Analysis**: Existing architecture, affected files, and dependencies.\n'
-                '   - 🏗️ **Architecture & Design Decisions**: Approaches, trade-offs, and design patterns.\n'
-                '   - 📋 **Phased Implementation Roadmap**: Concrete numbered steps with exact file paths.\n'
-                '   - ⚠️ **Risks & Edge Cases**: What could go wrong and how to mitigate it.\n'
-                '   - 🧪 **Verification & Testing Strategy**: Specific tests and validation steps for each phase.\n'
-                '   - 📊 **Kanban Breakdown**: You may optionally use `kanban_pipeline` or `kanban_create`/`kanban_subtask` to register these tasks directly on the Kanban board.\n'
-                '6. Conclude by inviting the user to review the plan, suggest adjustments, or approve execution (e.g. by replying with `/goal`).'
-            : '';
+        final commandInstruction = SlashCommandPrompts.buildInstruction(
+          activeCommand,
+          gitSnapshot: reviewGitSnapshot,
+          boostPerspectives: boostPerspectives,
+        );
 
         final workspaceInstruction =
             '\n[ACTIVE WORKSPACE DIRECTORY]: $workspaceDir\n'
@@ -571,7 +538,7 @@ class Agent {
         }
 
         final dynamicSystemPrompt =
-            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$goalInstruction$planInstruction\n';
+            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$commandInstruction\n';
 
         // For local providers (Ollama, vLLM, LM Studio), limit the tool set
         // to core tools only. Small models (2–4B) cannot reliably select from
@@ -612,12 +579,16 @@ class Agent {
             .where((t) => t.name.isNotEmpty)
             .toList();
 
-        // For pure greetings outside goal and plan modes, skip tools entirely so the model responds instantly
-        final activeTools = (isShortGreeting && !isGoalMode && !isPlanMode)
+        // For pure greetings outside slash-command modes, skip tools entirely so the model responds instantly
+        final candidateTools = (isShortGreeting && activeCommandType == null)
             ? <ToolDefinition>[]
             : (isLocalProvider
                 ? allTools.where((t) => _localCoreTools.contains(t.name)).toList()
                 : allTools);
+        final activeTools = SlashCommandToolPolicy.filterToolsForMode(
+          activeCommandType,
+          candidateTools,
+        );
 
         // Inject focus marker into the last user message, and strip any
         // leftover markers from earlier messages so the LLM only sees one.
@@ -639,11 +610,10 @@ class Agent {
                 )
                 .trim();
 
-            // Strip `/goal` or `/plan` prefix if present
-            if (cleanContent.startsWith('/goal')) {
-              cleanContent = cleanContent.substring(5).trim();
-            } else if (cleanContent.startsWith('/plan')) {
-              cleanContent = cleanContent.substring(5).trim();
+            // Strip supported slash command prefix (`/goal`, `/plan`, `/review`, `/fix`, `/think`) if present
+            cleanContent = SlashCommandParser.stripPrefix(cleanContent);
+            if (isLastUser && cleanContent.isEmpty && activeCommand != null) {
+              cleanContent = activeCommand.defaultTitle;
             }
 
             if (isLastUser) {
@@ -800,6 +770,7 @@ class Agent {
               activeProvider,
               turnMessages,
               isGoalMode: isGoalMode,
+              activeCommandMode: activeCommandType,
             );
 
             // Track skills loaded via ghost_load_skill for session-level HITL enforcement
@@ -887,7 +858,10 @@ class Agent {
 
         // Fallback: If no tool was intercepted directly, but the assistant's text is asking the user for confirmation
         // or refusing to execute without verification, activate HITL pending so YES/NO buttons appear!
-        if (!isHitlPending && security.humanInTheLoop && !isGoalMode) {
+        if (!isHitlPending &&
+            security.humanInTheLoop &&
+            !isGoalMode &&
+            !isReadOnlyMode) {
           final textLower = contentBuffer.toString().toLowerCase();
           final textAsksConfirmation = RegExp(
             r'(sicherheitsgründen|nicht ungeprüft|ungeprüft aus|bitte bestätige|bestätigung|erlaubnis|möchtest du wirklich|soll ich (den|das|die|diesen)|soll ich fortfahren|ausführen möchtest|bist du sicher|do you want to proceed|confirm execution)',
@@ -954,21 +928,20 @@ class Agent {
       }
 
       // --- Async Post-Turn Knowledge Graph Fact Extraction ---
-      // Strictly gated by System-1 security middleware to prevent Memory Poisoning.
+      // Strictly gated by System-1 security middleware to prevent Memory Poisoning,
+      // and skipped in strict read-only modes (/review, /think, /grill-me, /boost)
+      // as well as internal background/subagent sessions.
       final canAutoExtract = security.system1Middleware &&
           !system1SecurityFlagged &&
           !hitlWasTriggered &&
           !isAborted() &&
           !isShortGreeting &&
-          !sessionId.startsWith('cron_') &&
-          !sessionId.startsWith('run_') &&
-          !sessionId.startsWith('auto_') &&
+          !(activeCommand?.skipPostTurnOntologyExtract ?? false) &&
+          !SlashCommandParser.isInternalSessionId(sessionId) &&
           memory.isOntologyAutoExtractEnabled;
 
       if (canAutoExtract) {
-        final cleanExtractInput = rawPromptText
-            .replaceFirst(RegExp(r'^/(goal|plan)\s*'), '')
-            .trim();
+        final cleanExtractInput = rawPromptText.trim();
         if (cleanExtractInput.isNotEmpty) {
           unawaited(
             OntologyExtractor.extractAndAssertFacts(
@@ -1002,18 +975,45 @@ class Agent {
     AIModelProvider activeProvider,
     List<Message> turnMessages, {
     bool isGoalMode = false,
+    SlashCommandType? activeCommandMode,
   }) async {
+    // Hard defense-in-depth gate for strict read-only slash modes (/review, /think).
+    if (!SlashCommandToolPolicy.isToolAllowedInMode(
+      activeCommandMode,
+      call.name,
+      arguments: call.arguments,
+    )) {
+      _log.warning(
+        'Read-only mode /${activeCommandMode?.name} blocked tool "${call.name}"',
+      );
+      return ToolResult(
+        output:
+            'READ-ONLY MODE BLOCK: Tool "${call.name}" is prohibited in /${activeCommandMode?.name ?? "read-only"} mode. '
+            'Use only allowed read-only inspection tools.',
+        isError: true,
+      );
+    }
+
     final isCron =
         sessionId.startsWith('cron_') || sessionId.startsWith('auto_');
+    final effectiveGoalMode =
+        isGoalMode || activeCommandMode == SlashCommandType.goal;
 
     bool requiresHitl = false;
 
     final SkillOntologySummary? hitlSkillContext =
         _resolveHitlSkillContext(call, sessionId);
 
+    final isFixAutoApproved = activeCommandMode == SlashCommandType.fix &&
+        (SlashCommandToolPolicy.fixAutoApprovedFileTools.contains(call.name) ||
+            (call.name == 'bash' &&
+                SlashCommandToolPolicy.isSafeFixVerificationBashCommand(
+                  call.arguments['command']?.toString() ?? '',
+                )));
+
     // Check if security dictates HITL for this tool (or an ERFORDERT_HITL skill)
-    if (!isCron && !isGoalMode) {
-      if (security.humanInTheLoop) {
+    if (!isCron && !effectiveGoalMode) {
+      if (security.humanInTheLoop && !isFixAutoApproved) {
         final sensitiveTools = [
           'bash',
           'terminal',
@@ -1056,7 +1056,7 @@ class Agent {
 
     // Dynamic System-1 Tool-Payload Risk Scoring:
     // Evaluate full tool arguments (e.g. exact shell command or transfer amounts)
-    if (security.system1Middleware && !isCron && !isGoalMode) {
+    if (security.system1Middleware && !isCron && !effectiveGoalMode) {
       try {
         final skillTag = hitlSkillContext != null
             ? '[Skill: ${hitlSkillContext.slug}, Policy: ${hitlSkillContext.requiresHitl ? "ERFORDERT_HITL" : "STANDARD"}, Security: ${hitlSkillContext.securityLevel}] '
@@ -1318,5 +1318,77 @@ class Agent {
     }
 
     return null;
+  }
+
+  /// Collects a read-only `git status` + bounded `git diff` snapshot directly via
+  /// `Process.run('git', ...)` so `/review` can audit workspace changes immediately.
+  Future<String> _collectReviewGitSnapshot(String dir) async {
+    try {
+      final workTreeCheck = await Process.run(
+        'git',
+        ['rev-parse', '--is-inside-work-tree'],
+        workingDirectory: dir,
+      ).timeout(const Duration(seconds: 2));
+
+      if (workTreeCheck.exitCode != 0 ||
+          workTreeCheck.stdout.toString().trim() != 'true') {
+        return '';
+      }
+
+      final results = await Future.wait([
+        Process.run(
+          'git',
+          ['status', '--short'],
+          workingDirectory: dir,
+        ).timeout(const Duration(seconds: 3)),
+        Process.run(
+          'git',
+          ['diff', '--stat'],
+          workingDirectory: dir,
+        ).timeout(const Duration(seconds: 3)),
+        Process.run(
+          'git',
+          ['diff', '--no-color'],
+          workingDirectory: dir,
+        ).timeout(const Duration(seconds: 3)),
+        Process.run(
+          'git',
+          ['diff', '--cached', '--no-color'],
+          workingDirectory: dir,
+        ).timeout(const Duration(seconds: 3)),
+      ]);
+
+      final status = results[0].stdout.toString().trim();
+      final stat = results[1].stdout.toString().trim();
+      final unstaged = results[2].stdout.toString().trim();
+      final staged = results[3].stdout.toString().trim();
+
+      if (status.isEmpty && stat.isEmpty && unstaged.isEmpty && staged.isEmpty) {
+        return '[WORKSPACE GIT SNAPSHOT FOR /review]:\nWorking tree clean (no uncommitted git changes).';
+      }
+
+      String truncateDiff(String text, int maxChars) {
+        if (text.length <= maxChars) return text;
+        return '${text.substring(0, maxChars)}\n... (diff truncated at $maxChars chars; use read_file or git diff <file> for remaining details)';
+      }
+
+      final buf = StringBuffer('[WORKSPACE GIT SNAPSHOT FOR /review]:\n');
+      if (status.isNotEmpty) {
+        buf.writeln('--- git status --short ---\n$status');
+      }
+      if (stat.isNotEmpty) {
+        buf.writeln('--- git diff --stat ---\n$stat');
+      }
+      if (staged.isNotEmpty) {
+        buf.writeln('--- git diff --cached ---\n${truncateDiff(staged, 8000)}');
+      }
+      if (unstaged.isNotEmpty) {
+        buf.writeln('--- git diff ---\n${truncateDiff(unstaged, 12000)}');
+      }
+      return buf.toString().trimRight();
+    } catch (e) {
+      _log.fine('Skipping git snapshot for /review ($dir): $e');
+      return '';
+    }
   }
 }

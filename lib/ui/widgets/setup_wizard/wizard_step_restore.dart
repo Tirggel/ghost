@@ -134,6 +134,22 @@ class _WizardStepRestoreState extends ConsumerState<WizardStepRestore> {
 
         final gateway = ref.read(gatewayClientProvider);
 
+        // Inspect backup manifest first: Setup Wizard requires a full/config backup
+        final inspectRaw = await gateway.call('config.inspectBackup', {'path': filePath});
+        final inspect = Map<String, dynamic>.from(inspectRaw as Map);
+        final hasManifest = inspect['hasManifest'] == true;
+        final hasConfig = inspect['hasConfig'] == true;
+        if (hasManifest && !hasConfig) {
+          if (mounted) {
+            AppSnackBar.showError(
+              context,
+              'settings.maintenance.restore_wizard_requires_config'.tr(),
+            );
+            setState(() => _isRestoring = false);
+          }
+          return;
+        }
+
         // Clear local token first so the frontend waits for the backend to provide the new one
         await ref.read(authTokenProvider.notifier).clearLocalToken();
 

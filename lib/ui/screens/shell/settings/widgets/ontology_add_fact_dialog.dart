@@ -48,6 +48,8 @@ class _OntologyAddFactDialogState extends State<OntologyAddFactDialog> {
     'Entity',
     'Person',
     'Place',
+    'Contact',
+    'Date',
     'Project',
     'Organization',
     'Technology',
@@ -58,6 +60,15 @@ class _OntologyAddFactDialogState extends State<OntologyAddFactDialog> {
 
   static const List<String> _fallbackPredicates = [
     'WOHNT_IN',
+    'HAT_ADRESSE',
+    'HAT_TELEFON',
+    'HAT_EMAIL',
+    'HAT_GEBURTSTAG',
+    'IST_KIND_VON',
+    'IST_SOHN_VON',
+    'IST_TOCHTER_VON',
+    'IST_ELTERNTEIL_VON',
+    'IST_PARTNER_VON',
     'ARBEITET_AN',
     'ARBEITET_BEI',
     'LIEGT_IN',
@@ -166,6 +177,7 @@ class _OntologyAddFactDialogState extends State<OntologyAddFactDialog> {
           .where(
             (r) => !const {
               'DARF_NUTZEN',
+              'HAT_KOMPETENZ',
               'GEHOERT_ZU_DOMAIN',
               'BENOETIGT_SKILL',
               'ERFORDERT_HITL',
@@ -174,7 +186,7 @@ class _OntologyAddFactDialogState extends State<OntologyAddFactDialog> {
           .map((r) => r.predicate),
       ..._fallbackPredicates,
     };
-    final presetPredicates = presetSet.take(9).toList();
+    final presetPredicates = presetSet.toList();
 
     final normalizedPreview = _normalizePredicate(_predicateController.text);
 

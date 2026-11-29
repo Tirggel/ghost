@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../providers/shell_provider.dart';
 import '../../../../core/models/chat_session.dart';
+import '../../../../engine/agent/slash_commands.dart';
 import '../../../../providers/gateway_provider.dart';
 import '../sidebar_header.dart';
 import '../sidebar_footer.dart';
@@ -22,6 +23,16 @@ class MainSidebar extends ConsumerWidget {
   final TextEditingController searchController;
   final VoidCallback onShowSettings;
   final void Function(String agentName, List<ChatSession> sessions) onConfirmDeleteFolder;
+
+  static bool isHiddenBackgroundSession(
+    ChatSession session,
+    String? activeSessionId,
+  ) {
+    if (session.id == activeSessionId) return false;
+    if (SlashCommandParser.isInternalSessionId(session.id)) return true;
+    return session.channelType == 'automation' ||
+        session.channelType == 'system';
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,8 +64,9 @@ class MainSidebar extends ConsumerWidget {
     }
 
     for (final s in sessions) {
-      // Hide automation run sessions from the regular chat sidebar
-      if (s.id.startsWith('auto_')) continue;
+      // Hide automation, cron, and internal subagent/swarm sessions from the
+      // regular chat sidebar unless explicitly opened by the user.
+      if (isHiddenBackgroundSession(s, activeSessionId)) continue;
 
       final agentName = s.agentName ?? defaultAgentName;
       final title = (s.title ?? '').toLowerCase();
@@ -65,8 +77,10 @@ class MainSidebar extends ConsumerWidget {
       }
     }
 
-    final showChatList =
-        !shellState.showKanban && !shellState.showEmail && !shellState.showAutomations;
+    final showChatList = !shellState.showKanban &&
+        !shellState.showEmail &&
+        !shellState.showAutomations &&
+        !shellState.showSwarmBoard;
 
     return AppSidebar(
       header: SidebarHeader(

@@ -1,6 +1,6 @@
 # Kanban und Task-Orchestrierung
 
-Ghost verfügt über ein Multi-Agenten-Kanban-System mit automatisierter Task-Orchestrierung und **ontologiegestütztem Multi-Agent-Routing**. Agenten können dadurch über Abhängigkeiten, Pipelines, autonome `/goal`- & `/plan`-Schleifen sowie dynamische Sub-Task-Delegation nahtlos zusammenarbeiten.
+Ghost verfügt über ein Multi-Agenten-Kanban-System mit automatisierter Task-Orchestrierung und **ontologiegestütztem Multi-Agent-Routing**. Agenten können dadurch über Abhängigkeiten, Pipelines, autonome `/goal`-, `/plan`- & `/fix`-Schleifen, Kanban-freie `/review`- & `/think`-Modi sowie dynamische Sub-Task-Delegation nahtlos zusammenarbeiten.
 
 ---
 
@@ -97,6 +97,24 @@ Für komplexe Vorhaben, die vor Codeänderungen eine Analyse erfordern, dient de
    Der Agent nutzt ausschließlich lesende Tools (`read_file`, `list_dir`, `web_search`, lesende Befehle), ohne Dateien zu verändern.
 3. **Roadmap-Erstellung & Review**:
    Nach Abschluss wechselt der Task automatisch in den Status `review` samt Plan-Kommentar zur Freigabe oder direkten Umsetzung via `/goal`.
+
+---
+
+## 🔍🔧🧠 Spezialisierte Slash-Modi, Swarm & Teamwork
+
+Ergänzend zu `/goal` und `/plan` stellt Ghost 9 weitere Slash-Befehle über `SlashCommandParser` und `SlashCommandToolPolicy` ([`slash_commands.dart`](../lib/engine/agent/slash_commands.dart)) inklusive interaktiver `/`-Autovervollständigung direkt im Chat-Eingabefeld (`ChatInputField`) bereit:
+
+| Befehl | Kanban-Task | Ontologie-Routing | Tool- & HITL-Policy |
+|---|---|---|---|
+| **`/review [Dateien]`** | **Nein** (Kanban-frei) | `coding`-Bias | **Strikt Read-Only**: injiziert vor dem Turn einen `git status`-/`git diff`-Snapshot, blockiert alle Schreib-/Kanban-Tools sowie schreibende `bash`-Befehle, überspringt Post-Turn-Ontologie-Schreibzugriffe und erstellt einen Bericht (`Blocker`, `Warnungen`, `Tipps`) gegen `GEMINI.md`. |
+| **`/fix <Fehler>`** | **Ja** (`🔧`, `inProgress` → `done` / Fehler → `review`) | `coding`-Bias | Lokalisiert Fehler, Stacktraces oder `/review`-Befunde und behebt sie direkt ohne Plan-Pause. Gezielte Code-Edits (`edit_file`, `apply_patch`, `write_file`) und Verifikationsläufe (`dart analyze`, `dart test`, `flutter test`) laufen ohne Bestätigungspause durch; destruktive Shell-Befehle, Finanz-Tools und `critical` `ERFORDERT_HITL`-Skills bleiben durch System-1/HITL geschützt. |
+| **`/think <Frage>`** | **Nein** (Kanban-frei) | Domänenneutral | **Strikt Read-Only**: deaktiviert `bash` sowie alle Schreib-/Kanban-Tools, fragt den Knowledge Graph mit `maxDepth: 4, maxFacts: 30` ab und liefert Optionen, Trade-offs, Risiken, Edge-Cases und eine klare Empfehlung. |
+| **`/boost <Aufgabe>`** | **Ja** (`⚡`, `inProgress` → `done`) | Domänenneutral | **Multi-Agent Deep Reasoning**: startet 3 parallele, schreibgeschützte Spezialisten-Perspektiven (Architektur, Sicherheit/Risiken, Verifikation) via `MultiAgentOrchestrator` mit `maxDepth: 4`-Ontologie und synthetisiert das Ergebnis. |
+| **`/grill-me [Aufgabe]`** | **Nein** (Kanban-frei) | Domänenneutral | **Sticky Read-Only-Interview**: inspiziert vorab den Codebestand und stellt gezielte Rückfragen samt Antwortvorschlägen (`(Empfohlen)`) vor Arbeitsbeginn. |
+| **`/swarm <Aufgabe>` / `/swarm board`** | **Nein** (eigenes Swarm Board) | Pro-Slice Ontologie-Routing | Startet Koordinator + parallele Worker (bis zu 3 gleichzeitig / 4 gesamt) + Read-Only-Prüfer via `SwarmManager` auf dem gemeinsamen Swarm Board (`SwarmBoardScreen`, Live-Steering via `swarm.postMessage`, Vollbild-Toggle `Alt + S`). |
+| **`/teamwork <Aufgabe>`** | **Ja** (`🤝`-Pipeline) | Pro-Phase Ontologie-Routing | Orchestriert Großprojekte lokal via `MultiAgentOrchestrator` als abhängige Kanban-Pipeline (`dependsOnIds`) mit automatischer Übergabe zwischen Spezialisten. |
+| **`/browser <Aufgabe>`** | **Nein** (isolierter `browser_*`-Lauf) | `research`-Bias | Delegiert Websuche, UI-Tests (`waitForSelector`, `inspectDom`, `getConsoleLogs`, `screenshot`) an einen isolierten Browser-Subagenten. |
+| **`/agents`** | **Nein** (UI-Befehl) | — | Öffnet direkt den Agent Manager inklusive Live-Übersicht laufender Subagenten (`ActiveSubagentsTab` über `ActiveRunTracker`). |
 
 ---
 

@@ -20,7 +20,7 @@ The Overview displays:
 ### Option 1: `+ Create with Prompt` (AI Wizard)
 Implemented in [`CreateWithPromptDialog`](../lib/ui/screens/automations/widgets/create_with_prompt_dialog.dart) and [`AutomationManager.generateFromPrompt`](../lib/engine/automations/automation_manager.dart):
 1. Describe what should happen and when in natural language (e.g., *"Every weekday at 8:15 AM and 5:15 PM, summarize my unread emails and highlight urgent action items"*).
-2. Ghost uses your active LLM and agent catalog to generate an editable draft containing:
+2. Ghost uses your active LLM and agent catalog (plus natural-language schedule reconciliation for explicit daily/weekday times) to generate an editable draft containing:
    - Concise **Title** (localized to your UI language)
    - Detailed step-by-step **Instructions**
    - Exact **Schedule** (preserving exact minute timestamps and intervals without rounding)
@@ -30,6 +30,12 @@ Implemented in [`CreateWithPromptDialog`](../lib/ui/screens/automations/widgets/
 ### Option 2: `+ New` (Manual Setup)
 Implemented in [`CreateAutomationDialog`](../lib/ui/screens/automations/widgets/create_automation_dialog.dart):
 - Configure **Title**, **Schedule**, **Agent** (`Auto (Ontology)`, main agent, or any enabled custom agent), optional **Provider Override** and **Model Override**, and **Instructions** directly.
+
+### Option 3: Agent Tool (`manage_automations` & `manage_agents` Bridge)
+Implemented in [`ManageAutomationsTool`](../lib/engine/tools/automations.dart) and [`ManageAgentsTool`](../lib/engine/tools/agents.dart):
+- **Direct Chat Control (`manage_automations`)**: Agents can `list`, `create`, `update`, `toggle` (pause/resume), `delete`, or `run_now` automations directly from any conversation—using structured `scheduleMode` (`daily`, `weekdays`, `weekly`, `hourly`, `interval`, `custom`), `times`, `daysOfWeek`, `intervalValue`/`intervalUnit`, `customCron`, or `cronSchedule` shorthand.
+- **Custom-Agent Schedule Bridge**: Creating a custom agent with `cronSchedule` via `manage_agents` automatically creates a unified Automation entry in `AutomationManager` rather than spawning a duplicate legacy timer.
+- **Safe Custom-Agent Deletion Fallback**: Deleting a custom agent automatically triggers `AutomationManager.reassignDeletedAgentToAuto(agentId)` so affected automations continue running safely via `Auto (Ontology)`.
 
 ---
 

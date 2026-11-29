@@ -18,6 +18,7 @@ class Session {
     this.model,
     this.provider,
     this.title,
+    this.isTitleManual = false,
     List<Message>? history,
     DateTime? createdAt,
     DateTime? lastActiveAt,
@@ -36,6 +37,7 @@ class Session {
       model: json['model'] as String?,
       provider: json['provider'] as String?,
       title: json['title'] as String?,
+      isTitleManual: json['isTitleManual'] as bool? ?? false,
       type: SessionType.values.firstWhere(
         (t) => t.name == (json['type'] as String?),
         orElse: () => SessionType.main,
@@ -62,6 +64,7 @@ class Session {
   String? model;
   String? provider;
   String? title;
+  bool isTitleManual;
   final SessionType type;
   final List<Message> history;
   final DateTime createdAt;
@@ -93,6 +96,7 @@ class Session {
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
         if (title != null) 'title': title,
+        if (isTitleManual) 'isTitleManual': true,
         'type': type.name,
         'history': history.map((m) => m.toJson()).toList(),
         'createdAt': createdAt.toIso8601String(),
@@ -111,6 +115,7 @@ class Session {
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
         if (title != null) 'title': title,
+        if (isTitleManual) 'isTitleManual': true,
         'type': type.name,
         'messageCount': history.where((m) => m.isVisible).length,
         'lastActiveAt': lastActiveAt.toIso8601String(),

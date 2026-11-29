@@ -80,7 +80,7 @@ Automatic post-turn fact extraction (`OntologyExtractor.extractAndAssertFacts` i
 ```dart
 security.system1Middleware && !system1SecurityFlagged && !hitlWasTriggered && !isAborted()
 ```
-Untrusted, injection-flagged, or HITL-interrupted prompts (as well as `cron_`, `run_`, and `auto_` sessions) can never persist forged facts into the ObjectBox Knowledge Graph.
+Untrusted, injection-flagged, or HITL-interrupted prompts—as well as read-only slash modes (`/review`, `/think`, `/grill-me`, `/boost`) and internal sessions (`auto_`, `cron_`, `run_`, `swarm_`, `team_`, `browser_` via `SlashCommandParser.isInternalSessionId`)—can never persist forged facts into the ObjectBox Knowledge Graph.
 
 ### 4. Dynamic Tool-Payload Risk Scoring & Ontology Governance (`ERFORDERT_HITL`)
 Unlike naive permission systems that only look at tool names, System-1 inspects the **entire tool invocation payload** enriched with Ontology skill governance metadata (`[Skill: <slug>, Policy: ERFORDERT_HITL|STANDARD, Security: <level>]`):
@@ -91,6 +91,7 @@ Unlike naive permission systems that only look at tool names, System-1 inspects 
   - Automatically triggered for payment, Binance, wallet, or crypto swap tools.
   - `hypothesis`: `"Liquidation and capital destruction risk"`
 - **Threshold**: If `maxRisk >= 0.65`, the call is escalated to Human-In-The-Loop (HITL) confirmation (unless running inside unattended `cron_`/`auto_` or `/goal` execution).
+- **Slash-Command Execution Policies**: In `_executeToolWithHITL`, `/review`, `/think`, `/grill-me`, and `/boost` enforce hard runtime read-only blocks, while `/fix` permits targeted code edits and verification runs (`dart analyze`, `dart test`, `flutter test`) without confirmation pauses while keeping destructive shell commands, financial tools, and `critical` `ERFORDERT_HITL` skills protected.
 - **Ontology `ERFORDERT_HITL`**: Skills marked `requiresHitl` trigger HITL whenever `security.humanInTheLoop` is active, and `critical` skills enforce HITL whenever `security.level != SecurityLevel.none`.
 
 ### 5. Smart Human-In-The-Loop (HITL) Intent Verification

@@ -12,6 +12,7 @@ import '../../../../widgets/app_dialogs.dart';
 import '../../../../widgets/app_snackbar.dart';
 import '../../../../widgets/app_styles.dart';
 import 'ontology_add_fact_dialog.dart';
+import 'ontology_dataset_dialog.dart';
 import 'ontology_explorer_panel.dart';
 import 'ontology_query_inspector.dart';
 
@@ -37,7 +38,9 @@ class OntologySection extends ConsumerStatefulWidget {
 
 class _OntologySectionState extends ConsumerState<OntologySection> {
   OntologyExplorerFilter _filter = OntologyExplorerFilter.all;
+  OntologyExplorerFilter _lastAboxFilter = OntologyExplorerFilter.all;
   OntologyExplorerView _viewMode = OntologyExplorerView.facts;
+  OntologyExplorerDisplayMode _displayMode = OntologyExplorerDisplayMode.list;
   String _searchQuery = '';
   bool _loadingList = false;
   OntologyListResponseDto _listData = const OntologyListResponseDto();
@@ -106,9 +109,12 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
 
     setState(() => _loadingList = true);
     try {
+      final limit =
+          _displayMode == OntologyExplorerDisplayMode.graph ? 500 : 200;
       final data = await ref.read(configProvider.notifier).listOntology(
             category: _categoryParam(_filter),
             query: _searchQuery,
+            limit: limit,
           );
       if (!mounted) return;
       setState(() {
@@ -178,6 +184,48 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
         );
       }
     }
+  }
+
+  Future<void> _openDatasetDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => OntologyDatasetDialog(
+        onFetchPreview: (options) {
+          return ref
+              .read(configProvider.notifier)
+              .exportOntologyDataset(options);
+        },
+        onSaveJsonl: (data, options) async {
+          final fileName = options.anonymizePii
+              ? 'ghost_ontology_sft_public.jsonl'
+              : 'ghost_ontology_sft_private.jsonl';
+          final path = await FilePicker.platform.saveFile(
+            dialogTitle: 'settings.memory.ontology_dataset_save_dialog'.tr(),
+            fileName: fileName,
+          );
+          if (path == null) return false;
+          await File(path).writeAsString(data.jsonl);
+          return true;
+        },
+        onImportJsonl: () async {
+          final result = await FilePicker.platform.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: ['jsonl', 'txt'],
+          );
+          if (result == null || result.files.single.path == null) {
+            return null;
+          }
+          final content = await File(result.files.single.path!).readAsString();
+          final importRes = await ref
+              .read(configProvider.notifier)
+              .importOntologyDataset(content);
+          if (mounted) {
+            await _loadOntologyData();
+          }
+          return importRes;
+        },
+      ),
+    );
   }
 
   Future<void> _openAddFactDialog() async {
@@ -494,6 +542,18 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
                       foregroundColor: AppColors.textMain,
                     ),
                   ),
+                  ElevatedButton.icon(
+                    onPressed:
+                        widget.ontologyEnabled ? _openDatasetDialog : null,
+                    icon: const Icon(Icons.model_training, size: 18),
+                    label: Text(
+                      'settings.memory.ontology_dataset_button'.tr(),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.border,
+                      foregroundColor: AppColors.textMain,
+                    ),
+                  ),
                 ],
               ),
               ElevatedButton.icon(
@@ -552,15 +612,39 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
           OntologyExplorerPanel(
             filter: _filter,
             viewMode: _viewMode,
+            displayMode: _displayMode,
             searchQuery: _searchQuery,
             loading: _loadingList,
             listData: _listData,
+            queryResult: _queryResult,
             onFilterChanged: (next) {
-              setState(() => _filter = next);
+              setState(() {
+                _filter = next;
+                if (next != OntologyExplorerFilter.rules) {
+                  _lastAboxFilter = next;
+                }
+              });
               _loadOntologyData();
             },
             onViewModeChanged: (next) {
               setState(() => _viewMode = next);
+            },
+            onDisplayModeChanged: (next) {
+              final switchedFromRules =
+                  next == OntologyExplorerDisplayMode.graph &&
+                  _filter == OntologyExplorerFilter.rules;
+              final needsReload = switchedFromRules ||
+                  (next == OntologyExplorerDisplayMode.graph &&
+                      _listData.totalFacts > _listData.facts.length);
+              setState(() {
+                _displayMode = next;
+                if (switchedFromRules) {
+                  _filter = _lastAboxFilter;
+                }
+              });
+              if (needsReload) {
+                _loadOntologyData();
+              }
             },
             onSearchChanged: (q) {
               setState(() => _searchQuery = q);

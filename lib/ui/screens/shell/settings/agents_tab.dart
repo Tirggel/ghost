@@ -4,6 +4,7 @@ import '../../../../providers/shell_provider.dart';
 import '../../../widgets/app_styles.dart';
 import 'identity_tab.dart';
 import 'custom_agents_tab.dart';
+import 'active_subagents_tab.dart';
 
 class AgentsTab extends ConsumerStatefulWidget {
 
@@ -25,6 +26,7 @@ class _AgentsTabState extends ConsumerState<AgentsTab> {
   final List<String> _subTabLabels = [
     'settings.identity.tab',
     'settings.agents.tab',
+    'settings.agents.active_subagents_tab',
   ];
 
   @override
@@ -44,6 +46,10 @@ class _AgentsTabState extends ConsumerState<AgentsTab> {
           ),
           CustomAgentsTab(
             onBack: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 0),
+            onNext: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 2),
+          ),
+          ActiveSubagentsTab(
+            onBack: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 1),
             onNext: widget.onNext,
           ),
         ],

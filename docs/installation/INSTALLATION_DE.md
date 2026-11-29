@@ -89,7 +89,7 @@ Kompiliert ein eigenständiges Release-Paket für dein Betriebssystem (inklusive
 
 ### Multi-Plattform CI/CD via GitHub Actions
 Da Flutter Desktop jeweils native Compiler erfordert (MSVC unter Windows, Xcode unter macOS, Clang/GTK3 unter Linux), enthält Ghost eine automatische Pipeline unter [`.github/workflows/build-releases.yml`](../../.github/workflows/build-releases.yml):
-- **Automatisches GitHub Release per Tag**: Beim Pushen eines Tags (`git tag v0.2.0 && git push origin v0.2.0`) baut GitHub Actions parallel **Linux (`x64`)**, **Windows (`x64`)** und **macOS (`Universal`)** und veröffentlicht `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip` und `ghost-macos-universal.zip` unter **GitHub Releases**.
+- **Automatisches GitHub Release per Tag**: Beim Pushen eines Tags (`git tag v0.3.0 && git push origin v0.3.0`) baut GitHub Actions parallel **Linux (`x64`)**, **Windows (`x64`)** und **macOS (`Universal`)** und veröffentlicht `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip` und `ghost-macos-universal.zip` unter **GitHub Releases**.
 - **Manueller Start**: Der Workflow kann jederzeit auf GitHub unter **Actions → Run workflow** ausgelöst werden.
 
 ---
@@ -111,14 +111,14 @@ flutter pub get
 ```
 
 ### 3. Wartung, Backup & Reset
-Unter **Einstellungen → Zurücksetzen** lassen sich selektive verschlüsselte ZIP-Backups (`config`, `vault`, `sessions`, `skills`, `design`, `automations`, `memory`) erstellen und wiederherstellen, Gateway-Logs prüfen sowie ein Factory Reset auslösen.
+Unter **Einstellungen → Zurücksetzen** lassen sich selektive verschlüsselte ZIP-Backups (`config`, `vault`, `sessions`, `skills`, `design`, `automations`, `memory`, `ontology`) erstellen, prüfen und wiederherstellen (inkl. Hot-Restore ohne Neustart für reine `ontology`-Backups), Gateway-Logs prüfen sowie ein Factory Reset auslösen.
 
 ---
 
 ## 📚 Spezialisierte Anleitungen
-- **[Ontologie & Knowledge-Graph-Anleitung](../ONTOLOGY_DE.md)**: T-Box/A-Box-Architektur, Graph-Explorer und Memory-Poisoning-Schutz.
-- **[Automations & Geplante Workflows](../AUTOMATIONS_DE.md)**: Lesbare Cron-Zeitpläne, `+ Create with Prompt` und Lauf-Transkripte.
-- **[Kanban & Task-Orchestrierung](../KANBAN_ORCHESTRATION_de.md)**: Multi-Agenten-Workflows, Ontologie-Routing, `/goal`, `/plan` und `ghost_delegate_task`.
+- **[Ontologie & Knowledge-Graph-Anleitung](../ONTOLOGY_DE.md)**: T-Box/A-Box-Architektur, interaktiver Graph-Explorer, SFT-JSONL-Export/-Import und Memory-Poisoning-Schutz.
+- **[Automations & Geplante Workflows](../AUTOMATIONS_DE.md)**: Lesbare Cron-Zeitpläne, `+ Create with Prompt`, `manage_automations`-Tool und Lauf-Transkripte.
+- **[Kanban & Task-Orchestrierung](../KANBAN_ORCHESTRATION_de.md)**: Multi-Agenten-Workflows, Ontologie-Routing, `/goal`, `/plan`, `/boost`, `/grill-me`, `/swarm`, `/teamwork`, `/review`, `/fix`, `/think`, `/browser`, `/agents` und `ghost_delegate_task`.
 - **[System-1 Entscheidungs-Middleware](../SYSTEM1_MIDDLEWARE_DE.md)**: Lokale ModernBERT-INT8-ONNX-Engine, Risiko-Scoring und Smart-HITL.
 - **[Skills Development Guide](../SKILLS_GUIDE_DE.md)**: Opt-Out-Berechtigungen, Progressive Disclosure (`ghost_load_skill`) und eigene Skills.
 - **[Google Antigravity & ACP Anleitung](../ANTIGRAVITY_ACP_DE.md)**: STDIO/WebSocket-ACP-Server und Guarded Autopilot.

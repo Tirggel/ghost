@@ -251,3 +251,220 @@ class OntologyQueryResponseDto {
 
   bool get isEmpty => directFacts.isEmpty && inferredFacts.isEmpty;
 }
+
+class OntologyDatasetExportOptionsDto {
+  const OntologyDatasetExportOptionsDto({
+    this.includePersonalFacts = true,
+    this.includeContactDetails = true,
+    this.includeGovernance = false,
+    this.allowedPredicates = const {},
+    this.excludedPredicates = const {},
+    this.includeExtractionTasks = true,
+    this.includeQaTasks = true,
+    this.includeNegativeExamples = true,
+    this.anonymizePii = false,
+  });
+
+  const OntologyDatasetExportOptionsDto.privatePreset()
+      : includePersonalFacts = true,
+        includeContactDetails = true,
+        includeGovernance = false,
+        allowedPredicates = const {},
+        excludedPredicates = const {},
+        includeExtractionTasks = true,
+        includeQaTasks = true,
+        includeNegativeExamples = true,
+        anonymizePii = false;
+
+  const OntologyDatasetExportOptionsDto.publicPreset()
+      : includePersonalFacts = true,
+        includeContactDetails = false,
+        includeGovernance = false,
+        allowedPredicates = const {},
+        excludedPredicates = const {},
+        includeExtractionTasks = true,
+        includeQaTasks = true,
+        includeNegativeExamples = true,
+        anonymizePii = true;
+
+  static const Set<String> contactDetailPredicates = {
+    'HAT_ADRESSE',
+    'HAT_TELEFON',
+    'HAT_EMAIL',
+    'HAT_GEBURTSTAG',
+  };
+
+  static const Set<String> governancePredicates = {
+    'DARF_NUTZEN',
+    'HAT_KOMPETENZ',
+    'GEHOERT_ZU_DOMAIN',
+    'BENOETIGT_SKILL',
+    'ERFORDERT_HITL',
+  };
+
+  final bool includePersonalFacts;
+  final bool includeContactDetails;
+  final bool includeGovernance;
+  final Set<String> allowedPredicates;
+  final Set<String> excludedPredicates;
+  final bool includeExtractionTasks;
+  final bool includeQaTasks;
+  final bool includeNegativeExamples;
+  final bool anonymizePii;
+
+  bool get isPrivatePreset =>
+      includePersonalFacts &&
+      includeContactDetails &&
+      !includeGovernance &&
+      allowedPredicates.isEmpty &&
+      excludedPredicates.isEmpty &&
+      includeExtractionTasks &&
+      includeQaTasks &&
+      includeNegativeExamples &&
+      !anonymizePii;
+
+  bool get isPublicPreset =>
+      includePersonalFacts &&
+      !includeContactDetails &&
+      !includeGovernance &&
+      allowedPredicates.isEmpty &&
+      excludedPredicates.isEmpty &&
+      includeExtractionTasks &&
+      includeQaTasks &&
+      includeNegativeExamples &&
+      anonymizePii;
+
+  OntologyDatasetExportOptionsDto copyWith({
+    bool? includePersonalFacts,
+    bool? includeContactDetails,
+    bool? includeGovernance,
+    Set<String>? allowedPredicates,
+    Set<String>? excludedPredicates,
+    bool? includeExtractionTasks,
+    bool? includeQaTasks,
+    bool? includeNegativeExamples,
+    bool? anonymizePii,
+  }) {
+    return OntologyDatasetExportOptionsDto(
+      includePersonalFacts: includePersonalFacts ?? this.includePersonalFacts,
+      includeContactDetails:
+          includeContactDetails ?? this.includeContactDetails,
+      includeGovernance: includeGovernance ?? this.includeGovernance,
+      allowedPredicates: allowedPredicates ?? this.allowedPredicates,
+      excludedPredicates: excludedPredicates ?? this.excludedPredicates,
+      includeExtractionTasks:
+          includeExtractionTasks ?? this.includeExtractionTasks,
+      includeQaTasks: includeQaTasks ?? this.includeQaTasks,
+      includeNegativeExamples:
+          includeNegativeExamples ?? this.includeNegativeExamples,
+      anonymizePii: anonymizePii ?? this.anonymizePii,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'includePersonalFacts': includePersonalFacts,
+        'includeContactDetails': includeContactDetails,
+        'includeGovernance': includeGovernance,
+        'allowedPredicates': allowedPredicates.toList()..sort(),
+        'excludedPredicates': excludedPredicates.toList()..sort(),
+        'includeExtractionTasks': includeExtractionTasks,
+        'includeQaTasks': includeQaTasks,
+        'includeNegativeExamples': includeNegativeExamples,
+        'anonymizePii': anonymizePii,
+      };
+}
+
+class OntologyDatasetExportResponseDto {
+  const OntologyDatasetExportResponseDto({
+    this.jsonl = '',
+    this.totalExamples = 0,
+    this.extractionCount = 0,
+    this.qaCount = 0,
+    this.negativeCount = 0,
+    this.sourceTriplesCount = 0,
+    this.includedTriplesCount = 0,
+    this.availablePredicates = const [],
+    this.selectedPredicates = const [],
+    this.anonymized = false,
+    this.previewLines = const [],
+  });
+
+  factory OntologyDatasetExportResponseDto.fromJson(Map<String, dynamic> json) {
+    final stats = json['stats'] is Map
+        ? Map<String, dynamic>.from(json['stats'] as Map)
+        : const <String, dynamic>{};
+
+    return OntologyDatasetExportResponseDto(
+      jsonl: json['jsonl'] as String? ?? '',
+      totalExamples: (stats['totalExamples'] as num?)?.toInt() ?? 0,
+      extractionCount: (stats['extractionCount'] as num?)?.toInt() ?? 0,
+      qaCount: (stats['qaCount'] as num?)?.toInt() ?? 0,
+      negativeCount: (stats['negativeCount'] as num?)?.toInt() ?? 0,
+      sourceTriplesCount: (stats['sourceTriplesCount'] as num?)?.toInt() ?? 0,
+      includedTriplesCount:
+          (stats['includedTriplesCount'] as num?)?.toInt() ?? 0,
+      availablePredicates:
+          (stats['availablePredicates'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(),
+      selectedPredicates:
+          (stats['selectedPredicates'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(),
+      anonymized: stats['anonymized'] as bool? ?? false,
+      previewLines: (json['previews'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  final String jsonl;
+  final int totalExamples;
+  final int extractionCount;
+  final int qaCount;
+  final int negativeCount;
+  final int sourceTriplesCount;
+  final int includedTriplesCount;
+  final List<String> availablePredicates;
+  final List<String> selectedPredicates;
+  final bool anonymized;
+  final List<String> previewLines;
+}
+
+class OntologyDatasetImportResponseDto {
+  const OntologyDatasetImportResponseDto({
+    this.linesProcessed = 0,
+    this.extractionRows = 0,
+    this.importedFacts = 0,
+    this.duplicateFacts = 0,
+    this.replacedFacts = 0,
+    this.skippedRows = 0,
+    this.errors = const [],
+  });
+
+  factory OntologyDatasetImportResponseDto.fromJson(Map<String, dynamic> json) {
+    final raw = json['result'] is Map
+        ? Map<String, dynamic>.from(json['result'] as Map)
+        : json;
+
+    return OntologyDatasetImportResponseDto(
+      linesProcessed: (raw['linesProcessed'] as num?)?.toInt() ?? 0,
+      extractionRows: (raw['extractionRows'] as num?)?.toInt() ?? 0,
+      importedFacts: (raw['importedFacts'] as num?)?.toInt() ?? 0,
+      duplicateFacts: (raw['duplicateFacts'] as num?)?.toInt() ?? 0,
+      replacedFacts: (raw['replacedFacts'] as num?)?.toInt() ?? 0,
+      skippedRows: (raw['skippedRows'] as num?)?.toInt() ?? 0,
+      errors: (raw['errors'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  final int linesProcessed;
+  final int extractionRows;
+  final int importedFacts;
+  final int duplicateFacts;
+  final int replacedFacts;
+  final int skippedRows;
+  final List<String> errors;
+}

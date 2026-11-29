@@ -26,6 +26,66 @@ class SessionManager {
   /// In-memory session cache.
   final Map<String, Session> _sessions = {};
 
+  Session _hydrateSessionFromTranscript({
+    required String id,
+    required List<Message> messages,
+    required String channelType,
+    required String peerId,
+    String? groupId,
+  }) {
+    String? sessionModel;
+    String? sessionProvider;
+    String? sessionAgentId;
+    String? sessionAgentName;
+    String? sessionTitle;
+    bool isTitleManual = false;
+
+    for (final m in messages) {
+      if (m.metadata.containsKey('agentId')) {
+        sessionAgentId = m.metadata['agentId'] as String?;
+      }
+      if (m.metadata.containsKey('agentName')) {
+        sessionAgentName = m.metadata['agentName'] as String?;
+      }
+      if (m.metadata.containsKey('model')) {
+        sessionModel = m.metadata['model'] as String?;
+      }
+      if (m.metadata.containsKey('provider')) {
+        sessionProvider = m.metadata['provider'] as String?;
+      }
+      if (m.metadata.containsKey('title')) {
+        sessionTitle = m.metadata['title'] as String?;
+        if (m.metadata['manual'] == true) {
+          isTitleManual = true;
+        } else if (m.metadata['auto'] == true) {
+          isTitleManual = false;
+        }
+      }
+      if (m.metadata['manual'] == true &&
+          m.content == 'session_rename' &&
+          sessionTitle != null) {
+        isTitleManual = true;
+      }
+    }
+
+    return Session(
+      id: id,
+      agentId: sessionAgentId ?? defaultAgentId,
+      agentName: sessionAgentName,
+      channelType: channelType,
+      peerId: peerId,
+      groupId: groupId,
+      model: sessionModel,
+      provider: sessionProvider,
+      title: sessionTitle,
+      isTitleManual: isTitleManual,
+      type: groupId != null ? SessionType.group : SessionType.main,
+      history: messages,
+      createdAt: messages.first.timestamp,
+      lastActiveAt: messages.last.timestamp,
+    );
+  }
+
   /// Load all existing sessions from disk into memory.
   Future<void> loadAll() async {
     final sessionIds = await store.listSessionIds();
@@ -40,45 +100,13 @@ class SessionManager {
           final peerId = meta['senderId'] as String? ?? 'unknown';
           final groupId = meta['groupId'] as String?;
 
-          String? sessionModel;
-          String? sessionProvider;
-          String? sessionAgentId;
-          String? sessionAgentName;
-          String? sessionTitle;
-          for (final m in messages) {
-            if (m.metadata.containsKey('agentId')) {
-              sessionAgentId = m.metadata['agentId'] as String?;
-            }
-            if (m.metadata.containsKey('agentName')) {
-              sessionAgentName = m.metadata['agentName'] as String?;
-            }
-            if (m.metadata.containsKey('model')) {
-              sessionModel = m.metadata['model'] as String?;
-            }
-            if (m.metadata.containsKey('provider')) {
-              sessionProvider = m.metadata['provider'] as String?;
-            }
-            if (m.metadata.containsKey('title')) {
-              sessionTitle = m.metadata['title'] as String?;
-            }
-          }
-
-          final session = Session(
+          final session = _hydrateSessionFromTranscript(
             id: id,
-            agentId: sessionAgentId ?? defaultAgentId,
-            agentName: sessionAgentName,
+            messages: messages,
             channelType: channelType,
             peerId: peerId,
             groupId: groupId,
-            model: sessionModel,
-            provider: sessionProvider,
-            title: sessionTitle,
-            type: groupId != null ? SessionType.group : SessionType.main,
-            history: messages,
-            createdAt: messages.first.timestamp,
-            lastActiveAt: messages.last.timestamp,
           );
-
 
           _sessions[id] = session;
           _log.fine('Loaded session $id from disk');
@@ -146,44 +174,13 @@ class SessionManager {
         if (meta['channelType'] == channelType &&
             meta['senderId'] == peerId &&
             (groupId == null || meta['groupId'] == groupId)) {
-          String? sessionModel;
-          String? sessionProvider;
-          String? sessionAgentId;
-          String? sessionAgentName;
-          String? sessionTitle;
-          for (final m in transcript) {
-            if (m.metadata.containsKey('agentId')) {
-              sessionAgentId = m.metadata['agentId'] as String?;
-            }
-            if (m.metadata.containsKey('agentName')) {
-              sessionAgentName = m.metadata['agentName'] as String?;
-            }
-            if (m.metadata.containsKey('model')) {
-              sessionModel = m.metadata['model'] as String?;
-            }
-            if (m.metadata.containsKey('provider')) {
-              sessionProvider = m.metadata['provider'] as String?;
-            }
-            if (m.metadata.containsKey('title')) {
-              sessionTitle = m.metadata['title'] as String?;
-            }
-          }
-
           // Restore existing session
-          final restored = Session(
+          final restored = _hydrateSessionFromTranscript(
             id: existingId,
-            agentId: sessionAgentId ?? defaultAgentId,
-            agentName: sessionAgentName,
+            messages: transcript,
             channelType: channelType,
             peerId: peerId,
             groupId: groupId,
-            model: sessionModel,
-            provider: sessionProvider,
-            title: sessionTitle,
-            type: groupId != null ? SessionType.group : SessionType.main,
-            history: transcript,
-            createdAt: transcript.first.timestamp,
-            lastActiveAt: transcript.last.timestamp,
           );
 
           _sessions[restored.id] = restored;

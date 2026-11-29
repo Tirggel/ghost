@@ -90,7 +90,7 @@ To compile a standalone release bundle for your current OS (including bundled na
 
 ### Multi-Platform CI/CD via GitHub Actions
 Because Flutter Desktop requires native platform toolchains (MSVC on Windows, Xcode on macOS, Clang/GTK3 on Linux), Ghost includes an automated workflow in [`.github/workflows/build-releases.yml`](../../.github/workflows/build-releases.yml):
-- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.2.0 && git push origin v0.2.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
+- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.3.0 && git push origin v0.3.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
 - **Manual Trigger**: Run the workflow anytime under the **Actions** tab on GitHub via **Run workflow**.
 
 ---
@@ -112,14 +112,14 @@ flutter pub get
 ```
 
 ### 3. Maintenance, Backup & Reset
-Open **Settings → Reset** inside the Ghost app to create selective encrypted ZIP backups (`config`, `vault`, `sessions`, `skills`, `design`, `automations`, `memory`), restore archives, inspect live Gateway logs, or perform a Factory Reset.
+Open **Settings → Reset** inside the Ghost app to create selective encrypted ZIP backups (`config`, `vault`, `sessions`, `skills`, `design`, `automations`, `memory`, `ontology`), inspect/restore archives (with zero-restart hot-restore for pure `ontology` backups), inspect live Gateway logs, or perform a Factory Reset.
 
 ---
 
 ## 📚 Specialized Guides
-- **[Ontology & Knowledge Graph Guide](../ONTOLOGY_EN.md)**: T-Box/A-Box architecture, graph explorer, and Memory-Poisoning protection.
-- **[Automations & Scheduled Workflows](../AUTOMATIONS_EN.md)**: Human-friendly cron schedules, `+ Create with Prompt`, and run transcripts.
-- **[Kanban & Task Orchestration](../KANBAN_ORCHESTRATION.md)**: Multi-agent workflows, ontology routing, `/goal`, `/plan`, and `ghost_delegate_task`.
+- **[Ontology & Knowledge Graph Guide](../ONTOLOGY_EN.md)**: T-Box/A-Box architecture, Interactive Graph Explorer, SFT JSONL export/import, and Memory-Poisoning protection.
+- **[Automations & Scheduled Workflows](../AUTOMATIONS_EN.md)**: Human-friendly cron schedules, `+ Create with Prompt`, `manage_automations` tool, and run transcripts.
+- **[Kanban & Task Orchestration](../KANBAN_ORCHESTRATION.md)**: Multi-agent workflows, ontology routing, `/goal`, `/plan`, `/boost`, `/grill-me`, `/swarm`, `/teamwork`, `/review`, `/fix`, `/think`, `/browser`, `/agents`, and `ghost_delegate_task`.
 - **[System-1 Decision Middleware](../SYSTEM1_MIDDLEWARE_EN.md)**: Local ModernBERT INT8 ONNX engine, risk scoring, and smart HITL.
 - **[Skills Development Guide](../SKILLS_GUIDE.md)**: Opt-out permissions, Progressive Disclosure (`ghost_load_skill`), and custom skills.
 - **[Google Antigravity & ACP Guide](../ANTIGRAVITY_ACP_EN.md)**: STDIO/WebSocket ACP server and Guarded Autopilot.

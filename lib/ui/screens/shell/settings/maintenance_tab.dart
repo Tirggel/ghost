@@ -6,14 +6,26 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../../../core/constants.dart';
 import '../../../../providers/gateway_provider.dart';
-import '../../../widgets/app_styles.dart';
 import '../../../widgets/app_dialogs.dart';
+import '../../../widgets/app_snackbar.dart';
+import '../../../widgets/app_styles.dart';
 
 class MaintenanceTab extends ConsumerStatefulWidget {
-  const MaintenanceTab({super.key, this.onBack, this.onNext, this.topPadding});
+  const MaintenanceTab({
+    super.key,
+    this.onBack,
+    this.onNext,
+    this.topPadding,
+    this.onSaveBackupFile,
+    this.onPickRestoreFile,
+  });
+
   final VoidCallback? onBack;
   final VoidCallback? onNext;
   final double? topPadding;
+  final Future<String?> Function(String filename, List<int> bytes)?
+      onSaveBackupFile;
+  final Future<String?> Function()? onPickRestoreFile;
 
   @override
   ConsumerState<MaintenanceTab> createState() => _MaintenanceTabState();
@@ -170,14 +182,19 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
         final bytes = await File(tempPath).readAsBytes();
         await File(tempPath).delete(); // Clean up temp file
 
-        final result = await FilePicker.platform.saveFile(
-          dialogTitle: 'settings.maintenance.backup_button'.tr(),
-          fileName: filename,
-          bytes: bytes,
-        );
+        final result = widget.onSaveBackupFile != null
+            ? await widget.onSaveBackupFile!(filename, bytes)
+            : await FilePicker.platform.saveFile(
+                dialogTitle: 'settings.maintenance.backup_button'.tr(),
+                fileName: filename,
+                bytes: bytes,
+              );
 
         if (result != null && mounted) {
-          // No snackbar here to avoid animation
+          AppSnackBar.showSuccess(
+            context,
+            'settings.maintenance.backup_success'.tr(),
+          );
         }
       }
     }, silent: true);
@@ -194,6 +211,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
       'design',
       'automations',
       'memory',
+      'ontology',
     };
 
     final confirmed = await showDialog<bool>(
@@ -206,79 +224,188 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
   }
 
   Future<void> _onRestore() async {
-    final confirmed = await AppAlertDialog.showConfirmation(
-      context: context,
-      title: 'settings.maintenance.restore_confirm_title'.tr(),
-      content: 'settings.maintenance.restore_confirm_content'.tr(),
-      confirmLabel: 'settings.maintenance.restore_button'.tr(),
-      isDestructive: true,
-    );
-
-    if (confirmed == true) {
+    String? filePath;
+    if (widget.onPickRestoreFile != null) {
+      filePath = await widget.onPickRestoreFile!();
+    } else {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['zip'],
       );
-
       if (result != null && result.files.single.path != null) {
-        await handleSave(() async {
-          final filePath = result.files.single.path!;
-          final gateway = ref.read(gatewayClientProvider);
-
-          // 1. Clear the stale token from local storage AND the server-side
-          // /client-token cache.
-          await ref.read(authTokenProvider.notifier).clearLocalToken();
-
-          // 2. Send the restore command. The backend reads the file directly
-          // from disk (no base64 over WebSocket).
-          final response = await gateway.call('config.restore', {'path': filePath});
-          final restoredToken = response['token'] as String?;
-
-          if (mounted) {
-            await showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (ctx) => AppAlertDialog(
-                title: const Text('System wiederhergestellt'),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Das System wurde erfolgreich wiederhergestellt. Bitte starte die App neu.'),
-                    if (restoredToken != null) ...[
-                      const SizedBox(height: 16),
-                      const Text('Dein neuer Token lautet:'),
-                      const SizedBox(height: 8),
-                      SelectableText(
-                        restoredToken,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => exit(0),
-                    child: const Text('App schließen', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary)),
-                  ),
-                ],
-              ),
-            );
-          }
-        }, silent: true);
+        filePath = result.files.single.path!;
       }
     }
+    if (filePath == null || !mounted) return;
+
+    Map<String, dynamic> inspection;
+    try {
+      final gateway = ref.read(gatewayClientProvider);
+      final raw = await gateway.call('config.inspectBackup', {'path': filePath});
+      inspection = Map<String, dynamic>.from(raw as Map);
+    } catch (e) {
+      if (mounted) {
+        showAppErrorDialog(context, e.toString());
+      }
+      return;
+    }
+
+    if (!mounted) return;
+
+    final availableSections = (inspection['sections'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final hasManifest = inspection['hasManifest'] == true;
+    final createdAt = inspection['createdAt'] as String?;
+
+    final selectedSections = await _showRestoreConfirmDialog(
+      availableSections: availableSections,
+      hasManifest: hasManifest,
+      createdAt: createdAt,
+    );
+    if (selectedSections == null || selectedSections.isEmpty || !mounted) {
+      return;
+    }
+
+    await handleSave(() async {
+      final gateway = ref.read(gatewayClientProvider);
+      final needsTokenClear = selectedSections.contains('config') ||
+          selectedSections.contains('vault');
+
+      // Clear stale token only when config or vault is replaced (gateway restarts)
+      if (needsTokenClear) {
+        await ref.read(authTokenProvider.notifier).clearLocalToken();
+      }
+
+      final response = await gateway.call('config.restore', {
+        'path': filePath,
+        if (hasManifest || availableSections.isNotEmpty)
+          'sections': selectedSections.toList(),
+      });
+      final resMap = Map<String, dynamic>.from(response as Map);
+      final restartRequired = resMap['restartRequired'] as bool? ??
+          (resMap['status'] == 'restoring');
+      final restoredToken = resMap['token'] as String?;
+
+      if (!mounted) return;
+
+      if (!restartRequired) {
+        await ref.read(configProvider.notifier).refresh();
+        if (!mounted) return;
+        final sectionLabels = selectedSections
+            .map((key) => _BackupSectionMeta.labelFor(key).tr())
+            .join(', ');
+        AppSnackBar.showSuccess(
+          context,
+          'settings.maintenance.restore_partial_success'.tr(
+            namedArgs: {'sections': sectionLabels},
+          ),
+        );
+        return;
+      }
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AppAlertDialog(
+          title: const Text('System wiederhergestellt'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Das System wurde erfolgreich wiederhergestellt. Bitte starte die App neu.',
+              ),
+              if (restoredToken != null) ...[
+                const SizedBox(height: 16),
+                const Text('Dein neuer Token lautet:'),
+                const SizedBox(height: 8),
+                SelectableText(
+                  restoredToken,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => exit(0),
+              child: const Text(
+                'App schließen',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }, silent: true);
+  }
+
+  Future<Set<String>?> _showRestoreConfirmDialog({
+    required List<String> availableSections,
+    required bool hasManifest,
+    String? createdAt,
+  }) async {
+    final effectiveList = availableSections.isNotEmpty
+        ? availableSections
+        : _BackupSectionMeta.all.map((s) => s.$1).toList();
+    final selected = Set<String>.from(effectiveList);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _RestoreSectionDialog(
+        availableSections: effectiveList,
+        initialSelected: selected,
+        hasManifest: hasManifest,
+        createdAt: createdAt,
+      ),
+    );
+    if (confirmed != true) return null;
+    return selected;
   }
 
 }
 
 // ---------------------------------------------------------------------------
-// Backup Section Selection Dialog
+// Backup & Restore Section Metadata & Dialogs
 // ---------------------------------------------------------------------------
+
+class _BackupSectionMeta {
+  const _BackupSectionMeta._();
+
+  static const all = [
+    ('config', Icons.settings_rounded, 'settings.maintenance.backup_section_config', 'settings.maintenance.backup_section_config_desc'),
+    ('vault', Icons.lock_rounded, 'settings.maintenance.backup_section_vault', 'settings.maintenance.backup_section_vault_desc'),
+    ('sessions', Icons.chat_bubble_outline_rounded, 'settings.maintenance.backup_section_sessions', 'settings.maintenance.backup_section_sessions_desc'),
+    ('skills', Icons.extension_rounded, 'settings.maintenance.backup_section_skills', 'settings.maintenance.backup_section_skills_desc'),
+    ('design', Icons.palette_rounded, 'settings.maintenance.backup_section_design', 'settings.maintenance.backup_section_design_desc'),
+    ('automations', Icons.bolt_rounded, 'settings.maintenance.backup_section_automations', 'settings.maintenance.backup_section_automations_desc'),
+    ('memory', Icons.memory_rounded, 'settings.maintenance.backup_section_memory', 'settings.maintenance.backup_section_memory_desc'),
+    ('ontology', Icons.hub_rounded, 'settings.maintenance.backup_section_ontology', 'settings.maintenance.backup_section_ontology_desc'),
+  ];
+
+  static (String, IconData, String, String) byKey(String key) {
+    return all.firstWhere(
+      (s) => s.$1 == key,
+      orElse: () => (
+        key,
+        Icons.folder_outlined,
+        key,
+        '',
+      ),
+    );
+  }
+
+  static String labelFor(String key) => byKey(key).$3;
+}
 
 class _BackupSectionDialog extends StatefulWidget {
   const _BackupSectionDialog({required this.initialSelected});
@@ -291,16 +418,6 @@ class _BackupSectionDialog extends StatefulWidget {
 class _BackupSectionDialogState extends State<_BackupSectionDialog> {
   late final Set<String> _selected;
 
-  static const _sections = [
-    ('config',   Icons.settings_rounded,           'settings.maintenance.backup_section_config',   'settings.maintenance.backup_section_config_desc'),
-    ('vault',    Icons.lock_rounded,               'settings.maintenance.backup_section_vault',    'settings.maintenance.backup_section_vault_desc'),
-    ('sessions', Icons.chat_bubble_outline_rounded,'settings.maintenance.backup_section_sessions', 'settings.maintenance.backup_section_sessions_desc'),
-    ('skills',      Icons.extension_rounded,          'settings.maintenance.backup_section_skills',      'settings.maintenance.backup_section_skills_desc'),
-    ('design',      Icons.palette_rounded,            'settings.maintenance.backup_section_design',      'settings.maintenance.backup_section_design_desc'),
-    ('automations', Icons.bolt_rounded,               'settings.maintenance.backup_section_automations', 'settings.maintenance.backup_section_automations_desc'),
-    ('memory',      Icons.memory_rounded,             'settings.maintenance.backup_section_memory',      'settings.maintenance.backup_section_memory_desc'),
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -311,40 +428,51 @@ class _BackupSectionDialogState extends State<_BackupSectionDialog> {
   Widget build(BuildContext context) {
     return AppAlertDialog(
       title: Text('settings.maintenance.backup_select_title'.tr()),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'settings.maintenance.backup_select_desc'.tr(),
-            style: TextStyle(
-              fontSize: AppConstants.fontSizeSmall,
-              color: AppColors.textMain.withValues(alpha: 0.7),
+      content: SizedBox(
+        width: 480,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.65,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'settings.maintenance.backup_select_desc'.tr(),
+                  style: TextStyle(
+                    fontSize: AppConstants.fontSizeSmall,
+                    color: AppColors.textMain.withValues(alpha: 0.7),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ..._BackupSectionMeta.all.map((s) {
+                  final (key, icon, label, desc) = s;
+                  final isSelected = _selected.contains(key);
+                  return _SectionTile(
+                    icon: icon,
+                    label: label.tr(),
+                    desc: desc.tr(),
+                    value: isSelected,
+                    onChanged: (v) {
+                      setState(() {
+                        if (v == true) {
+                          _selected.add(key);
+                        } else {
+                          _selected.remove(key);
+                        }
+                      });
+                      widget.initialSelected
+                        ..clear()
+                        ..addAll(_selected);
+                    },
+                  );
+                }),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
-          ..._sections.map((s) {
-            final (key, icon, label, desc) = s;
-            final isSelected = _selected.contains(key);
-            return _SectionTile(
-              icon: icon,
-              label: label.tr(),
-              desc: desc.tr(),
-              value: isSelected,
-              onChanged: (v) {
-                setState(() {
-                  if (v == true) {
-                    _selected.add(key);
-                  } else {
-                    _selected.remove(key);
-                  }
-                });
-                // Propagate back to parent set
-                widget.initialSelected.clear();
-                widget.initialSelected.addAll(_selected);
-              },
-            );
-          }),
-        ],
+        ),
       ),
       actions: [
         TextButton(
@@ -358,6 +486,139 @@ class _BackupSectionDialogState extends State<_BackupSectionDialog> {
             style: TextStyle(
               fontWeight: FontWeight.bold,
               color: _selected.isEmpty ? AppColors.textDim : AppColors.primary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RestoreSectionDialog extends StatefulWidget {
+  const _RestoreSectionDialog({
+    required this.availableSections,
+    required this.initialSelected,
+    required this.hasManifest,
+    this.createdAt,
+  });
+
+  final List<String> availableSections;
+  final Set<String> initialSelected;
+  final bool hasManifest;
+  final String? createdAt;
+
+  @override
+  State<_RestoreSectionDialog> createState() => _RestoreSectionDialogState();
+}
+
+class _RestoreSectionDialogState extends State<_RestoreSectionDialog> {
+  late final Set<String> _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = Set<String>.from(widget.initialSelected);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPureOntology =
+        _selected.length == 1 && _selected.contains('ontology');
+    final allowToggle = widget.availableSections.length > 1;
+
+    return AppAlertDialog(
+      title: Text('settings.maintenance.restore_confirm_title'.tr()),
+      content: SizedBox(
+        width: 480,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.65,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isPureOntology
+                      ? 'settings.maintenance.restore_ontology_hot_desc'.tr()
+                      : 'settings.maintenance.restore_confirm_content'.tr(),
+                  style: TextStyle(
+                    fontSize: AppConstants.fontSizeSmall,
+                    color: AppColors.textMain.withValues(alpha: 0.75),
+                    height: 1.4,
+                  ),
+                ),
+                if (widget.createdAt != null &&
+                    widget.createdAt!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '${'settings.maintenance.restore_manifest_date'.tr()}: ${widget.createdAt}',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: AppColors.textDim,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Text(
+                  (allowToggle
+                          ? 'settings.maintenance.restore_select_sections'
+                          : 'settings.maintenance.restore_included_sections')
+                      .tr()
+                      .toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: AppConstants.fontSizeLabelTiny,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.textDim,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...widget.availableSections.map((key) {
+                  final (_, icon, label, desc) = _BackupSectionMeta.byKey(key);
+                  final isSelected = _selected.contains(key);
+                  return _SectionTile(
+                    icon: icon,
+                    label: label.tr(),
+                    desc: desc.isEmpty ? '' : desc.tr(),
+                    value: isSelected,
+                    onChanged: allowToggle
+                        ? (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selected.add(key);
+                              } else {
+                                _selected.remove(key);
+                              }
+                            });
+                            widget.initialSelected
+                              ..clear()
+                              ..addAll(_selected);
+                          }
+                        : (_) {},
+                  );
+                }),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text('common.cancel'.tr()),
+        ),
+        TextButton(
+          onPressed:
+              _selected.isEmpty ? null : () => Navigator.of(context).pop(true),
+          child: Text(
+            'settings.maintenance.restore_button'.tr(),
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: _selected.isEmpty
+                  ? AppColors.textDim
+                  : (isPureOntology ? AppColors.primary : AppColors.errorDark),
             ),
           ),
         ),

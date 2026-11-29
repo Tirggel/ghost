@@ -22,6 +22,8 @@ class SidebarFooter extends ConsumerWidget {
     final showEmail = ref.watch(shellProvider.select((s) => s.showEmail));
     final showAutomations =
         ref.watch(shellProvider.select((s) => s.showAutomations));
+    final showSwarmBoard =
+        ref.watch(shellProvider.select((s) => s.showSwarmBoard));
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 24),
@@ -33,11 +35,15 @@ class SidebarFooter extends ConsumerWidget {
           SettingsSideNavTile(
             label: 'common.chat'.tr(),
             icon: Icons.chat_bubble_outline,
-            isActive: !showKanban && !showEmail && !showAutomations,
+            isActive: !showKanban &&
+                !showEmail &&
+                !showAutomations &&
+                !showSwarmBoard,
             onTap: () {
               ref.read(shellProvider.notifier).setShowKanban(false);
               ref.read(shellProvider.notifier).setShowEmail(false);
               ref.read(shellProvider.notifier).setShowAutomations(false);
+              ref.read(shellProvider.notifier).setShowSwarmBoard(false);
             },
           ),
           const SizedBox(height: 4),
@@ -46,6 +52,14 @@ class SidebarFooter extends ConsumerWidget {
             icon: Icons.dashboard,
             isActive: showKanban,
             onTap: () => ref.read(shellProvider.notifier).setShowKanban(true),
+          ),
+          const SizedBox(height: 4),
+          SettingsSideNavTile(
+            label: 'swarm.nav_title'.tr(),
+            icon: Icons.hub_outlined,
+            isActive: showSwarmBoard,
+            onTap: () =>
+                ref.read(shellProvider.notifier).setShowSwarmBoard(true),
           ),
           const SizedBox(height: 4),
           SettingsSideNavTile(

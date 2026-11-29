@@ -22,10 +22,10 @@ Ghost features a modern, integrated architecture:
 - **Integrated Engine**: A high-performance backend managing AI agents, memory, and tools—built directly into the Flutter application.
 - **Sleek UI**: A minimalist, high-performance interface for Desktop (Linux, macOS, Windows) and Web.
 - **Agents & Skills**: Extensible AI capabilities via a modular, Markdown-based system with **Opt-Out Progressive Skill Loading** (`disabledSkills` & on-demand `ghost_load_skill`).
-- **Kanban & Task Orchestration**: Integrated Multi-Agent Kanban system for automated task management, dependency tracking (`dependsOnIds`), autonomous workflow transitions, and **Ontology-Driven Multi-Agent Routing & Delegation** (`HAT_KOMPETENZ`, `ghost_delegate_task`).
-- **Automations & Scheduled Workflows**: Dedicated Automations workspace with human-friendly schedule modes, `+ Create with Prompt` AI drafting, dynamic `Auto (Ontology)` agent routing, provider/model overrides, and persistent run logs with full chat transcripts.
+- **Kanban, Swarm & Task Orchestration**: Integrated Multi-Agent Kanban system for automated task management, dependency tracking (`dependsOnIds`), autonomous `/goal`, `/plan`, `/fix`, `/boost`, and `/teamwork` loops, a live **Swarm Board** (`/swarm`, `/swarm board`), and **Ontology-Driven Multi-Agent Routing & Delegation** (`HAT_KOMPETENZ`, `ghost_delegate_task`).
+- **Automations & Scheduled Workflows**: Dedicated Automations workspace with human-friendly schedule modes, `+ Create with Prompt` AI drafting, the **`manage_automations`** agent tool, dynamic `Auto (Ontology)` agent routing, provider/model overrides, and persistent run logs with full chat transcripts.
 - **Design Systems**: Centralized theme management with custom branding, Markdown-based styling ("The Monolith"), and unified token distribution.
-- **Memory Engine**: Triple-layer local knowledge powered by Hive (standard), ObjectBox (Workspace & long-term RAG), and a **Native ObjectBox Ontology & Knowledge Graph** (T-Box/A-Box rules, multi-hop inference, and Monolith Graph Explorer).
+- **Memory Engine**: Triple-layer local knowledge powered by Hive (standard), ObjectBox (Workspace & long-term RAG), and a **Native ObjectBox Ontology & Knowledge Graph** (T-Box/A-Box rules, multi-hop inference, Interactive Node-Graph Explorer, and Unsloth/HuggingFace JSONL SFT export/import).
 - **System-1 Decision Middleware**: Ultra-fast, non-autoregressive local ModernBERT INT8 ONNX engine for sub-15ms pre-flight security checks, categorical choice routing, tool payload risk scoring, smart HITL intent verification, and Memory-Poisoning protection.
 - **Google Antigravity & ACP**: Native Agent Client Protocol (ACP) adapter over STDIO and WebSocket, connecting Ghost as an autonomous coding agent to Antigravity CLI (`agy`), Antigravity IDE, and Zed.
 
@@ -75,13 +75,13 @@ For new users, Ghost includes an interactive **Setup Wizard** that starts automa
 ### 🛠️ Maintenance & Backup
 Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) giving you full control over your system:
 - **Factory Reset**: Completely wipe the application state and databases with explicit confirmation protection (`CONFIRM_RESET`), silent high-performance reset, and automatic reboot.
-- **System Backup**: Create a selective, encrypted ZIP archive of your configuration (`config`, `vault`, `sessions`, `skills`, `design`, `automations`, and `memory` including portable `ontology_backup.json`).
-- **Restore**: Import a backup archive and seamlessly restore your Ghost assistant's state without UI disruptions.
+- **System Backup**: Create a selective, encrypted ZIP archive of your configuration (`config`, `vault`, `sessions`, `skills`, `design`, `automations`, `memory`, and `ontology` via portable `ontology_backup.json` + `backup_manifest.json`).
+- **Restore**: Inspect contained backup sections from `backup_manifest.json` and restore either the full system or individual sections (including live hot-restore for pure ontology archives without restart).
 - **Design Systems**: Manage, export, and restore visual themes independently.
 
 ### 📚 Further Documentation
-- **[Ontology & Knowledge Graph Guide](docs/ONTOLOGY_EN.md)**: T-Box/A-Box schema, 17 default predicates, multi-hop graph explorer, and System-1 Memory-Poisoning protection.
-- **[Automations & Scheduled Workflows](docs/AUTOMATIONS_EN.md)**: Dedicated Automations workspace, `+ Create with Prompt` AI wizard, 6 cron schedule modes, `Auto (Ontology)` routing, and run transcripts.
+- **[Ontology & Knowledge Graph Guide](docs/ONTOLOGY_EN.md)**: T-Box/A-Box schema, 17 default predicates, Interactive Graph Explorer, SFT JSONL dataset export/import, and System-1 Memory-Poisoning protection.
+- **[Automations & Scheduled Workflows](docs/AUTOMATIONS_EN.md)**: Dedicated Automations workspace, `+ Create with Prompt` AI wizard, `manage_automations` tool, 6 cron schedule modes, `Auto (Ontology)` routing, and run transcripts.
 - **[System-1 Decision Middleware](docs/SYSTEM1_MIDDLEWARE_EN.md)**: Deep dive into the local ModernBERT INT8 ONNX architecture, dataset generation, training in Colab, and sub-15ms pre-flight safety & smart HITL.
 - **[Google Workspace Setup](docs/GOOGLE_WORKSPACE_SETUP_EN.md)**: Guide for configuring Gmail, Calendar, and Drive.
 - **[Microsoft 365 Setup](docs/MICROSOFT_365_SETUP_EN.md)**: Guide for configuring Outlook and OneDrive via Azure AD.
@@ -92,7 +92,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
 - **[RPC API Reference](docs/RPC_API_REFERENCE.md)**: Complete documentation of the JSON-RPC 2.0 WebSocket API (including Automations, Ontology, Kanban, Email, and ACP).
 - **[VS Code Extension](docs/VSCODE_EXTENSION_EN.md)**: Official Visual Studio Code extension with sidebar chat, model switching, session controls, and editor actions.
 - **[Chrome Extension](docs/CHROME_EXTENSION_EN.md)**: Official Google Chrome extension with Side Panel chat, web context, model switcher, and context-menu actions.
-- **[Kanban & Task Orchestration](docs/KANBAN_ORCHESTRATION.md)**: How Multi-Agent Kanban, ontology routing, `/goal`, `/plan`, and `ghost_delegate_task` work.
+- **[Kanban & Task Orchestration](docs/KANBAN_ORCHESTRATION.md)**: How Multi-Agent Kanban, ontology routing, `/goal`, `/plan`, `/boost`, `/grill-me`, `/swarm`, `/teamwork`, `/agents`, `/browser`, `/review`, `/fix`, `/think`, and `ghost_delegate_task` work.
 - **[Google Antigravity & ACP Guide](docs/ANTIGRAVITY_ACP_EN.md)**: Connect Ghost to Google Antigravity CLI (`agy`), Zed, and Antigravity IDE with Guarded Autopilot.
 - **[Design System Guidelines](DESIGN.md)**: Specifications and customization guide for the visual theme ("The Monolith").
 
@@ -112,15 +112,24 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Automated Execution**: The background `TaskOrchestrator` automatically moves tasks from "Backlog" to "To Do" when prerequisites are met.
     - **Goal-Oriented Execution (`/goal`)**: Messages starting with `/goal` automatically create a Kanban task. The agent enters an autonomous, multi-turn loop to implement the goal, updating status/comments. Tasks are set to `done` on success or `review` with detailed error traces on failure.
     - **Structured Planning Mode (`/plan`)**: Messages starting with `/plan` create a Kanban task and prompt the agent to perform read-only architectural analysis and generate a step-by-step roadmap without modifying the codebase. Once complete, the task is moved to `review` ready for user approval or `/goal` execution.
+    - **Multi-Agent Deep Reasoning (`/boost`)**: Launches 3 parallel read-only specialist perspectives (Architecture, Security/Risks, Verification) with deep Knowledge Graph traversal (`maxDepth: 4`) and synthesizes a unified conclusion (`⚡` Kanban task).
+    - **Interactive Requirements Interview (`/grill-me`)**: Sticky read-only interview mode that inspects the codebase first and asks concise design questions with concrete answer options (`(Recommended)`) before work begins.
+    - **Swarm Board (`/swarm` & `/swarm board`, Fullscreen `Alt + S`)**: Launches a coordinator, parallel specialized workers, and a dedicated read-only verifier on a shared live Message Board (`SwarmBoardScreen`) with direct user steering and `Alt + S` fullscreen toggle.
+    - **Collaborative Team Projects (`/teamwork`)**: Orchestrates large multi-phase projects locally via an ontology-routed Kanban pipeline (`🤝` tasks linked via `dependsOnIds`).
+    - **Agent Manager (`/agents`) & Browser Subagent (`/browser`)**: `/agents` opens the Agent Manager including live subagent tracking (`ActiveSubagentsTab` via `ActiveRunTracker`); `/browser` delegates web research, UI testing, DOM/console inspection, and screenshots to an isolated `browser_*` subagent.
+    - **Slash-Command Autocomplete**: Typing `/` in the chat input opens an interactive command picker with badges, descriptions, and instant execution for `/agents` and `/swarm board`.
+    - **Read-Only Code & Architecture Audit (`/review`)**: Messages starting with `/review` inject a pre-turn `git status` / `git diff` snapshot and run a strictly read-only audit against `GEMINI.md` rules (layer decoupling, ObjectBox stub, System-1/HITL, DE/EN localization, Monolith tokens), outputting structured `Blocker`, `Warnings`, and `Tips` without creating Kanban tasks or modifying files.
+    - **Focused Bugfix & Verification (`/fix`)**: Messages starting with `/fix` create a `🔧` Kanban task, route via ontology with `coding` bias, diagnose the root cause of errors, stacktraces, or `/review` findings, apply a fix, and verify via `dart analyze` / tests without pausing for an upfront plan.
+    - **Deep Reasoning & Trade-Offs (`/think`)**: Messages starting with `/think` trigger strictly read-only, multi-step architectural reasoning enriched with deep Knowledge Graph traversal (`maxDepth: 4`) to evaluate options, risks, edge cases, and a clear recommendation without writing code or Kanban tasks.
     - **Ontology-Driven Multi-Agent Routing & Delegation**:
         - **Automatic Competency Derivation (`HAT_KOMPETENZ`)**: Automatically derives agent domain competencies in the Knowledge Graph by combining explicit `competencies` tags, prompt/profile keyword analysis (`AgentDomainTaxonomy`), and allowed skill domains (`DARF_NUTZEN` → `GEHOERT_ZU_DOMAIN`).
-        - **Intelligent `/goal`, `/plan` & Kanban Routing**: `TaskOrchestrator` evaluates all enabled agents across competency match, skill match, name match, and current workload penalty to automatically assign `/goal`, `/plan`, and `Auto (Ontologie)` Kanban tasks to the best-suited specialist.
+        - **Intelligent Slash-Command & Kanban Routing**: `TaskOrchestrator` evaluates all enabled agents across competency match, skill match, name match, and current workload penalty to automatically assign `/goal`, `/plan`, `/fix`, `/review`, `/think`, and `Auto (Ontologie)` Kanban tasks to the best-suited specialist.
         - **Dynamic Sub-Task Delegation (`ghost_delegate_task`)**: Agents can delegate specialized sub-tasks to the top-scoring specialist via the ontology graph, complete with `dry_run` routing previews and recursion depth protection (`maxDelegationDepth`).
 - **Native ObjectBox Ontology & Knowledge Graph Memory**: Structured symbolic memory alongside vector RAG and standard key-value storage.
     - **T-Box & A-Box Rules**: Local ObjectBox graph (`OntologyRelationDef`, `OntologyNode`, `OntologyEdge`) with functional predicates (e.g., `WOHNT_IN`, `HEISST`, `ARBEITET_BEI` automatically replacing prior values) and transitive predicates (e.g., `LIEGT_IN`, `TEIL_VON`, `BENOETIGT_SKILL`) for multi-hop reasoning.
-    - **Automatic Fact Extraction with System-1 Memory-Poisoning Protection**: Pre-turn graph context injection (`[KNOWLEDGE GRAPH]`) and async post-turn LLM fact extraction (`OntologyExtractor`), strictly gated behind System-1 security checks (`system1Middleware`, injection/HITL flags) so malicious or untrusted prompts cannot poison long-term memory.
+    - **Automatic Fact Extraction with System-1 Memory-Poisoning Protection**: Pre-turn graph context injection (`[KNOWLEDGE GRAPH]`) and async post-turn LLM fact extraction (`OntologyExtractor`), strictly gated behind System-1 security checks (`system1Middleware`, injection/HITL flags) and skipped for internal runs (`auto_`, `cron_`, `run_`, `swarm_`, `team_`, `browser_`) and read-only slash modes (`/review`, `/think`, `/grill-me`, `/boost`) so malicious or untrusted prompts cannot poison long-term memory.
     - **Graph Tools**: Agents can directly assert and traverse structured facts via `ghost_ontology_assert` and `ghost_ontology_query`.
-    - **Multi-Hop Query Inspector & Monolith Graph Explorer**: Dedicated Settings UI (**Settings → Toolbox → Memory → Ontology**) to filter facts and entities (`All`, `Personal`, `Governance`, `Rules`), test 1–4 hop graph traversals with prompt previews, add facts manually, and import/export JSON backups.
+    - **Interactive Graph View, Multi-Hop Inspector & SFT Dataset Export/Import**: Dedicated Settings UI (**Settings → Toolbox → Memory → Ontology**) to switch between List and **Interactive Force-Directed Graph View** (`OntologyGraphView` with pan/zoom, dragging, detail inspector, and fullscreen mode), filter facts and entities (`All`, `Personal`, `Governance`, `Rules`), test 1–4 hop graph traversals with prompt previews, add facts manually, export/import Unsloth & HuggingFace JSONL SFT training datasets (with **Public PII-Anonymized** and **Private** presets), and import/export JSON backups (`ontology` backup section with zero-restart hot-restore).
 - **Memory Engine (RAG & Standard)**: Expand your agent's knowledge through local vector and keyword storage.
     - **Standard Memory**: Keyword-based, encrypted local memory (Hive). Information is stored securely and retrieved via exact matches.
     - **RAG Memory (ObjectBox)**: Retrieval-Augmented Generation with semantic vector search, powered by a high-performance local ObjectBox database.
@@ -170,7 +179,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Unified Branding**: Apply a consistent look and feel across all agents with standardized design tokens based on "The Monolith" aesthetic.
 - **Advanced Tools**:
     - **Interactive Shell**: Execute shell scripts and Python code directly by the agent.
-    - **Web Search**: Integrated web search via DuckDuckGo.
+    - **Web Search & Headless Browser (`BrowserTool`)**: Integrated web search via DuckDuckGo plus Puppeteer browser automation (`goto`, `waitForSelector`, `click`, `type`, `getText`, `evaluate`, `inspectDom`, `getConsoleLogs`, `getPageInfo`, `screenshot`).
     - **File System**: Full access to read, write, and manage local files.
     - **Chat Search (Ctrl+F)**: Fast in-session search with real-time highlighting and interactive navigation between matches.
     - **GitHub**: Integration for managing repositories and issues.
@@ -186,7 +195,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Human-Readable Schedule Picker**: Configure **Daily**, **Weekdays** (multi-time), **Weekly**, **Hourly**, **Interval** (1–59 min / 1–24 h), or **Custom Cron** schedules with live validation and next-3-runs prediction.
     - **Ontology Routing & Model Overrides**: Assign automations to **`Auto (Ontology)`** for dynamic specialist selection per run (or pin a specific agent plus provider/model overrides).
     - **Persistent Run History & Full Transcripts**: Inspect every run's status, duration, resolved agent/model, and summary—and click any run to view its complete `auto_*` chat transcript (kept separate from the main chat sidebar) with full ZIP backup support (`automations` section).
-    - **Scheduled Custom Agents & Recovery**: Supports background cron schedules on custom agents (`cronSchedule`), real-time gateway sync, and interactive "Continue" recovery after rate limits.
+    - **Agent Tool (`manage_automations`) & Safe Fallback**: Agents can list, create, update, pause/resume, delete, and run automations directly from chat (`ManageAutomationsTool`); custom-agent `cronSchedule` definitions automatically bridge into `AutomationManager`, and deleting a custom agent safely reassigns its automations to `Auto (Ontology)`.
 - **Privacy & Security**:
     - **System-1 Decision Middleware**: Ultra-fast non-autoregressive local Cross-Encoder engine (`ModernBERT INT8 ONNX`) operating in sub-15ms on CPU. Features pre-flight prompt injection / jailbreak blocking, phishing & crypto-drainer screening, dynamic tool payload risk scoring (evaluating full shell commands, financial amounts, and contracts), and smart Human-In-The-Loop (HITL) semantic intent verification (distinguishing explicit approval from refusal).
     - **Human-In-The-Loop (HITL)**: Sensitive actions (file system, terminal, web access) require explicit user confirmation via interactive **YES / NO buttons** in the chat.
@@ -211,9 +220,10 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Self-hosted**: Full control over your data and codebase.
 - **Modern User Interface & Session Management**:
     - **"The Monolith" Design**: A minimalist, high-contrast interface inspired by "Ghost Minimalist Noir" for a distraction-free experience.
+    - **Smart Auto-Titling & Copy UX**: Automatic 4–6 word session title generation (`SessionTitleGenerator`) with manual rename protection (`isTitleManual`), plus seamless multi-line message text selection and 1-click copy buttons.
     - **Folder Organization & Batch Deletion**: Group chats into folders and batch-delete entire session trees permanently from disk, guaranteeing complete transcript cleanup without reappearance.
     - **Smart Autoscroll**: Intelligent viewport tracking that respects your reading position during history inspection and automatically scrolls only on new prompts or active bottom streaming.
-    - **Chat, Kanban, Automations & Email Navigation**: Quick access to conversations, Kanban tasks, scheduled Automations, and Email directly from the sidebar.
+    - **Chat, Kanban, Swarm Board, Automations & Email Navigation**: Quick access to conversations, Kanban tasks, live Swarm Boards (`Alt + S` fullscreen), scheduled Automations, and Email directly from the sidebar.
     - **Code Rendering**: Highlights and formats code blocks for easy reading.
     - **Settings Hub**: Centrally manage all configurations across dedicated tabs for **Profile**, **Agent Profiles** (`Main Agent`, `Custom Agents`), **API Management**, **Integrations**, **Channels**, **Payments**, **Toolbox** (`Skills`, `Design Systems`, `Memory` & Ontology, `Browser`, `Filesystem`), **Security**, **Gateway**, and **Reset**.
 - **System Stability & Maintenance**:

@@ -198,6 +198,7 @@ final sessionsProvider = NotifierProvider<SessionsNotifier, List<ChatSession>>(
 
 class SessionsNotifier extends Notifier<List<ChatSession>> {
   final List<ChatSession> _pending = [];
+  int _sessionUpdateSeq = 0;
 
   @override
   List<ChatSession> build() {
@@ -212,24 +213,31 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       if (msg['method'] == 'agent.session_updated') {
         final sessionId = msg['params']?['sessionId'] as String?;
         final title = msg['params']?['title'] as String?;
+        final isTitleManual = msg['params']?['isTitleManual'] as bool?;
         final agentId = msg['params']?['agentId'] as String?;
         final agentName = msg['params']?['agentName'] as String?;
         final edited = msg['params']?['edited'] == true;
         if (sessionId != null) {
+          _sessionUpdateSeq++;
           final exists = state.any((s) => s.id == sessionId);
           if (!exists || edited) {
             refresh();
-          } else if (title != null || agentId != null || agentName != null) {
+          } else if (title != null ||
+              isTitleManual != null ||
+              agentId != null ||
+              agentName != null) {
             state = state.map((s) {
               if (s.id == sessionId) {
                 return ChatSession(
                   id: s.id,
                   title: title ?? s.title,
+                  isTitleManual: isTitleManual ?? s.isTitleManual,
                   model: s.model,
                   provider: s.provider,
                   messageCount: s.messageCount,
                   agentName: agentName ?? s.agentName,
                   agentId: agentId ?? s.agentId,
+                  channelType: s.channelType,
                   createdAt: s.createdAt,
                   lastActiveAt: s.lastActiveAt,
                   inputTokens: s.inputTokens,
@@ -290,6 +298,7 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
 
   Future<void> refresh() async {
     final client = ref.read(gatewayClientProvider);
+    final seqBefore = _sessionUpdateSeq;
     try {
       final result = await client.call('agent.sessions');
       final serverSessions = (result['sessions'] as List<dynamic>)
@@ -302,19 +311,26 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       // Combine server + pending
       // Combine server + pending and sort by last active (newest first)
       final combined = [...serverSessions, ..._pending];
+      final hadConcurrentUpdate = _sessionUpdateSeq != seqBefore;
 
-      // MERGE: Preserve local token counts if server has 0
+      // MERGE: Preserve local token counts and newer live title updates if in-flight
       final updated = combined.map((s) {
         final existing = state.where((old) => old.id == s.id).firstOrNull;
         if (existing != null) {
+          final preserveExistingTitle = hadConcurrentUpdate &&
+              existing.title != null &&
+              (s.title == null || existing.isTitleManual);
           return ChatSession(
             id: s.id,
-            title: s.title,
+            title: preserveExistingTitle ? existing.title : s.title,
+            isTitleManual: s.isTitleManual ||
+                (hadConcurrentUpdate && existing.isTitleManual),
             model: s.model,
             provider: s.provider,
             messageCount: s.messageCount,
             agentName: s.agentName,
             agentId: s.agentId,
+            channelType: s.channelType ?? existing.channelType,
             createdAt: s.createdAt,
             lastActiveAt: s.lastActiveAt,
             inputTokens: s.inputTokens > 0
@@ -391,11 +407,13 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       _pending[pIndex] = ChatSession(
         id: old.id,
         title: old.title,
+        isTitleManual: old.isTitleManual,
         model: model,
         provider: provider,
         messageCount: old.messageCount,
         agentName: old.agentName,
         agentId: old.agentId,
+        channelType: old.channelType,
         createdAt: old.createdAt,
         lastActiveAt: old.lastActiveAt,
         inputTokens: old.inputTokens,
@@ -415,11 +433,13 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
           return ChatSession(
             id: s.id,
             title: s.title,
+            isTitleManual: s.isTitleManual,
             model: model,
             provider: provider,
             messageCount: s.messageCount,
             agentName: s.agentName,
             agentId: s.agentId,
+            channelType: s.channelType,
             createdAt: s.createdAt,
             lastActiveAt: s.lastActiveAt,
             inputTokens: s.inputTokens,
@@ -433,6 +453,7 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
 
   Future<void> setSessionTitle(String sessionId, String title) async {
     final client = ref.read(gatewayClientProvider);
+    _sessionUpdateSeq++;
 
     // Update pending if applicable
     final pIndex = _pending.indexWhere((s) => s.id == sessionId);
@@ -441,11 +462,13 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       _pending[pIndex] = ChatSession(
         id: old.id,
         title: title,
+        isTitleManual: true,
         model: old.model,
         provider: old.provider,
         messageCount: old.messageCount,
         agentName: old.agentName,
         agentId: old.agentId,
+        channelType: old.channelType,
         createdAt: old.createdAt,
         lastActiveAt: old.lastActiveAt,
         inputTokens: old.inputTokens,
@@ -464,11 +487,13 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
           return ChatSession(
             id: s.id,
             title: title,
+            isTitleManual: true,
             model: s.model,
             provider: s.provider,
             messageCount: s.messageCount,
             agentName: s.agentName,
             agentId: s.agentId,
+            channelType: s.channelType,
             createdAt: s.createdAt,
             lastActiveAt: s.lastActiveAt,
             inputTokens: s.inputTokens,
@@ -486,11 +511,13 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
         return ChatSession(
           id: s.id,
           title: s.title,
+          isTitleManual: s.isTitleManual,
           model: s.model,
           provider: s.provider,
           messageCount: s.messageCount,
           agentName: s.agentName,
           agentId: s.agentId,
+          channelType: s.channelType,
           createdAt: s.createdAt,
           lastActiveAt: s.lastActiveAt,
           inputTokens: s.inputTokens + input,
@@ -1137,6 +1164,31 @@ class ConfigNotifier extends Notifier<AppConfig> {
   Future<void> restoreOntology(String data) async {
     final client = ref.read(gatewayClientProvider);
     await client.call('memory.ontology.restore', {'data': data});
+  }
+
+  Future<OntologyDatasetExportResponseDto> exportOntologyDataset(
+    OntologyDatasetExportOptionsDto options,
+  ) async {
+    final client = ref.read(gatewayClientProvider);
+    final result = await client.call(
+      'memory.ontology.exportDataset',
+      options.toJson(),
+    );
+    return OntologyDatasetExportResponseDto.fromJson(
+      Map<String, dynamic>.from(result as Map),
+    );
+  }
+
+  Future<OntologyDatasetImportResponseDto> importOntologyDataset(
+    String jsonl,
+  ) async {
+    final client = ref.read(gatewayClientProvider);
+    final result = await client.call('memory.ontology.importDataset', {
+      'jsonl': jsonl,
+    });
+    return OntologyDatasetImportResponseDto.fromJson(
+      Map<String, dynamic>.from(result as Map),
+    );
   }
 
   // --- Avatar Upload ---

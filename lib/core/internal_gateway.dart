@@ -24,6 +24,8 @@ class InternalGatewayManager {
   AgentManager? _agentManager;
   GatewayServer? _server;
   TaskOrchestrator? _orchestrator;
+  SwarmManager? _swarmManager;
+  SwarmRouter? _swarmRouter;
   AutomationManager? _automationManager;
   StreamSubscription<TaskEvent>? _taskSubscription;
   EmailManager? _emailManager;
@@ -371,11 +373,23 @@ class InternalGatewayManager {
       });
 
       // 7. Routers
+      _swarmManager = SwarmManager(
+        agentManager: _agentManager!,
+        orchestrator: _orchestrator,
+      );
+      unawaited(_swarmManager!.initialize());
+
+      _swarmRouter = SwarmRouter(
+        gateway: _server!,
+        swarmManager: _swarmManager!,
+      )..register();
+
       AgentRouter(
         agentManager: _agentManager!,
         gateway: _server!,
         sessionManager: sessionManager,
         orchestrator: _orchestrator,
+        swarmManager: _swarmManager,
       ).register();
 
       final channelManager = ChannelManager(
@@ -457,6 +471,10 @@ class InternalGatewayManager {
       _taskSubscription = null;
       await _automationManager?.shutdown();
       _automationManager = null;
+      _swarmRouter?.dispose();
+      _swarmRouter = null;
+      _swarmManager?.dispose();
+      _swarmManager = null;
       _orchestrator?.dispose();
       _orchestrator = null;
 

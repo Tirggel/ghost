@@ -70,7 +70,7 @@ Nach der Antwort extrahiert `OntologyExtractor.extractAndAssertFacts` asynchron 
 > [!IMPORTANT]
 > **Strenger System-1 Memory-Poisoning-Schutz**: Die automatische Post-Turn-Extraktion ist **strikt** gekoppelt an:
 > `security.system1Middleware && !system1SecurityFlagged && !hitlWasTriggered && !isAborted()`
-> und wird bei kurzen Begrüßungen sowie in `cron_`, `run_` und `auto_`-Sessions übersprungen. Prompt-Injections oder Phishing-Eingaben können das Langzeitgedächtnis niemals vergiften.
+> und wird bei kurzen Begrüßungen, schreibgeschützten Slash-Modi (`/review`, `/think`, `/grill-me`, `/boost`) sowie internen Sessions (`auto_`, `cron_`, `run_`, `swarm_`, `team_`, `browser_` über `SlashCommandParser.isInternalSessionId`) übersprungen. Prompt-Injections oder Phishing-Eingaben können das Langzeitgedächtnis niemals vergiften.
 
 ---
 
@@ -83,21 +83,25 @@ Agenten können Fakten direkt über zwei native Tools speichern und abfragen ([`
 
 ---
 
-## 🖥️ Einstellungen: Monolith Graph-Explorer & Query-Inspector
+## 🖥️ Einstellungen: Monolith Graph-Explorer, Interaktive Graph-Ansicht & SFT-Dataset-Export
 
 Unter **Einstellungen → Toolbox → Speicher → Ontologie** steht die komplette grafische Verwaltung zur Verfügung:
 
 1. **Master- & Auto-Extraktions-Schalter**: Aktiviert/deaktiviert die Knowledge-Graph-Injektion (`ontologyEnabled`) und die System-1-geschützte Auto-Extraktion (`ontologyAutoExtract`).
 2. **Statistiken & Explorer-Panel**:
    - Filter-Tabs: **Alle**, **Persönlich**, **Governance** und **Regeln** (T-Box-Definitionen).
-   - Ansichten: **Fakten** (Tripel mit Konfidenz, Funktional-/Inferenz-Badges und Löschfunktion), **Entitäten** (Knoten mit Kantenanzahl und Kaskadenlöschung) sowie **Regeln** (`isFunctional` / `isTransitive`).
+   - Umschaltbar zwischen **Listenansicht** (**Fakten** mit Konfidenz, Funktional-/Inferenz-Badges und Löschfunktion; **Entitäten** mit Kantenanzahl und Kaskadenlöschung; **Regeln** mit `isFunctional` / `isTransitive`) und **interaktiver Graph-Ansicht** ([`OntologyGraphView`](../lib/ui/screens/shell/settings/widgets/ontology_graph_view.dart) — Force-Directed-Canvas mit Pan/Zoom, Node-Dragging, Detail-Inspektor-Karte, Vollbild-Modus und direkten Lösch-/Abfrageaktionen).
    - **+ Fakt hinzufügen**: Manuelles Erfassen oder Aktualisieren strukturierter Tripel.
-3. **Multi-Hop-Query-Inspector**:
+3. **SFT-Trainingsdatensatz-Export & -Import (`OntologyDatasetDialog`)**:
+   - Implementiert in [`OntologyDatasetExporter`](../lib/engine/agent/ontology/ontology_dataset_exporter.dart) und [`OntologyDatasetDialog`](../lib/ui/screens/shell/settings/widgets/ontology_dataset_dialog.dart).
+   - Exportiert Knowledge-Graph-Fakten als **Unsloth / HuggingFace `messages`-JSONL** für `ontology_extraction`-, `ontology_qa`- und `ontology_negative`-Aufgaben.
+   - Bietet **Public-Preset** (schließt Kontaktdaten aus und anonymisiert PII konsistent) sowie **Private-Preset** (alle persönlichen & Kontaktdaten für lokales Fine-Tuning), Prädikat-Filter-Chips, Live-Vorschau und JSONL-Import aus Extraktionszeilen zurück in den Graphen.
+4. **Multi-Hop-Query-Inspector**:
    - Beliebige Entität testen (z. B. `Peter`, `user:primary`, `Zürich`) mit wählbarer Tiefe (`1–4` Hops).
    - Zeigt gefundene Root-Knoten, direkte Fakten, transitive/inferierte Pfade (`[via: ...]`) und die exakte **Pre-Turn-System-Prompt-Vorschau**.
-4. **Backup, Restore & Zurücksetzen**:
+5. **Backup, Restore & Zurücksetzen**:
    - Portabler JSON-Export/-Import (`ghost_ontology.json`) mit `canonicalKey`-Neuzuordnung.
-   - Automatisch Teil von **Einstellungen → Zurücksetzen → Backup & Wiederherstellung** (`ontology_backup.json` innerhalb von `memory`).
+   - Eigene **unabhängig wählbare `ontology`-Backup-Sektion** (`ontology_backup.json` + `backup_manifest.json`) in **Einstellungen → Zurücksetzen → Backup & Wiederherstellung**, sauber getrennt von `objectbox_rag` und mit **Hot-Restore ohne Neustart** für reine `ontology`-Archive.
    - Zurücksetzen löscht A-Box-Daten und erhält die Standard-T-Box-Regeln (`config.clearMemory` mit `type: "ontology"`).
 
 ---
@@ -112,6 +116,8 @@ Unter **Einstellungen → Toolbox → Speicher → Ontologie** steht die komplet
 | `memory.ontology.deleteEdge` | Löscht eine einzelne Kante anhand `edgeId` |
 | `memory.ontology.deleteNode` | Löscht einen Knoten samt aller verbundenen Kanten anhand `canonicalKey` |
 | `memory.ontology.query` | Führt eine 1–4-Hop-Abfrage aus und liefert `result` + `promptPreview` |
+| `memory.ontology.exportDataset` | Exportiert Unsloth/HuggingFace-JSONL-SFT-Trainingsdaten inkl. Filter- und PII-Anonymisierungsoptionen |
+| `memory.ontology.importDataset` | Importiert strukturierte Fakten aus SFT-JSONL-Extraktionszeilen (sendet `ontology.changed`) |
 | `memory.ontology.backup` / `restore` | Exportiert oder importiert den portablen Knowledge Graph als JSON |
 
 Vollständige Parameter und Payloads finden sich in der **[RPC API Referenz](RPC_API_REFERENCE_DE.md)**.

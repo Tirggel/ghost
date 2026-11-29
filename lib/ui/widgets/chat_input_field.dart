@@ -13,12 +13,14 @@ class ChatInputField extends ConsumerStatefulWidget {
     required this.onSend,
     required this.onStop,
     required this.isProcessing,
+    this.onImmediateCommand,
   });
 
   final TextEditingController controller;
   final void Function(String, List<PlatformFile>) onSend;
   final VoidCallback onStop;
   final bool isProcessing;
+  final void Function(String command)? onImmediateCommand;
 
   @override
   ConsumerState<ChatInputField> createState() => _ChatInputFieldState();
@@ -31,18 +33,112 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
 
   static const _slashCommands = [
     (
-      command: '/goal',
-      title: '/goal <Ziel>',
-      desc: 'Autonome Zielerreichung mit automatischem Kanban-Task (Done bei Erfolg)',
-      icon: Icons.track_changes_rounded,
-      color: Colors.amber,
-    ),
-    (
       command: '/plan',
-      title: '/plan <Vorhaben>',
-      desc: 'Strukturierte Analyse & Implementierungs-Roadmap (Review im Kanban)',
+      titleKey: 'chat.slash_commands.plan_title',
+      descKey: 'chat.slash_commands.plan_desc',
       icon: Icons.playlist_add_check_rounded,
       color: Colors.lightBlueAccent,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/goal',
+      titleKey: 'chat.slash_commands.goal_title',
+      descKey: 'chat.slash_commands.goal_desc',
+      icon: Icons.track_changes_rounded,
+      color: Colors.amber,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/boost',
+      titleKey: 'chat.slash_commands.boost_title',
+      descKey: 'chat.slash_commands.boost_desc',
+      icon: Icons.bolt_rounded,
+      color: Colors.amberAccent,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/grill-me',
+      titleKey: 'chat.slash_commands.grill_me_title',
+      descKey: 'chat.slash_commands.grill_me_desc',
+      icon: Icons.question_answer_outlined,
+      color: Colors.cyanAccent,
+      badgeKey: 'chat.slash_commands.read_only_badge',
+      isImmediate: false,
+    ),
+    (
+      command: '/swarm',
+      titleKey: 'chat.slash_commands.swarm_title',
+      descKey: 'chat.slash_commands.swarm_desc',
+      icon: Icons.hub_outlined,
+      color: Colors.tealAccent,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/swarm board',
+      titleKey: 'chat.slash_commands.swarm_board_title',
+      descKey: 'chat.slash_commands.swarm_board_desc',
+      icon: Icons.dashboard_customize_outlined,
+      color: Colors.tealAccent,
+      badgeKey: 'chat.slash_commands.swarm_board_badge',
+      isImmediate: true,
+    ),
+    (
+      command: '/teamwork',
+      titleKey: 'chat.slash_commands.teamwork_title',
+      descKey: 'chat.slash_commands.teamwork_desc',
+      icon: Icons.groups_outlined,
+      color: Colors.indigoAccent,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/agents',
+      titleKey: 'chat.slash_commands.agents_title',
+      descKey: 'chat.slash_commands.agents_desc',
+      icon: Icons.smart_toy_outlined,
+      color: AppColors.textMain,
+      badgeKey: 'chat.slash_commands.ui_badge',
+      isImmediate: true,
+    ),
+    (
+      command: '/browser',
+      titleKey: 'chat.slash_commands.browser_title',
+      descKey: 'chat.slash_commands.browser_desc',
+      icon: Icons.language_rounded,
+      color: Colors.lightGreenAccent,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/review',
+      titleKey: 'chat.slash_commands.review_title',
+      descKey: 'chat.slash_commands.review_desc',
+      icon: Icons.fact_check_outlined,
+      color: AppColors.success,
+      badgeKey: 'chat.slash_commands.read_only_badge',
+      isImmediate: false,
+    ),
+    (
+      command: '/fix',
+      titleKey: 'chat.slash_commands.fix_title',
+      descKey: 'chat.slash_commands.fix_desc',
+      icon: Icons.build_circle_outlined,
+      color: AppColors.warning,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
+      command: '/think',
+      titleKey: 'chat.slash_commands.think_title',
+      descKey: 'chat.slash_commands.think_desc',
+      icon: Icons.psychology_outlined,
+      color: AppColors.textMain,
+      badgeKey: 'chat.slash_commands.read_only_badge',
+      isImmediate: false,
     ),
   ];
 
@@ -69,11 +165,16 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
 
   void _onTextChanged() {
     final text = widget.controller.text;
-    if (text.startsWith('/') && !text.contains(' ')) {
-      if (!_showSlashMenu || _slashFilter != text) {
+    final lower = text.toLowerCase();
+    final allowSpaceForSubcommand =
+        lower.startsWith('/swarm ') && !lower.startsWith('/swarm board ');
+    if (text.startsWith('/') &&
+        !text.contains('\n') &&
+        (!text.contains(' ') || allowSpaceForSubcommand)) {
+      if (!_showSlashMenu || _slashFilter != lower) {
         setState(() {
           _showSlashMenu = true;
-          _slashFilter = text.toLowerCase();
+          _slashFilter = lower;
         });
       }
     } else {
@@ -86,7 +187,16 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
     }
   }
 
-  void _selectSlashCommand(String cmd) {
+  void _selectSlashCommand(String cmd, {bool isImmediate = false}) {
+    if (isImmediate && widget.onImmediateCommand != null) {
+      widget.controller.clear();
+      setState(() {
+        _showSlashMenu = false;
+        _slashFilter = '';
+      });
+      widget.onImmediateCommand!(cmd);
+      return;
+    }
     widget.controller.text = '$cmd ';
     widget.controller.selection = TextSelection.fromPosition(
       TextPosition(offset: widget.controller.text.length),
@@ -234,7 +344,7 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
               margin: const EdgeInsets.only(bottom: 8),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppConstants.borderRadiusLarge),
                 border: Border.all(color: AppColors.border),
                 boxShadow: [
                   BoxShadow(
@@ -245,56 +355,113 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: filteredCommands.map((cmd) {
-                    return InkWell(
-                      onTap: () => _selectSlashCommand(cmd.command),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: cmd.color.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Icon(cmd.icon, size: 18, color: cmd.color),
+                borderRadius: BorderRadius.circular(AppConstants.borderRadiusLarge),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                          child: Text(
+                            'chat.slash_commands.section_header'.tr().toUpperCase(),
+                            style: const TextStyle(
+                              color: AppColors.textDim,
+                              fontSize: AppConstants.fontSizeLabelTiny,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.8,
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                          ),
+                        ),
+                        ...filteredCommands.map((cmd) {
+                          return InkWell(
+                            onTap: () => _selectSlashCommand(
+                              cmd.command,
+                              isImmediate: cmd.isImmediate,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    cmd.title,
-                                    style: const TextStyle(
-                                      color: AppColors.white,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
+                                  Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: cmd.color.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(
+                                        AppConstants.borderRadiusLarge,
+                                      ),
                                     ),
+                                    child: Icon(cmd.icon, size: 18, color: cmd.color),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    cmd.desc,
-                                    style: const TextStyle(
-                                      color: AppColors.textDim,
-                                      fontSize: 11,
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                cmd.titleKey.tr(),
+                                                style: const TextStyle(
+                                                  color: AppColors.white,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: AppConstants.fontSizeBody,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (cmd.badgeKey.isNotEmpty) ...[
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 6,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.surfaceLight,
+                                                  border: Border.all(
+                                                    color: AppColors.border,
+                                                    width: 0.5,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  cmd.badgeKey.tr(),
+                                                  style: const TextStyle(
+                                                    color: AppColors.textDim,
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.w900,
+                                                    letterSpacing: 0.6,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          cmd.descKey.tr(),
+                                          style: const TextStyle(
+                                            color: AppColors.textDim,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),

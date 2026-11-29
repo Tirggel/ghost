@@ -20,7 +20,7 @@ Die Übersicht bietet:
 ### Option 1: `+ Create with Prompt` (KI-Assistent)
 Implementiert in [`CreateWithPromptDialog`](../lib/ui/screens/automations/widgets/create_with_prompt_dialog.dart) und [`AutomationManager.generateFromPrompt`](../lib/engine/automations/automation_manager.dart):
 1. Beschreibe kurz in natürlicher Sprache, was wann passieren soll (z. B. *„Fasse werktags um 08:15 und 17:15 Uhr meine ungelesenen E-Mails zusammen und markiere dringende Aufgaben.“*).
-2. Ghost nutzt dein aktives LLM sowie den Agenten-Katalog und erstellt einen editierbaren Entwurf:
+2. Ghost nutzt dein aktives LLM sowie den Agenten-Katalog (inkl. automatischem Abgleich expliziter Tages-/Werktags-Uhrzeiten aus dem Prompt) und erstellt einen editierbaren Entwurf:
    - Prägnanter **Titel** (in der aktuellen UI-Sprache)
    - Detaillierte Schritt-für-Schritt-**Instructions**
    - Exakter **Zeitplan** (exakte Minuten und Intervalle bleiben unverändert ohne Rundung)
@@ -30,6 +30,12 @@ Implementiert in [`CreateWithPromptDialog`](../lib/ui/screens/automations/widget
 ### Option 2: `+ New` (Manuelle Einrichtung)
 Implementiert in [`CreateAutomationDialog`](../lib/ui/screens/automations/widgets/create_automation_dialog.dart):
 - Direkte Konfiguration von **Titel**, **Zeitplan**, **Agent** (`Auto (Ontologie)`, Haupt-Agent oder aktiver Custom Agent), optionalem **Provider-Override** / **Modell-Override** und **Instructions**.
+
+### Option 3: Agenten-Tool (`manage_automations` & `manage_agents`-Bridge)
+Implementiert in [`ManageAutomationsTool`](../lib/engine/tools/automations.dart) und [`ManageAgentsTool`](../lib/engine/tools/agents.dart):
+- **Direkte Steuerung per Chat (`manage_automations`)**: Agenten können Automations per Tool mit `list`, `create`, `update`, `toggle` (Pausieren/Aktivieren), `delete` oder `run_now` direkt im Chat verwalten – wahlweise über strukturierte Parameter (`scheduleMode`, `times`, `daysOfWeek`, `intervalValue`/`intervalUnit`, `customCron`) oder per `cronSchedule`-Kurzform.
+- **Custom-Agenten-Zeitplan-Bridge**: Wird beim Anlegen eines Custom-Agenten via `manage_agents` ein `cronSchedule` übergeben, legt Ghost automatisch eine reguläre Automation im `AutomationManager` an statt doppelte Legacy-Timer zu starten.
+- **Sicherer Fallback bei Agenten-Löschung**: Beim Löschen eines Custom-Agenten überträgt `AutomationManager.reassignDeletedAgentToAuto(agentId)` alle betroffenen Automations sicher auf `Auto (Ontologie)`.
 
 ---
 

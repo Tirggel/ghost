@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -14,7 +16,7 @@ import '../../providers/hitl_provider.dart';
 import 'avatar_widget.dart';
 import '../screens/shell/session_model_dialog.dart';
 
-class MessageBubble extends ConsumerWidget {
+class MessageBubble extends ConsumerStatefulWidget {
   const MessageBubble({
     super.key,
     required this.role,
@@ -43,8 +45,58 @@ class MessageBubble extends ConsumerWidget {
   final int activeMatchIndex;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final activityLocal = activity;
+  ConsumerState<MessageBubble> createState() => _MessageBubbleState();
+}
+
+class _MessageBubbleState extends ConsumerState<MessageBubble> {
+  bool _copied = false;
+  Timer? _copyFeedbackTimer;
+
+  @override
+  void dispose() {
+    _copyFeedbackTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copyRawContent() async {
+    await Clipboard.setData(ClipboardData(text: widget.content));
+    if (!mounted) return;
+    _copyFeedbackTimer?.cancel();
+    setState(() => _copied = true);
+    _copyFeedbackTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) {
+        setState(() => _copied = false);
+      }
+    });
+  }
+
+  bool get _hasCopyableContent => widget.content.trim().isNotEmpty;
+
+  bool get _isLongMessage =>
+      widget.content.length > 400 ||
+      '\n'.allMatches(widget.content).length >= 8;
+
+  Widget _wrapSelectionAreaIfNeeded(BuildContext context, Widget child) {
+    if (SelectionContainer.maybeOf(context) != null) {
+      return child;
+    }
+    return SelectionArea(child: child);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Watch context.locale so tooltips/labels update immediately on language change.
+    context.locale;
+    final role = widget.role;
+    final content = widget.content;
+    final isStreaming = widget.isStreaming;
+    final metadata = widget.metadata;
+    final timestamp = widget.timestamp;
+    final attachments = widget.attachments;
+    final searchQuery = widget.searchQuery;
+    final matchStartIndex = widget.matchStartIndex;
+    final activeMatchIndex = widget.activeMatchIndex;
+    final activityLocal = widget.activity;
     final isAssistant = role == 'assistant';
     final isSystem = role == 'system' || role == 'error';
 
@@ -174,56 +226,66 @@ class MessageBubble extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                buildAvatar(isAssistant: isAssistant, isSystem: isSystem),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        (isSystem
-                                ? 'SYSTEM'
-                                : (isAssistant ? identityName : userName))
-                            .toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.5,
-                          color: isSystem
-                              ? AppColors.warning
-                              : AppColors.textMain,
-                        ),
-                      ),
-                      if (isAssistant && modelName != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            '${(metadata?['provider'] as String? ?? modelName.split('/').first).toUpperCase()} • ${modelName.contains('/') ? modelName.split('/').last : modelName}',
-                            style: const TextStyle(
-                              fontSize: 9,
-                              color: AppColors.textDim,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 0.5,
-                            ),
+          SelectionContainer.disabled(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  buildAvatar(isAssistant: isAssistant, isSystem: isSystem),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          (isSystem
+                                  ? 'SYSTEM'
+                                  : (isAssistant ? identityName : userName))
+                              .toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.5,
+                            color: isSystem
+                                ? AppColors.warning
+                                : AppColors.textMain,
                           ),
                         ),
-                    ],
-                  ),
-                ),
-                if (displayTime != null)
-                  Text(
-                    displayTime,
-                    style: const TextStyle(
-                      fontSize: 9,
-                      color: AppColors.textDim,
+                        if (isAssistant && modelName != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '${(metadata?['provider'] as String? ?? modelName.split('/').first).toUpperCase()} • ${modelName.contains('/') ? modelName.split('/').last : modelName}',
+                              style: const TextStyle(
+                                fontSize: 9,
+                                color: AppColors.textDim,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-              ],
+                  if (displayTime != null)
+                    Text(
+                      displayTime,
+                      style: const TextStyle(
+                        fontSize: 9,
+                        color: AppColors.textDim,
+                      ),
+                    ),
+                  if (_hasCopyableContent) ...[
+                    const SizedBox(width: 8),
+                    _MessageCopyButton(
+                      key: const ValueKey('message_copy_header_button'),
+                      copied: _copied,
+                      onTap: _copyRawContent,
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
           Padding(
@@ -248,13 +310,14 @@ class MessageBubble extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (attachments != null && attachments!.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: attachments!.map((a) {
+                  if (attachments != null && attachments.isNotEmpty)
+                    SelectionContainer.disabled(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: attachments.map((a) {
                           final isImage = a.mimeType.startsWith('image/');
                           if (isImage) {
                             return ClipRRect(
@@ -306,57 +369,66 @@ class MessageBubble extends ConsumerWidget {
                         }).toList(),
                       ),
                     ),
-                  if (role == 'user' && searchQuery.isNotEmpty)
-                    _buildHighlightedText(
-                      displayContent,
-                      searchQuery,
-                      matchStartIndex,
-                      activeMatchIndex,
-                    )
-                  else
-                    MarkdownBody(
-                      selectable: true,
-                      onTapLink: (text, href, title) {
-                        if (href != null) {
-                          launchUrl(
-                            Uri.parse(href),
-                            mode: LaunchMode.externalApplication,
-                          );
-                        }
-                      },
-                      data: content.isEmpty && isAssistant
-                          ? '_${'chat.thinking'.tr()}_'
-                          : displayContent,
-                      inlineSyntaxes: [
-                        if (searchQuery.isNotEmpty && role != 'user')
-                          SearchMatchSyntax(),
-                      ],
-                      builders: {
-                        'pre': CodeElementBuilder(),
-                        'a': LinkElementBuilder(),
-                        if (searchQuery.isNotEmpty && role != 'user')
-                          'search_match': SearchMatchBuilder(
-                            activeMatchIndex: activeMatchIndex,
+                  ),
+                  _wrapSelectionAreaIfNeeded(
+                    context,
+                    (role == 'user' && searchQuery.isNotEmpty)
+                        ? _buildHighlightedText(
+                            displayContent,
+                            searchQuery,
+                            matchStartIndex,
+                            activeMatchIndex,
+                          )
+                        : MarkdownBody(
+                            // Keep selectable: false so blocks emit Text.rich and
+                            // participate in the enclosing SelectionArea across
+                            // paragraphs and bullet lists instead of isolating
+                            // each block in its own SelectableText.
+                            selectable: false,
+                            onTapLink: (text, href, title) {
+                              if (href != null) {
+                                launchUrl(
+                                  Uri.parse(href),
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              }
+                            },
+                            data: content.isEmpty && isAssistant
+                                ? '_${'chat.thinking'.tr()}_'
+                                : displayContent,
+                            inlineSyntaxes: [
+                              if (searchQuery.isNotEmpty && role != 'user')
+                                SearchMatchSyntax(),
+                            ],
+                            builders: {
+                              'pre': CodeElementBuilder(),
+                              'a': LinkElementBuilder(),
+                              if (searchQuery.isNotEmpty && role != 'user')
+                                'search_match': SearchMatchBuilder(
+                                  activeMatchIndex: activeMatchIndex,
+                                ),
+                            },
+                            styleSheet: MarkdownStyleSheet(
+                              p: TextStyle(
+                                color: role == 'assistant' && content.isEmpty
+                                    ? AppColors.textDim
+                                    : AppColors.textMain,
+                                height: 1.6,
+                                fontSize: 15,
+                              ),
+                              code: const TextStyle(
+                                backgroundColor: AppColors.surface,
+                                color: AppColors.primary,
+                                fontFamily: 'monospace',
+                              ),
+                              codeblockDecoration:
+                                  const BoxDecoration(), // New widget handles decoration
+                            ),
                           ),
-                      },
-                      styleSheet: MarkdownStyleSheet(
-                        p: TextStyle(
-                          color: role == 'assistant' && content.isEmpty
-                              ? AppColors.textDim
-                              : AppColors.textMain,
-                          height: 1.6,
-                          fontSize: 15,
-                        ),
-                        code: const TextStyle(
-                          backgroundColor: AppColors.surface,
-                          color: AppColors.primary,
-                          fontFamily: 'monospace',
-                        ),
-                        codeblockDecoration:
-                            const BoxDecoration(), // New widget handles decoration
-                      ),
-                    ),
-                  _buildErrorRecoveryButton(context, ref),
+                  ),
+                  SelectionContainer.disabled(
+                    child: _buildErrorRecoveryButton(),
+                  ),
                   if (isAssistant && metadata?['tool_calls'] != null) ...[
                     const SizedBox(height: 16),
                     Theme(
@@ -413,122 +485,144 @@ class MessageBubble extends ConsumerWidget {
                       ),
                     ),
                   ],
-                  if (_isHitlActive(ref))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () => _sendConfirmation(ref, 'ja'),
-                              icon: const Icon(Icons.check, size: 18),
-                              label: Text('settings.security.hitl_yes'.tr()),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary.withValues(
-                                  alpha: 0.2,
-                                ),
-                                foregroundColor: AppColors.primary,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(
-                                    AppConstants.borderRadiusSmall,
+                  if (_isHitlActive())
+                    SelectionContainer.disabled(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () => _sendConfirmation('ja'),
+                                icon: const Icon(Icons.check, size: 18),
+                                label: Text('settings.security.hitl_yes'.tr()),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary.withValues(
+                                    alpha: 0.2,
                                   ),
-                                  side: BorderSide(
-                                    color: AppColors.primary.withValues(
-                                      alpha: 0.3,
+                                  foregroundColor: AppColors.primary,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppConstants.borderRadiusSmall,
+                                    ),
+                                    side: BorderSide(
+                                      color: AppColors.primary.withValues(
+                                        alpha: 0.3,
+                                      ),
                                     ),
                                   ),
+                                  elevation: 0,
                                 ),
-                                elevation: 0,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () => _sendConfirmation(ref, 'no'),
-                              icon: const Icon(Icons.close, size: 18),
-                              label: Text('settings.security.hitl_no'.tr()),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.error.withValues(
-                                  alpha: 0.2,
-                                ),
-                                foregroundColor: AppColors.error,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(
-                                    AppConstants.borderRadiusSmall,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () => _sendConfirmation('no'),
+                                icon: const Icon(Icons.close, size: 18),
+                                label: Text('settings.security.hitl_no'.tr()),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.error.withValues(
+                                    alpha: 0.2,
                                   ),
-                                  side: BorderSide(
-                                    color: AppColors.error.withValues(
-                                      alpha: 0.3,
+                                  foregroundColor: AppColors.error,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppConstants.borderRadiusSmall,
+                                    ),
+                                    side: BorderSide(
+                                      color: AppColors.error.withValues(
+                                        alpha: 0.3,
+                                      ),
                                     ),
                                   ),
+                                  elevation: 0,
                                 ),
-                                elevation: 0,
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   if (isStreaming)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (activityLocal != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 16),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.green.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(
-                                    AppConstants.borderRadiusSmall,
+                    SelectionContainer.disabled(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (activityLocal != null)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 16),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 12,
                                   ),
-                                  border: Border.all(
-                                    color: Colors.green.withValues(alpha: 0.3),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor:
-                                            const AlwaysStoppedAnimation(
-                                              Colors.greenAccent,
-                                            ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.green.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(
+                                      AppConstants.borderRadiusSmall,
+                                    ),
+                                    border: Border.all(
+                                      color: Colors.green.withValues(
+                                        alpha: 0.3,
                                       ),
                                     ),
-                                    const SizedBox(width: 16),
-                                    Expanded(
-                                      child: Text(
-                                        activityLocal.toUpperCase(),
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.greenAccent,
-                                          letterSpacing: 1.2,
-                                          fontWeight: FontWeight.w800,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          valueColor: AlwaysStoppedAnimation(
+                                            Colors.greenAccent,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 16),
+                                      Expanded(
+                                        child: Text(
+                                          activityLocal.toUpperCase(),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.greenAccent,
+                                            letterSpacing: 1.2,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (_hasCopyableContent && _isLongMessage)
+                    SelectionContainer.disabled(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            _MessageCopyButton(
+                              key: const ValueKey('message_copy_footer_button'),
+                              copied: _copied,
+                              onTap: _copyRawContent,
+                              showLabel: true,
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                 ],
@@ -541,12 +635,12 @@ class MessageBubble extends ConsumerWidget {
   }
 
   bool _isHitlPending() {
-    if (role != 'assistant') return false;
-    final toolCalls = metadata?['tool_calls'] as List<dynamic>?;
+    if (widget.role != 'assistant') return false;
+    final toolCalls = widget.metadata?['tool_calls'] as List<dynamic>?;
     if (toolCalls == null || toolCalls.isEmpty) return false;
 
     // Show buttons if hitl_blocked flag is set
-    if (metadata?['hitl_blocked'] == true) return true;
+    if (widget.metadata?['hitl_blocked'] == true) return true;
 
     // Also show if any sensitive tool name is in the tool calls list
     const sensitiveTools = {
@@ -575,33 +669,35 @@ class MessageBubble extends ConsumerWidget {
   /// Returns true only if THIS message has a sensitive tool call
   /// AND the session HITL state is explicitly [HitlStatus.pending].
   /// This prevents old messages from re-showing buttons after a reset.
-  bool _isHitlActive(WidgetRef ref) {
+  bool _isHitlActive() {
     if (!_isHitlPending()) return false;
-    if (sessionId == null) return false;
+    final sid = widget.sessionId;
+    if (sid == null) return false;
     final stateMap = ref.watch(hitlProvider);
-    return (stateMap[sessionId!] ?? HitlStatus.none) == HitlStatus.pending;
+    return (stateMap[sid] ?? HitlStatus.none) == HitlStatus.pending;
   }
 
-  Future<void> _sendConfirmation(WidgetRef ref, String answer) async {
-    if (sessionId == null) return;
+  Future<void> _sendConfirmation(String answer) async {
+    final sid = widget.sessionId;
+    if (sid == null) return;
     final hitlNotifier = ref.read(hitlProvider.notifier);
 
     if (answer == 'no') {
       // NEIN pressed: mark as declined in UI, hide buttons
-      hitlNotifier.setDeclined(sessionId!);
+      hitlNotifier.setDeclined(sid);
       // Also record the decline in backend history silently,
       // so the sanitizer removes the blocked turn on the next chat load.
       try {
         final sessions = ref.read(sessionsProvider);
         final currentSession = sessions
-            .where((s) => s.id == sessionId)
+            .where((s) => s.id == sid)
             .firstOrNull;
         final config = ref.read(configProvider);
         final agentModel = currentSession?.model ?? config.agent.model;
         final agentProvider = currentSession?.provider ?? config.agent.provider;
         await ref.read(gatewayClientProvider).call('agent.chat', {
           'content': '__HITL_DECLINED__',
-          'sessionId': sessionId!,
+          'sessionId': sid,
           'model': agentModel,
           'provider': agentProvider,
           'attachments': <dynamic>[],
@@ -611,19 +707,19 @@ class MessageBubble extends ConsumerWidget {
     }
 
     // JA pressed: reset hitl state, then send confirmation to agent
-    hitlNotifier.reset(sessionId!);
+    hitlNotifier.reset(sid);
 
     final notifier = ref.read(chatProvider.notifier);
-    notifier.addMessageEntry(sessionId!, {
+    notifier.addMessageEntry(sid, {
       'role': 'user',
       'content': answer,
       'timestamp': DateTime.now().toIso8601String(),
       'attachments': [],
     });
-    notifier.setProcessing(sessionId!, true);
+    notifier.setProcessing(sid, true);
 
     final sessions = ref.read(sessionsProvider);
-    final currentSession = sessions.where((s) => s.id == sessionId).firstOrNull;
+    final currentSession = sessions.where((s) => s.id == sid).firstOrNull;
     final config = ref.read(configProvider);
     final agentModel = currentSession?.model ?? config.agent.model;
     final agentProvider = currentSession?.provider ?? config.agent.provider;
@@ -631,7 +727,7 @@ class MessageBubble extends ConsumerWidget {
     try {
       await ref.read(gatewayClientProvider).call('agent.chat', {
         'content': answer,
-        'sessionId': sessionId!,
+        'sessionId': sid,
         'model': agentModel,
         'provider': agentProvider,
         'attachments': [],
@@ -639,13 +735,14 @@ class MessageBubble extends ConsumerWidget {
     } catch (_) {}
   }
 
-  Widget _buildErrorRecoveryButton(BuildContext context, WidgetRef ref) {
-    if (sessionId == null) return const SizedBox.shrink();
+  Widget _buildErrorRecoveryButton() {
+    final sid = widget.sessionId;
+    if (sid == null) return const SizedBox.shrink();
 
     final hasError =
-        content.contains('⚠️ Provider returned error') ||
-        content.contains('⚠️ Rate limit exceeded') ||
-        content.contains('💡 Tipp');
+        widget.content.contains('⚠️ Provider returned error') ||
+        widget.content.contains('⚠️ Rate limit exceeded') ||
+        widget.content.contains('💡 Tipp');
 
     if (!hasError) return const SizedBox.shrink();
 
@@ -664,9 +761,10 @@ class MessageBubble extends ConsumerWidget {
                     showDialog<void>(
                       context: context,
                       builder: (context) => SessionModelDialog(
-                        sessionId: sessionId!,
-                        currentModel: metadata?['model'] as String?,
-                        currentProvider: metadata?['provider'] as String?,
+                        sessionId: sid,
+                        currentModel: widget.metadata?['model'] as String?,
+                        currentProvider:
+                            widget.metadata?['provider'] as String?,
                         alsoUpdateMainAgent: true,
                       ),
                     );
@@ -696,17 +794,17 @@ class MessageBubble extends ConsumerWidget {
                     const text = 'continue';
                     final notifier = ref.read(chatProvider.notifier);
 
-                    notifier.addMessageEntry(sessionId!, {
+                    notifier.addMessageEntry(sid, {
                       'role': 'user',
                       'content': text,
                       'timestamp': DateTime.now().toIso8601String(),
                       'attachments': <dynamic>[],
                     });
-                    notifier.setProcessing(sessionId!, true);
+                    notifier.setProcessing(sid, true);
 
                     final sessions = ref.read(sessionsProvider);
                     final currentSession = sessions
-                        .where((s) => s.id == sessionId)
+                        .where((s) => s.id == sid)
                         .firstOrNull;
 
                     final config = ref.read(configProvider);
@@ -718,7 +816,7 @@ class MessageBubble extends ConsumerWidget {
                     try {
                       await ref.read(gatewayClientProvider).call('agent.chat', {
                         'content': text,
-                        'sessionId': sessionId!,
+                        'sessionId': sid,
                         'model': agentModel,
                         'provider': agentProvider,
                         'attachments': <dynamic>[],
@@ -930,14 +1028,114 @@ class SearchMatchBuilder extends MarkdownElementBuilder {
     final baseStyle =
         preferredStyle ??
         const TextStyle(color: AppColors.textMain, fontSize: 15, height: 1.6);
-    return RichText(
-      text: TextSpan(
+    return Text.rich(
+      TextSpan(
         text: element.textContent,
         style: baseStyle.copyWith(
           backgroundColor: isMatchActive
               ? Colors.green
               : Colors.green.withValues(alpha: 0.3),
           color: isMatchActive ? Colors.white : AppColors.textMain,
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageCopyButton extends StatefulWidget {
+  const _MessageCopyButton({
+    super.key,
+    required this.copied,
+    required this.onTap,
+    this.showLabel = false,
+  });
+
+  final bool copied;
+  final VoidCallback onTap;
+  final bool showLabel;
+
+  @override
+  State<_MessageCopyButton> createState() => _MessageCopyButtonState();
+}
+
+class _MessageCopyButtonState extends State<_MessageCopyButton> {
+  bool _isHovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tooltipText = widget.copied
+        ? 'chat.message_copied'.tr()
+        : 'chat.copy_message_tooltip'.tr();
+    final foregroundColor = widget.copied
+        ? AppColors.success
+        : (_isHovered ? AppColors.primary : AppColors.textDim);
+    final borderColor = widget.copied
+        ? AppColors.success.withValues(alpha: 0.45)
+        : (_isHovered ? AppColors.border : Colors.transparent);
+    final backgroundColor = widget.copied
+        ? AppColors.success.withValues(alpha: 0.1)
+        : (_isHovered ? AppColors.surfaceLight : Colors.transparent);
+
+    return Tooltip(
+      message: tooltipText,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _isHovered = true),
+        onExit: (_) => setState(() => _isHovered = false),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(
+              AppConstants.buttonBorderRadius,
+            ),
+            hoverColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.showLabel ? 8 : 5,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: backgroundColor,
+                borderRadius: BorderRadius.circular(
+                  AppConstants.buttonBorderRadius,
+                ),
+                border: Border.all(
+                  color: widget.showLabel && !widget.copied && !_isHovered
+                      ? AppColors.border.withValues(alpha: 0.7)
+                      : borderColor,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    widget.copied ? Icons.check_rounded : Icons.copy_rounded,
+                    size: 14,
+                    color: foregroundColor,
+                  ),
+                  if (widget.showLabel) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      (widget.copied
+                              ? 'chat.message_copied'.tr()
+                              : 'common.copy'.tr())
+                          .toUpperCase(),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                        color: foregroundColor,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

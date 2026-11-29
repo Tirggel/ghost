@@ -286,7 +286,7 @@ class GhostConfig {
       '4. Tasks with dependencies will be automatically monitored; once a prerequisite is "done", the next task in the chain becomes ready.',
       '5. Update the task status as you progress (e.g., from "backlog" to "in_progress", then "done" or "review").',
       '6. Use subtasks and comments to keep track of details and collaborate with other agents or the user.',
-      '7. Use the chat commands "/goal <task>" for autonomous execution (auto-done on completion) and "/plan <task>" for architectural analysis and planning (auto-review on completion).',
+      '7. Chat commands: "/goal <task>" (autonomous execution), "/plan <task>" (read-only roadmap), "/grill-me [task]" (interactive requirements interview), "/boost <task>" (multi-perspective deep reasoning), "/swarm <task>" & "/swarm board" (parallel workers + verifier), "/teamwork <task>" (multi-agent Kanban pipeline), "/browser <task>" (browser UI testing/debugging), "/review [files]" (read-only GEMINI.md audit), "/fix <error>" (focused bugfix + tests), and "/think <question>" (read-only deep reasoning).',
     ].join('\n');
   }
 }

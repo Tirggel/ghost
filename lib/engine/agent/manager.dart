@@ -15,11 +15,14 @@ import '../sessions/manager.dart';
 import '../sessions/session.dart';
 import '../tools/registry.dart';
 import 'agent.dart';
+import 'active_run_tracker.dart';
 import 'memory.dart';
 import 'rag_memory.dart';
 import 'ontology/ontology_store_service.dart';
 import 'providers/factory.dart';
+import 'session_title_generator.dart';
 import 'skills.dart';
+import 'slash_commands.dart';
 import 'design_system_manager.dart';
 import 'memory_system.dart';
 import '../models/provider.dart';
@@ -109,8 +112,10 @@ class AgentManager {
   late final RAGMemoryEngine ragMemoryEngine;
   late final OntologyStoreService ontologyStoreService;
   late final MemorySystem memorySystem;
+  final ActiveRunTracker activeRunTracker = ActiveRunTracker();
   final Map<String, Agent> _customAgents = {};
   final Map<String, ScheduledTask> _cronTasks = {};
+  final Set<String> _renamingSessionIds = {};
   StreamSubscription<void>? _skillsSubscription;
   StreamSubscription<String>? _skillInstalledSubscription;
   StreamSubscription<String>? _skillDeletedSubscription;
@@ -568,11 +573,12 @@ class AgentManager {
       );
 
       // Auto-rename if this is a cron session with no fitting title yet (after response)
-      if (session.title == null ||
-          session.title!.isEmpty ||
-          session.title!.contains('cron_') ||
-          session.title == agentConfig.cronMessage) {
-        unawaited(autoRenameSession(session, agent));
+      if (!session.isTitleManual &&
+          (session.title == null ||
+              session.title!.isEmpty ||
+              session.title!.contains('cron_') ||
+              session.title == agentConfig.cronMessage)) {
+        unawaited(autoRenameSession(session, agent, forceCronOverwrite: true));
       }
 
       // Notify completion
@@ -792,39 +798,76 @@ class AgentManager {
     }
   }
 
-  /// Automatically generate a title for a session using the LLM.
-  Future<void> autoRenameSession(Session session, Agent agent) async {
+  /// Returns `true` when [session] should be auto-titled after a user turn.
+  bool shouldAutoTitleSession(Session session) {
+    if (session.isTitleManual) return false;
+    final hasUserTurn = session.history.any(
+      (m) =>
+          m.role == 'user' &&
+          m.isVisible &&
+          m.content.trim().isNotEmpty &&
+          m.content.trim() != '__HITL_DECLINED__',
+    );
+    if (!hasUserTurn) return false;
+    return SessionTitleGenerator.isGenericSessionTitle(session, config: config);
+  }
+
+  /// Automatically generate a concise, meaningful title (4-6 words max) for a
+  /// session after the first user turn, unless manually renamed.
+  Future<void> autoRenameSession(
+    Session session,
+    Agent agent, {
+    bool forceCronOverwrite = false,
+  }) async {
+    if (session.isTitleManual) return;
+    if (!forceCronOverwrite &&
+        !SessionTitleGenerator.isGenericSessionTitle(session, config: config)) {
+      return;
+    }
+    if (!_renamingSessionIds.add(session.id)) return;
+
+    final lang = config.user.language.split('_').first.toLowerCase();
+    final firstUserMsg = session.history
+        .where(
+          (m) =>
+              m.role == 'user' &&
+              m.isVisible &&
+              m.content.trim().isNotEmpty &&
+              m.content.trim() != '__HITL_DECLINED__',
+        )
+        .firstOrNull;
+    if (firstUserMsg == null) {
+      _renamingSessionIds.remove(session.id);
+      return;
+    }
+    final rawPrompt = firstUserMsg.content.trim();
+
     try {
       _log.info('Auto-renaming session ${session.id}...');
 
-      // Fast path: for short initial messages (e.g. "hallo", "hi", "test"), set title directly without calling LLM
-      final firstUserMsg = session.history.where((m) => m.role == 'user').firstOrNull;
-      if (firstUserMsg != null) {
-        final text = firstUserMsg.content.trim();
-        final isShortGreeting = RegExp(
-          r'^(hallo|hi|hey|moin|servus|hello|howdy|guten (morgen|tag|abend)|danke|tschüss|bye|grüß dich)[\.!\?]?$',
-          caseSensitive: false,
-        ).hasMatch(text);
-        if (isShortGreeting || (text.length <= 16 && !text.contains('\n'))) {
-          final cleanTitle = text.isEmpty
-              ? 'Chat'
-              : '${text[0].toUpperCase()}${text.substring(1).replaceAll(RegExp(r'[\.\?!]'), '')}';
-          session.title = cleanTitle;
-          _log.info('Session ${session.id} quickly renamed without LLM: $cleanTitle');
-          await sessionManager.addMessage(
-            sessionId: session.id,
-            role: 'system',
-            content: 'session_rename',
-            metadata: {'title': cleanTitle},
-          );
-          onSessionRenamed?.call(session.id, cleanTitle);
-          return;
-        }
+      // Fast deterministic path for bare slash commands (e.g. /review) and short greetings
+      final immediateTitle = SessionTitleGenerator.tryImmediateTitle(
+        rawPrompt,
+        language: lang,
+      );
+      if (immediateTitle != null) {
+        await _applyAutoSessionTitle(
+          session,
+          immediateTitle,
+          forceCronOverwrite: forceCronOverwrite,
+        );
+        return;
       }
 
-      // Resolve the session-specific provider
+      // Resolve the session-specific provider only if it differs from agent.provider
       AIModelProvider activeProvider = agent.provider;
-      if (session.model != null || session.provider != null) {
+      final wantsDifferentModel = session.model != null &&
+          session.model!.isNotEmpty &&
+          session.model != agent.provider.modelId;
+      final wantsDifferentProvider = session.provider != null &&
+          session.provider!.isNotEmpty &&
+          session.provider != agent.provider.providerId;
+      if (wantsDifferentModel || wantsDifferentProvider) {
         activeProvider = await ProviderFactory.create(
           model: session.model ?? agent.provider.modelId,
           provider: session.provider ?? agent.provider.providerId,
@@ -832,33 +875,37 @@ class AgentManager {
         );
       }
 
-      // Create a prompt for summarization
-      // Localized prompts for titling
-      final lang = config.user.language.split('_').first.toLowerCase();
+      final parsedCommand = SlashCommandParser.parse(rawPrompt);
+      final topicText =
+          parsedCommand != null ? parsedCommand.argument : rawPrompt;
       final prompts = {
         'de': {
-          'system':
-              'Du bist ein Assistent für Sitzungstitel. Antworte AUSSCHLIESSLICH auf Deutsch.\nBeispiele:\n"Wie ist das Wetter?" -> Wetterabfrage\n"Schreibe Python Code" -> Python Programmierung',
-          'user':
-              'Erstelle einen sehr kurzen deutschen Titel (max. 5 Wörter) für dieses Gespräch. Antworte NUR mit dem Titel auf DEUTSCH.',
+          'system': parsedCommand != null
+              ? 'Du bist ein Assistent für ultrakurze Sitzungstitel. Antworte AUSSCHLIESSLICH auf Deutsch mit einem Kurztitel von 2 bis 4 Wörtern (ohne Präfix, ohne Anführungszeichen, ohne Satzzeichen).\nBeispiele:\n"Implementiere automatische Session-Titel" -> Automatische Session-Titel\n"Recherchiere aktuelle Flutter Benchmark-Studien" -> Flutter Benchmark-Studien'
+              : 'Du bist ein Assistent für Sitzungstitel. Antworte AUSSCHLIESSLICH auf Deutsch mit einem präzisen Kurztitel von maximal 5 Wörtern (ohne Anführungszeichen, ohne Satzzeichen).\nBeispiele:\n"Wie ist das Wetter?" -> Wetterabfrage\n"Schreibe Python Code zum CSV-Parsing" -> Python CSV-Parsing',
+          'user': parsedCommand != null
+              ? 'Fasse das Thema dieses Auftrags in 2 bis 4 deutschen Wörtern zusammen. Antworte NUR mit dem Kurztitel.'
+              : 'Erstelle einen sehr kurzen, prägnanten deutschen Titel (max. 5 Wörter) für dieses Gespräch. Antworte NUR mit dem Titel.',
         },
         'fr': {
           'system':
-              'Vous êtes un assistant de titrage. Répondez EXCLUSIVEMENT en français.\nExemples:\n"Quel temps fait-il ?" -> Météo\n"Écris du code Python" -> Programmation Python',
+              'Vous êtes un assistant de titrage. Répondez EXCLUSIVEMENT en français (max. 5 mots, sans guillemets).\nExemples:\n"Quel temps fait-il ?" -> Météo\n"Écris du code Python" -> Programmation Python',
           'user':
               'Créez un titre très court en français (max. 5 mots). Répondez UNIQUEMENT avec le titre en FRANÇAIS.',
         },
         'es': {
           'system':
-              'Eres un asistente de titulación. Responde EXCLUSIVAMENTE en español.\nEjemplos:\n"¿Cómo está el clima?" -> Consulta del clima\n"Escribe código Python" -> Programación Python',
+              'Eres un asistente de titulación. Responde EXCLUSIVAMENTE en español (máximo 5 palabras, sin comillas).\nEjemplos:\n"¿Cómo está el clima?" -> Consulta del clima\n"Escribe código Python" -> Programación Python',
           'user':
               'Crea un título muy corto en español (máximo 5 palabras). Responde SOLO con el título en ESPAÑOL.',
         },
         'en': {
-          'system':
-              'You are a session titling assistant. Respond ONLY in English.\nExamples:\n"How is the weather?" -> Weather inquiry\n"Write Python code" -> Python programming',
-          'user':
-              'Create a very short title (max 5 words). Respond ONLY with the title in ENGLISH.',
+          'system': parsedCommand != null
+              ? 'You generate ultra-short session topics in English (2 to 4 words, no prefix, no quotes, no punctuation).\nExamples:\n"Implement automatic session titles" -> Automatic Session Titles\n"Research Flutter benchmark studies" -> Flutter Benchmark Studies'
+              : 'You are a session titling assistant. Respond ONLY in English with a concise title (max 5 words, no quotes).\nExamples:\n"How is the weather?" -> Weather inquiry\n"Write Python code" -> Python programming',
+          'user': parsedCommand != null
+              ? 'Summarize this task topic in 2 to 4 English words. Respond ONLY with the short topic.'
+              : 'Create a very short, descriptive title (max 5 words). Respond ONLY with the title in ENGLISH.',
         },
       };
 
@@ -866,93 +913,135 @@ class AgentManager {
       final summaryPrompt = selectedPrompt['user']!;
       final titlingSystemPrompt = selectedPrompt['system']!;
 
-      // Strip metadata from history to avoid passing incompatible tool_calls
-      // back to the provider (which causes 400 Bad Request on some APIs).
-      final messages = session.history
-          .where((m) => m.role != 'system' && m.content.trim().isNotEmpty)
-          .take(4) // Only consider first 4 messages for titling
-          .map((m) => Message(
-                role: m.role,
-                content: m.content.length > 300 ? m.content.substring(0, 300) : m.content,
-                timestamp: m.timestamp,
-              ))
-          .toList();
+      // Build clean input from first user prompt + optional first assistant response
+      final firstAssistantMsg = session.history
+          .where(
+            (m) =>
+                m.role == 'assistant' &&
+                m.isVisible &&
+                m.content.trim().isNotEmpty,
+          )
+          .firstOrNull;
+      final messages = <Message>[
+        Message(
+          role: 'user',
+          content: topicText.length > 350
+              ? topicText.substring(0, 350)
+              : topicText,
+          timestamp: firstUserMsg.timestamp,
+        ),
+        if (firstAssistantMsg != null)
+          Message(
+            role: 'assistant',
+            content: firstAssistantMsg.content.length > 250
+                ? firstAssistantMsg.content.substring(0, 250)
+                : firstAssistantMsg.content,
+            timestamp: firstAssistantMsg.timestamp,
+          ),
+        Message(
+          role: 'user',
+          content: summaryPrompt,
+          timestamp: DateTime.now(),
+        ),
+      ];
 
-      if (messages.isEmpty) return;
+      final response = await activeProvider
+          .chat(
+            messages: messages,
+            systemPrompt: titlingSystemPrompt,
+            maxTokens: 32,
+          )
+          .timeout(const Duration(seconds: 8));
 
-      messages.add(Message(
-        role: 'user',
-        content: summaryPrompt,
-        timestamp: DateTime.now(),
-      ));
+      // Re-check manual rename lock after async LLM call
+      if (session.isTitleManual) return;
 
-      final response = await activeProvider.chat(
-        messages: messages,
-        systemPrompt: titlingSystemPrompt,
-        maxTokens: 15,
-      ).timeout(const Duration(seconds: 5));
+      var title = SessionTitleGenerator.sanitizeGeneratedTitle(
+        response.content,
+        commandType: parsedCommand?.type,
+        maxWords: 6,
+      );
 
-      if (response.content.isNotEmpty) {
-        var title = response.content.trim();
-        // Strip common prefixes and quotes
-        title = title.replaceAll('"', '').replaceAll("'", '');
-        title = title
-            .replaceFirst(RegExp(r'^(Titel|Title|Sujet|Título):\s*',
-                caseSensitive: false), '')
-            .trim();
-
-        session.title = title;
-        _log.info('Session ${session.id} renamed to: $title');
-
-        // Persist title via a system message
-        await sessionManager.addMessage(
-          sessionId: session.id,
-          role: 'system',
-          content: 'session_rename',
-          metadata: {'title': title},
+      if (title.isNotEmpty) {
+        final probe = Session(
+          id: session.id,
+          agentId: session.agentId,
+          agentName: session.agentName,
+          channelType: session.channelType,
+          peerId: session.peerId,
+          title: title,
         );
-
-        // Notify broadcast
-        onSessionRenamed?.call(session.id, title);
+        if (SessionTitleGenerator.isGenericSessionTitle(probe, config: config)) {
+          title = '';
+        }
       }
+
+      if (title.isEmpty) {
+        title = SessionTitleGenerator.buildFallbackTitle(
+          rawPrompt,
+          language: lang,
+          maxWords: 6,
+        );
+      }
+
+      await _applyAutoSessionTitle(
+        session,
+        title,
+        forceCronOverwrite: forceCronOverwrite,
+      );
     } catch (e) {
       _log.warning('Auto-rename failed for session ${session.id}: $e');
 
-      // Fallback to first user message if LLM generation fails
       try {
-        if ((session.title == null || session.title!.contains('cron_')) &&
-            session.history.isNotEmpty) {
-          final firstUserMsg = session.history.firstWhere(
-            (m) => m.role == 'user',
-            orElse: () => session.history.first,
+        if (session.isTitleManual) return;
+        final fallbackTitle = SessionTitleGenerator.buildFallbackTitle(
+          rawPrompt,
+          language: lang,
+          maxWords: 6,
+        );
+        if (fallbackTitle.isNotEmpty) {
+          await _applyAutoSessionTitle(
+            session,
+            fallbackTitle,
+            forceCronOverwrite: forceCronOverwrite,
           );
-
-          String fallbackTitle = firstUserMsg.content.trim();
-          // Remove newlines if any
-          fallbackTitle = fallbackTitle.replaceAll('\n', ' ');
-          if (fallbackTitle.length > 30) {
-            fallbackTitle = '${fallbackTitle.substring(0, 30)}...';
-          }
-
-          if (fallbackTitle.isNotEmpty) {
-            session.title = fallbackTitle;
-            _log.info(
-                'Session ${session.id} renamed to fallback: $fallbackTitle');
-
-            await sessionManager.addMessage(
-              sessionId: session.id,
-              role: 'system',
-              content: 'session_rename',
-              metadata: {'title': fallbackTitle},
-            );
-
-            onSessionRenamed?.call(session.id, fallbackTitle);
-          }
         }
       } catch (fallbackError) {
         _log.warning('Fallback auto-rename also failed: $fallbackError');
       }
+    } finally {
+      _renamingSessionIds.remove(session.id);
     }
+  }
+
+  Future<void> _applyAutoSessionTitle(
+    Session session,
+    String title, {
+    bool forceCronOverwrite = false,
+  }) async {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return;
+    if (session.isTitleManual) return;
+    if (!forceCronOverwrite &&
+        !SessionTitleGenerator.isGenericSessionTitle(session, config: config)) {
+      return;
+    }
+
+    await sessionManager.addMessage(
+      sessionId: session.id,
+      role: 'system',
+      content: 'session_rename',
+      metadata: {
+        'title': trimmed,
+        'auto': true,
+      },
+    );
+
+    if (session.isTitleManual) return;
+    session.title = trimmed;
+    _log.info('Session ${session.id} auto-titled: $trimmed');
+
+    onSessionRenamed?.call(session.id, trimmed);
   }
 
   /// Clears the specified memory type.
@@ -1188,12 +1277,26 @@ class AgentManager {
 
   // (Deleted _resolveDesignSystem since it is now in DesignSystemManager)
 
+  /// Stops an active execution for [sessionId] across default and custom agents.
+  void stopSessionRun(String sessionId) {
+    try {
+      defaultAgent.stop(sessionId);
+    } catch (_) {
+      // defaultAgent might not be initialized in lightweight unit tests
+    }
+    for (final agent in _customAgents.values) {
+      agent.stop(sessionId);
+    }
+    activeRunTracker.markCancelledBySession(sessionId);
+  }
+
   /// Clean up subscriptions and release background processes.
   void dispose() {
     _skillsSubscription?.cancel();
     _skillInstalledSubscription?.cancel();
     _skillDeletedSubscription?.cancel();
     _configChangedController.close();
+    activeRunTracker.dispose();
     System1Service.instance.dispose();
   }
 }

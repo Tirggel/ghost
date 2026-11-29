@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
+import '../../engine/agent/slash_commands.dart';
 import '../../providers/gateway_provider.dart';
 import '../../core/constants.dart';
 import '../../providers/chat_provider.dart';
 import '../../providers/hitl_provider.dart';
+import '../../providers/shell_provider.dart';
 import '../widgets/connection_status.dart';
 import '../widgets/model_info_badge.dart';
 import '../widgets/message_bubble.dart';
@@ -130,6 +132,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _sendMessage(String text, List<PlatformFile> attachments) async {
     if (text.trim().isEmpty && attachments.isEmpty) return;
+
+    // Handle direct UI commands (/agents, /swarm board) immediately without sending to LLM
+    final parsedUiCommand = SlashCommandParser.parse(text);
+    if (parsedUiCommand?.type == SlashCommandType.agents) {
+      _textController.clear();
+      ref.read(shellProvider.notifier).openAgentsManager();
+      return;
+    }
+    if (parsedUiCommand?.type == SlashCommandType.swarmBoard) {
+      _textController.clear();
+      ref.read(shellProvider.notifier).setShowSwarmBoard(true, fullscreen: false);
+      return;
+    }
 
     final hitlNotifier = ref.read(hitlProvider.notifier);
     final hitlStatus = hitlNotifier.getStatus(widget.sessionId);
@@ -373,8 +388,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  currentSession?.title ??
-                                      '${'chat.session_label'.tr()} ${widget.sessionId.substring(0, 8)}',
+                                  (currentSession?.title != null &&
+                                          currentSession!.title!.trim().isNotEmpty)
+                                      ? currentSession.title!
+                                      : '${'chat.session_label'.tr()} ${widget.sessionId.length >= 8 ? widget.sessionId.substring(0, 8) : widget.sessionId}',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -629,6 +646,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onSend: _sendMessage,
           onStop: _stopProcessing,
           isProcessing: chatState.isProcessing,
+          onImmediateCommand: (cmd) => _sendMessage(cmd, const []),
         ),
       ],
     );

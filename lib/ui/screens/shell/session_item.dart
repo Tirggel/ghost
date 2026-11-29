@@ -80,11 +80,14 @@ class _SessionItemState extends ConsumerState<SessionItem> {
             widget.data['title'] == null &&
             agentName == null &&
             cronTitle == null) {
-      displayTitle =
-          '${'chat.session_label'.tr()} ${widget.id.substring(0, 8)}';
+      final shortId = widget.id.length >= 8 ? widget.id.substring(0, 8) : widget.id;
+      displayTitle = '${'chat.session_label'.tr()} $shortId';
     }
 
-    if (channelType != null && channelType != 'gateway') {
+    if (channelType != null &&
+        channelType != 'gateway' &&
+        channelType != 'system' &&
+        channelType != 'automation') {
       if (channelType == 'telegram') {
         displayTitle += ' (Telegram)';
       } else if (channelType == 'googleChat') {

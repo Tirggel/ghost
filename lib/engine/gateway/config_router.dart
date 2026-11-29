@@ -46,6 +46,18 @@ class ConfigRouter {
   final ChannelManager channelManager;
   final AutomationManager? automationManager;
 
+  static const String backupManifestFileName = 'backup_manifest.json';
+  static const List<String> allBackupSections = [
+    'config',
+    'vault',
+    'sessions',
+    'skills',
+    'design',
+    'automations',
+    'memory',
+    'ontology',
+  ];
+
   /// Register config-related RPC methods.
   void register() {
     // 1. Get current config info
@@ -1336,13 +1348,18 @@ class ConfigRouter {
 
       // Parse optional sections list; if absent, back up everything
       final sectionsList = (params?['sections'] as List<dynamic>?)
-          ?.cast<String>();
+          ?.map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
       final sectionsSet = sectionsList != null
           ? Set<String>.from(sectionsList)
           : <String>{};
       final backupAll = sectionsSet.isEmpty;
+      final effectiveSections = backupAll
+          ? List<String>.from(allBackupSections)
+          : allBackupSections.where(sectionsSet.contains).toList();
 
-      _log.info('Backup sections: ${backupAll ? "all" : sectionsSet}');
+      _log.info('Backup sections: ${backupAll ? "all" : effectiveSections}');
 
       try {
         final encoder = ZipFileEncoder();
@@ -1359,24 +1376,23 @@ class ConfigRouter {
         if (include('config')) {
           for (final entity in ghostDir.listSync()) {
             final name = p.basename(entity.path);
-            // Skip specialized directories (handled separately), vault.json, and temp backup files
+            // Skip specialized directories (handled in their own sections), vault.json, and temp files
             if (name == 'sessions' ||
                 name == 'vault.json' ||
                 name == OntologyStoreService.backupFileName ||
+                name == backupManifestFileName ||
                 name == 'skills' ||
                 name == 'design-systems' ||
-                name == 'automations')
+                name == 'automations' ||
+                name == 'memory' ||
+                name == 'rag' ||
+                name == 'objectbox_rag' ||
+                name == 'objectbox_ontology') {
               continue;
+            }
             if (entity is File) {
               await encoder.addFile(entity, name);
             } else if (entity is Directory) {
-              // Skip memory/rag/objectbox dirs if memory not selected
-              if ((name == 'memory' ||
-                      name == 'rag' ||
-                      name == 'objectbox_rag' ||
-                      name == 'objectbox_ontology') &&
-                  !include('memory'))
-                continue;
               await encoder.addDirectory(entity, includeDirName: true);
             }
           }
@@ -1414,14 +1430,9 @@ class ConfigRouter {
           }
         }
 
-        // 4. Memory (standard + rag + portable ontology JSON export)
-        if (include('memory') && !include('config')) {
-          for (final dirName in [
-            'memory',
-            'rag',
-            'objectbox_rag',
-            'objectbox_ontology',
-          ]) {
+        // 4. Memory (standard + RAG vector database, decoupled from ontology)
+        if (include('memory')) {
+          for (final dirName in ['memory', 'rag', 'objectbox_rag']) {
             final dir = Directory(p.join(ghostDir.path, dirName));
             if (await dir.exists()) {
               await encoder.addDirectory(dir, includeDirName: true);
@@ -1429,7 +1440,18 @@ class ConfigRouter {
           }
         }
 
-        if (include('memory')) {
+        // 4.5. Ontology & Knowledge Graph (portable JSON snapshot + standalone store if present)
+        var ontologyIncluded = false;
+        if (include('ontology')) {
+          final standaloneOntologyDir =
+              Directory(p.join(ghostDir.path, 'objectbox_ontology'));
+          if (await standaloneOntologyDir.exists()) {
+            await encoder.addDirectory(
+              standaloneOntologyDir,
+              includeDirName: true,
+            );
+          }
+
           try {
             final ontologyJson =
                 await agentManager.ontologyStoreService.exportJson();
@@ -1445,6 +1467,7 @@ class ConfigRouter {
               OntologyStoreService.backupFileName,
             );
             await ontologyBackupFile.delete();
+            ontologyIncluded = true;
             _log.info('Ontology knowledge graph exported to backup zip');
           } catch (e) {
             _log.warning('Could not export ontology to backup: $e');
@@ -1465,7 +1488,7 @@ class ConfigRouter {
                 p.join(Directory.systemTemp.path, 'vault.json'),
               );
               await vaultJsonFile.writeAsString(jsonEncode(vaultData));
-              await encoder.addFile(vaultJsonFile);
+              await encoder.addFile(vaultJsonFile, 'vault.json');
               await vaultJsonFile.delete();
               _log.info('Vault secrets exported to backup zip');
             }
@@ -1474,154 +1497,299 @@ class ConfigRouter {
           }
         }
 
+        // 6. Manifest metadata for selective & partial restores
+        final manifestFile = File(
+          p.join(
+            Directory.systemTemp.path,
+            '$backupManifestFileName.${DateTime.now().microsecondsSinceEpoch}',
+          ),
+        );
+        await manifestFile.writeAsString(
+          jsonEncode({
+            'version': 1,
+            'createdAt': DateTime.now().toIso8601String(),
+            'sections': effectiveSections,
+            'ontologyIncluded': ontologyIncluded,
+          }),
+        );
+        await encoder.addFile(manifestFile, backupManifestFileName);
+        await manifestFile.delete();
+
         await encoder.close();
 
         // Return the temp file path — the client reads it directly from disk.
         // This avoids sending hundreds of MB of base64 over WebSocket.
         final filename =
             'ghost-backup-${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}.zip';
-        return {'status': 'ok', 'path': tempZipPath, 'filename': filename};
+        return {
+          'status': 'ok',
+          'path': tempZipPath,
+          'filename': filename,
+          'sections': effectiveSections,
+        };
       } catch (e) {
         _log.severe('Backup failed: $e');
         throw ProtocolError('Backup fehlgeschlagen: $e');
       }
     });
 
+    // 21.5. Inspect Backup ZIP manifest / sections
+    gateway.rpcRegistry.register('config.inspectBackup', (params, context) async {
+      final zipPath = params?['path'] as String?;
+      final zipBase64 = params?['zip'] as String?;
+      if (zipPath == null && zipBase64 == null) {
+        throw ProtocolError('Missing zip path or data');
+      }
+
+      try {
+        final bytes = zipPath != null
+            ? await File(zipPath).readAsBytes()
+            : base64Decode(zipBase64!);
+        final archive = ZipDecoder().decodeBytes(bytes);
+        final inspection = _inspectBackupArchive(archive);
+        return {
+          'status': 'ok',
+          'hasManifest': inspection.hasManifest,
+          'sections': inspection.sections,
+          'createdAt': inspection.createdAt,
+          'ontologyIncluded': inspection.sections.contains('ontology'),
+          'hasConfig': inspection.sections.contains('config'),
+        };
+      } catch (e) {
+        _log.severe('Backup inspection failed: $e');
+        throw ProtocolError('Backup-Prüfung fehlgeschlagen: $e');
+      }
+    });
+
     // 22. Restore
     gateway.rpcRegistry.register('config.restore', (params, context) async {
-      // Schedule all destructive work via unawaited so the RPC response
-      // ('restoring') is flushed to the client before the gateway shuts down.
-      // This mirrors the config.factoryReset pattern and fixes the
-      // TimeoutException that occurred when shutdown closed the WS connection
-      // before the response frame could be sent.
       // Accept either a local file path (preferred, no WebSocket overhead)
       // or legacy base64 zip data for backward compatibility.
       final zipPath = params?['path'] as String?;
       final zipBase64 = params?['zip'] as String?;
-      if (zipPath == null && zipBase64 == null)
+      if (zipPath == null && zipBase64 == null) {
         throw ProtocolError('Missing zip path or data');
+      }
 
-      _log.info('System restore requested via RPC (path: $zipPath)');
+      final requestedSectionsList = (params?['sections'] as List<dynamic>?)
+          ?.map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final requestedSections = requestedSectionsList != null &&
+              requestedSectionsList.isNotEmpty
+          ? Set<String>.from(requestedSectionsList)
+          : null;
 
-      // Validate the file is readable and decode the archive before returning
-      // so we can surface errors synchronously. All destructive work is deferred
-      // via unawaited so the '{'status': 'restoring'}' response is flushed to the
-      // client before the gateway shuts down (same pattern as factoryReset).
+      _log.info('System restore requested via RPC (path: $zipPath, sections: $requestedSections)');
+
       final List<int> bytes;
+      final Archive archive;
       try {
         if (zipPath != null) {
           bytes = await File(zipPath).readAsBytes();
         } else {
           bytes = base64Decode(zipBase64!);
         }
-        // Quick decode check — throws if the bytes are not a valid ZIP.
-        ZipDecoder().decodeBytes(bytes);
+        archive = ZipDecoder().decodeBytes(bytes);
       } catch (e) {
         _log.severe('Restore failed (pre-check): $e');
         throw ProtocolError('Wiederherstellung fehlgeschlagen: $e');
       }
 
-      String? restoredToken;
-      try {
-        final archive = ZipDecoder().decodeBytes(bytes);
-        for (final file in archive) {
-          if (p.basename(file.name) == 'vault.json' && file.isFile) {
-            final raw = utf8.decode(file.content as List<int>);
-            final data = jsonDecode(raw) as Map<String, dynamic>;
-            restoredToken = data['auth_token'] as String?;
-            break;
-          }
+      final inspection = _inspectBackupArchive(archive);
+      final commonPrefix = inspection.commonPrefix;
+      final availableSections = Set<String>.from(inspection.sections);
+
+      // Determine effective sections to restore:
+      // - If caller specifies sections, intersect with available sections (or use requested for legacy).
+      // - If manifest exists and caller didn't filter, use manifest sections.
+      // - If legacy ZIP without manifest and no filter, restore everything.
+      final Set<String> effectiveSections;
+      if (requestedSections != null) {
+        effectiveSections = availableSections.isNotEmpty
+            ? availableSections.intersection(requestedSections)
+            : requestedSections;
+        if (effectiveSections.isEmpty) {
+          throw ProtocolError('Keine passenden Bereiche im Backup-Archiv gefunden');
         }
-      } catch (e) {
-        _log.warning('Could not extract token from backup zip: $e');
+      } else if (inspection.hasManifest) {
+        effectiveSections = availableSections;
+      } else {
+        effectiveSections = availableSections.isNotEmpty
+            ? availableSections
+            : Set<String>.from(allBackupSections);
+      }
+
+      final isFullSystemRestore = (!inspection.hasManifest && requestedSections == null) ||
+          effectiveSections.contains('config');
+
+      // Subcase B1: Pure Ontology Hot-Restore (no ghost.json / Vault wipe, no restart needed)
+      if (!isFullSystemRestore &&
+          effectiveSections.length == 1 &&
+          effectiveSections.contains('ontology')) {
+        try {
+          String? ontologyJson;
+          for (final file in archive) {
+            if (!file.isFile) continue;
+            final rel = _normalizeArchiveEntry(file.name, commonPrefix);
+            if (rel == OntologyStoreService.backupFileName) {
+              ontologyJson = utf8.decode(file.content as List<int>);
+              break;
+            }
+          }
+          if (ontologyJson == null || ontologyJson.trim().isEmpty) {
+            throw ProtocolError(
+              'Ontologie-Backup (${OntologyStoreService.backupFileName}) im Archiv nicht gefunden',
+            );
+          }
+
+          await agentManager.ontologyStoreService.importJson(ontologyJson);
+          await agentManager.ontologyStoreService
+              .syncUserProfile(agentManager.config.user);
+          await agentManager.syncOntologySkillsAndPermissions();
+          gateway.broadcast('ontology.changed', {});
+          _log.info('Hot-restored ontology knowledge graph from backup zip');
+
+          return {
+            'status': 'restored',
+            'restartRequired': false,
+            'restoredSections': const ['ontology'],
+          };
+        } on ProtocolError {
+          rethrow;
+        } catch (e) {
+          _log.severe('Ontology hot-restore failed: $e');
+          throw ProtocolError('Ontologie-Wiederherstellung fehlgeschlagen: $e');
+        }
+      }
+
+      String? restoredToken;
+      if (effectiveSections.contains('vault') ||
+          (!inspection.hasManifest && requestedSections == null)) {
+        try {
+          for (final file in archive) {
+            if (!file.isFile) continue;
+            final rel = _normalizeArchiveEntry(file.name, commonPrefix);
+            if (rel == 'vault.json') {
+              final raw = utf8.decode(file.content as List<int>);
+              final data = jsonDecode(raw) as Map<String, dynamic>;
+              restoredToken = data['auth_token'] as String?;
+              break;
+            }
+          }
+        } catch (e) {
+          _log.warning('Could not extract token from backup zip: $e');
+        }
       }
 
       try {
-        final archive = ZipDecoder().decodeBytes(bytes);
+        final ghostDir = Directory(p.dirname(configPath));
 
-        // 1. Prepare for wipe
+        // If doing a partial restore that replaces memory (objectbox_rag) without ontology,
+        // preserve the current live ontology snapshot before closing ObjectBox.
+        String? preservedLiveOntologyJson;
+        if (!isFullSystemRestore &&
+            effectiveSections.contains('memory') &&
+            !effectiveSections.contains('ontology') &&
+            agentManager.ontologyStoreService.isInitialized) {
+          try {
+            preservedLiveOntologyJson =
+                await agentManager.ontologyStoreService.exportJson();
+          } catch (e) {
+            _log.warning('Could not snapshot live ontology before memory restore: $e');
+          }
+        }
+
+        // 1. Prepare managers and release file handles
         await automationManager?.shutdown();
         await agentManager.ontologyStoreService.close();
         await agentManager.ragMemoryEngine.close();
         await agentManager.shutdown();
-        try {
-          await storage.deleteVault();
-        } catch (_) {}
+        if (isFullSystemRestore || effectiveSections.contains('vault')) {
+          try {
+            await storage.deleteVault();
+          } catch (_) {}
+        }
 
-        // 2. Wipe current
-        final ghostDir = Directory(p.dirname(configPath));
-        if (await ghostDir.exists()) {
-          final entities = ghostDir.listSync();
-          for (final entity in entities) {
-            await entity.delete(recursive: true);
+        // 2. Wipe full ghostDir (Case A) OR selectively wipe only target section dirs (Case B2)
+        if (isFullSystemRestore) {
+          if (await ghostDir.exists()) {
+            for (final entity in ghostDir.listSync()) {
+              await entity.delete(recursive: true);
+            }
+          } else {
+            await ghostDir.create(recursive: true);
           }
         } else {
-          await ghostDir.create(recursive: true);
-        }
-
-        // 3. Determine common root prefix to strip if all files share it (backward compatibility)
-        String commonPrefix = '';
-        final filenames = archive
-            .where((f) => f.isFile)
-            .map((f) => f.name)
-            .toList();
-        if (filenames.isNotEmpty) {
-          final firstParts = p.split(p.normalize(filenames.first));
-          if (firstParts.length > 1) {
-            final potentialRoot = firstParts.first;
-            bool allShareRoot = true;
-            for (final name in filenames) {
-              final parts = p.split(p.normalize(name));
-              if (parts.isEmpty || parts.first != potentialRoot) {
-                allShareRoot = false;
-                break;
-              }
-            }
-            if (allShareRoot) {
-              commonPrefix = '$potentialRoot/';
-            }
+          if (!await ghostDir.exists()) {
+            await ghostDir.create(recursive: true);
           }
+          await _deleteSectionDirectories(ghostDir, effectiveSections);
         }
 
-        // 4. Extract
+        // 3. Extract entries matching effectiveSections
+        final filterBySection = inspection.hasManifest || requestedSections != null;
         for (final file in archive) {
-          var filename = p.normalize(file.name);
-          if (filename.contains('..')) continue;
+          final rel = _normalizeArchiveEntry(file.name, commonPrefix);
+          if (rel.isEmpty || rel == backupManifestFileName) continue;
 
-          // Strip common root prefix if found
-          if (commonPrefix.isNotEmpty && filename.startsWith(commonPrefix)) {
-            filename = filename.substring(commonPrefix.length);
+          if (filterBySection &&
+              !effectiveSections.contains(_sectionForArchivePath(rel))) {
+            continue;
           }
-          if (filename.isEmpty) continue;
 
           if (file.isFile) {
             final data = file.content as List<int>;
-            final outFile = File(p.join(ghostDir.path, filename));
+            final outFile = File(p.join(ghostDir.path, rel));
             await outFile.parent.create(recursive: true);
             await outFile.writeAsBytes(data);
           } else {
-            await Directory(
-              p.join(ghostDir.path, filename),
-            ).create(recursive: true);
+            await Directory(p.join(ghostDir.path, rel))
+                .create(recursive: true);
           }
         }
 
-        _log.info('System restored from ZIP');
-
-        // 5. Restore Vault from JSON
-        try {
-          final vaultJsonFile = File(p.join(ghostDir.path, 'vault.json'));
-          if (await vaultJsonFile.exists()) {
-            final raw = await vaultJsonFile.readAsString();
-            final data = jsonDecode(raw) as Map<String, dynamic>;
-            for (final entry in data.entries) {
-              await storage.set(entry.key, entry.value.toString());
-            }
-            await vaultJsonFile.delete();
-            _log.info('Vault secrets restored from backup zip');
+        // 4. Shared-ObjectBox Isolation when memory is restored without ontology
+        if (effectiveSections.contains('memory') &&
+            !effectiveSections.contains('ontology')) {
+          final pendingOntologyBackup =
+              File(p.join(ghostDir.path, OntologyStoreService.backupFileName));
+          if (preservedLiveOntologyJson != null) {
+            // Partial restore: keep the existing live ontology
+            await pendingOntologyBackup.writeAsString(preservedLiveOntologyJson);
+          } else if (inspection.hasManifest && !await pendingOntologyBackup.exists()) {
+            // Full restore from a backup where memory was included without ontology:
+            // write an empty restore marker so stale ontology rows inside objectbox_rag are cleared.
+            await pendingOntologyBackup.writeAsString(
+              jsonEncode({
+                'version': 1,
+                'relations': const <dynamic>[],
+                'nodes': const <dynamic>[],
+                'edges': const <dynamic>[],
+              }),
+            );
           }
-        } catch (e) {
-          _log.warning('Could not restore vault from backup: $e');
+        }
+
+        _log.info('System restored from ZIP (sections: $effectiveSections)');
+
+        // 5. Restore Vault from JSON if applicable
+        if (effectiveSections.contains('vault') ||
+            (!inspection.hasManifest && requestedSections == null)) {
+          try {
+            final vaultJsonFile = File(p.join(ghostDir.path, 'vault.json'));
+            if (await vaultJsonFile.exists()) {
+              final raw = await vaultJsonFile.readAsString();
+              final data = jsonDecode(raw) as Map<String, dynamic>;
+              for (final entry in data.entries) {
+                await storage.set(entry.key, entry.value.toString());
+              }
+              await vaultJsonFile.delete();
+              _log.info('Vault secrets restored from backup zip');
+            }
+          } catch (e) {
+            _log.warning('Could not restore vault from backup: $e');
+          }
         }
 
         // 6. Re-initialize storage with restored keys
@@ -1645,7 +1813,6 @@ class ConfigRouter {
           Future<void>.delayed(const Duration(milliseconds: 300)).then((
             _,
           ) async {
-            // 7. Trigger restart
             _triggerGatewayRestart(
               'Backup wurde wiederhergestellt — System startet neu…',
             );
@@ -1656,8 +1823,145 @@ class ConfigRouter {
         throw ProtocolError('Wiederherstellung fehlgeschlagen: $e');
       }
 
-      return {'status': 'restoring', 'token': restoredToken};
+      return {
+        'status': 'restoring',
+        'restartRequired': true,
+        'restoredSections': effectiveSections.toList()..sort(),
+        if (restoredToken != null) 'token': restoredToken,
+      };
     });
+  }
+
+  ({
+    bool hasManifest,
+    List<String> sections,
+    String? createdAt,
+    String commonPrefix,
+  }) _inspectBackupArchive(Archive archive) {
+    var commonPrefix = '';
+    final filenames = archive
+        .where((f) => f.isFile)
+        .map((f) => p.posix.normalize(f.name.replaceAll('\\', '/')))
+        .toList();
+
+    if (filenames.isNotEmpty) {
+      final firstParts = p.posix.split(filenames.first);
+      if (firstParts.length > 1) {
+        final potentialRoot = firstParts.first;
+        final allShareRoot = filenames.every((name) {
+          final parts = p.posix.split(name);
+          return parts.isNotEmpty && parts.first == potentialRoot;
+        });
+        if (allShareRoot) {
+          commonPrefix = '$potentialRoot/';
+        }
+      }
+    }
+
+    for (final file in archive) {
+      if (!file.isFile) continue;
+      final rel = _normalizeArchiveEntry(file.name, commonPrefix);
+      if (rel == backupManifestFileName) {
+        try {
+          final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+          if (decoded is Map) {
+            final rawSections = (decoded['sections'] as List<dynamic>? ?? const [])
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList();
+            return (
+              hasManifest: true,
+              sections: rawSections,
+              createdAt: decoded['createdAt'] as String?,
+              commonPrefix: commonPrefix,
+            );
+          }
+        } catch (e) {
+          _log.warning('Failed to parse $backupManifestFileName: $e');
+        }
+      }
+    }
+
+    // Legacy ZIP without manifest: infer sections from archive entries
+    final detected = <String>{};
+    for (final file in archive) {
+      final rel = _normalizeArchiveEntry(file.name, commonPrefix);
+      if (rel.isEmpty || rel == backupManifestFileName) continue;
+      detected.add(_sectionForArchivePath(rel));
+    }
+    final ordered = allBackupSections.where(detected.contains).toList();
+    return (
+      hasManifest: false,
+      sections: ordered,
+      createdAt: null,
+      commonPrefix: commonPrefix,
+    );
+  }
+
+  static String _normalizeArchiveEntry(String rawName, String commonPrefix) {
+    var filename = p.posix.normalize(rawName.replaceAll('\\', '/'));
+    if (filename.contains('..')) return '';
+    if (commonPrefix.isNotEmpty && filename.startsWith(commonPrefix)) {
+      filename = filename.substring(commonPrefix.length);
+    }
+    if (filename == '.' || filename == './') return '';
+    return filename;
+  }
+
+  static String _sectionForArchivePath(String relPath) {
+    final normalized = relPath.startsWith('/') ? relPath.substring(1) : relPath;
+    final top = normalized.split('/').first;
+    switch (top) {
+      case 'vault.json':
+        return 'vault';
+      case 'sessions':
+        return 'sessions';
+      case 'skills':
+        return 'skills';
+      case 'design-systems':
+        return 'design';
+      case 'automations':
+        return 'automations';
+      case 'memory':
+      case 'rag':
+      case 'objectbox_rag':
+        return 'memory';
+      case 'objectbox_ontology':
+      case OntologyStoreService.backupFileName:
+        return 'ontology';
+      default:
+        return 'config';
+    }
+  }
+
+  Future<void> _deleteSectionDirectories(
+    Directory ghostDir,
+    Set<String> sections,
+  ) async {
+    Future<void> deleteIfExists(String relative) async {
+      final dir = Directory(p.join(ghostDir.path, relative));
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+      final file = File(p.join(ghostDir.path, relative));
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+
+    if (sections.contains('sessions')) await deleteIfExists('sessions');
+    if (sections.contains('skills')) await deleteIfExists('skills');
+    if (sections.contains('design')) await deleteIfExists('design-systems');
+    if (sections.contains('automations')) await deleteIfExists('automations');
+    if (sections.contains('memory')) {
+      await deleteIfExists('memory');
+      await deleteIfExists('rag');
+      await deleteIfExists('objectbox_rag');
+    }
+    if (sections.contains('ontology')) {
+      await deleteIfExists('objectbox_ontology');
+      await deleteIfExists(OntologyStoreService.backupFileName);
+    }
   }
 
   void _triggerGatewayRestart(String message) {
