@@ -62,6 +62,7 @@ export 'engine/tools/memory.dart';
 export 'engine/tools/ontology.dart';
 export 'engine/tools/skills.dart';
 export 'engine/tools/agents.dart';
+export 'engine/tools/automations.dart';
 export 'engine/tools/vault.dart';
 export 'engine/tools/kanban.dart';
 export 'engine/tools/billing.dart';

@@ -293,7 +293,6 @@ class InternalGatewayManager {
         _agentManager!.skillManager,
         ontology: _agentManager!.ontologyStoreService,
       );
-      AgentsTools.registerAll(toolRegistry, _agentManager!);
       BillingTools.registerAll(toolRegistry, storage, _agentManager!);
       BlockchainTools.registerAll(toolRegistry, storage, _agentManager!);
       BinanceTools.registerAll(toolRegistry, storage);
@@ -330,6 +329,12 @@ class InternalGatewayManager {
         },
       );
 
+      AgentsTools.registerAll(
+        toolRegistry,
+        _agentManager!,
+        automationManager: _automationManager,
+      );
+      AutomationTools.registerAll(toolRegistry, _automationManager!);
       KanbanTools.registerAll(toolRegistry, taskManager, orchestrator: _orchestrator);
 
       AntigravityKanbanBridge(

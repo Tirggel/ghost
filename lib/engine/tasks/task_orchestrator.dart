@@ -306,7 +306,7 @@ class TaskOrchestrator {
 
       // A) Competency match (0..55)
       double compScore = 0.0;
-      final matchedCompLabels = <String>[];
+      final matchedCompEntries = <({String label, double contribution})>[];
       if (signals.domainWeights.isNotEmpty) {
         double totalWeight = 0.0;
         double weightedMatch = 0.0;
@@ -317,13 +317,26 @@ class TaskOrchestrator {
             final mult = comp.isExplicit
                 ? 1.0
                 : (comp.source == 'prompt' ? 0.65 : 0.35);
-            weightedMatch += entry.value * mult;
+            final contribution = entry.value * mult;
+            weightedMatch += contribution;
             final displayLabel = AgentDomainTaxonomy.displayLabel(
               comp.domainKey,
               languageCode: lang,
             );
-            if (!matchedCompLabels.contains(displayLabel)) {
-              matchedCompLabels.add(displayLabel);
+            final existingIdx =
+                matchedCompEntries.indexWhere((e) => e.label == displayLabel);
+            if (existingIdx >= 0) {
+              if (contribution > matchedCompEntries[existingIdx].contribution) {
+                matchedCompEntries[existingIdx] = (
+                  label: displayLabel,
+                  contribution: contribution,
+                );
+              }
+            } else {
+              matchedCompEntries.add((
+                label: displayLabel,
+                contribution: contribution,
+              ));
             }
           }
         }
@@ -331,6 +344,9 @@ class TaskOrchestrator {
           compScore = 45.0 * (weightedMatch / totalWeight);
         }
       }
+      matchedCompEntries.sort((a, b) => b.contribution.compareTo(a.contribution));
+      final matchedCompLabels =
+          matchedCompEntries.map((e) => e.label).toList();
 
       // Bonus if an explicit task label matches an explicit agent competency
       final hasExplicitLabelHit = signals.normalizedLabels.any(

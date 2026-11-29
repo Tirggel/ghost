@@ -2,30 +2,47 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import '../agent/manager.dart';
+import '../automations/automation_manager.dart';
+import '../automations/automation_models.dart';
+import '../automations/cron_utils.dart';
 import '../config/config.dart';
 import 'registry.dart';
 
 /// Tools for managing custom agents and their schedules.
 class AgentsTools {
-  static void registerAll(ToolRegistry registry, AgentManager agentManager) {
-    registry.register(ManageAgentsTool(agentManager));
+  static void registerAll(
+    ToolRegistry registry,
+    AgentManager agentManager, {
+    AutomationManager? automationManager,
+  }) {
+    registry.register(
+      ManageAgentsTool(
+        agentManager,
+        automationManager: automationManager,
+      ),
+    );
   }
 }
 
-/// A tool that allows managing custom agents (list, create, delete).
-/// This is particularly useful for scheduling periodic tasks.
+/// A tool that allows managing custom agents (list, create, delete, trigger).
+/// When an [AutomationManager] is attached, any `cronSchedule` passed on agent
+/// creation is bridged into a visible scheduled Automation bound to the agent
+/// rather than a hidden legacy cron.
 class ManageAgentsTool extends Tool {
-  ManageAgentsTool(this.agentManager);
+  ManageAgentsTool(this.agentManager, {this.automationManager});
 
   final AgentManager agentManager;
+  final AutomationManager? automationManager;
 
   @override
   String get name => 'manage_agents';
 
   @override
   String get description =>
-      'Manage custom agents. You can list existing agents, create new ones with specific system prompts, skills, and cron schedules, or delete them. '
-      'Cron schedules use standard unix format (e.g. "*/5 * * * *" for every 5 minutes).';
+      'Manage custom agents (list, create, delete, trigger). '
+      'If you pass cronSchedule during create, a linked Automation in the Automations workspace is automatically created and bound to this agent. '
+      'For standalone recurring schedules without creating a new custom agent, use manage_automations instead. '
+      'Cron schedules use standard 5-field Unix format (e.g. "0 8 * * *" for daily at 08:00).';
 
   @override
   Map<String, dynamic> get inputSchema => {
@@ -50,11 +67,18 @@ class ManageAgentsTool extends Tool {
           },
           'cronSchedule': {
             'type': 'string',
-            'description': 'Optional cron schedule (e.g. "0 9 * * *" for daily at 9am).',
+            'description':
+                'Optional 5-field Unix cron schedule (e.g. "0 8 * * *" for daily at 08:00). Automatically creates a linked Automation bound to this agent when Automations are enabled.',
           },
           'cronMessage': {
             'type': 'string',
-            'description': 'The message sent to the agent when the cron triggers.',
+            'description':
+                'The instructions/message sent to the agent when the schedule triggers.',
+          },
+          'automationTitle': {
+            'type': 'string',
+            'description':
+                'Optional title for the linked Automation (defaults to the agent name).',
           },
           'skills': {
             'type': 'array',
@@ -114,15 +138,35 @@ class ManageAgentsTool extends Tool {
   }
 
   Future<ToolResult> _createAgent(Map<String, dynamic> input) async {
-    final name = input['name'] as String?;
+    final name = (input['name'] as String?)?.trim();
     if (name == null || name.isEmpty) {
       return const ToolResult.error('Field "name" is required for create.');
     }
 
-    final id = input['id'] as String? ?? const Uuid().v4();
-    final systemPrompt = input['systemPrompt'] as String? ?? '';
-    final cronSchedule = input['cronSchedule'] as String?;
-    final cronMessage = input['cronMessage'] as String? ?? 'Run your scheduled task.';
+    final id = (input['id'] as String?)?.trim().isNotEmpty == true
+        ? (input['id'] as String).trim()
+        : const Uuid().v4();
+    final systemPrompt = (input['systemPrompt'] as String?)?.trim() ?? '';
+    final rawCronSchedule = (input['cronSchedule'] as String?)?.trim();
+    final hasCronSchedule = rawCronSchedule != null && rawCronSchedule.isNotEmpty;
+    final rawCronMessage = (input['cronMessage'] as String?)?.trim();
+    final cronMessage = (rawCronMessage != null && rawCronMessage.isNotEmpty)
+        ? rawCronMessage
+        : 'Run your scheduled task.';
+
+    AutomationSchedule? bridgedSchedule;
+    if (hasCronSchedule && automationManager != null) {
+      final cronErr = CronUtils.validateCron(rawCronSchedule);
+      if (cronErr != null) {
+        return ToolResult.error('Invalid cronSchedule "$rawCronSchedule": $cronErr');
+      }
+      bridgedSchedule = CronUtils.scheduleFromCron(rawCronSchedule);
+      final schedErr = CronUtils.validateSchedule(bridgedSchedule);
+      if (schedErr != null) {
+        return ToolResult.error('Invalid schedule for "$rawCronSchedule": $schedErr');
+      }
+    }
+
     final allSlugs = (await agentManager.skillManager.loadSkills())
         .map((s) => s.slug)
         .toList();
@@ -157,11 +201,16 @@ class ManageAgentsTool extends Tool {
             .toList() ??
         const <String>[];
 
+    // When AutomationManager is present, never store a legacy cronSchedule on
+    // CustomAgentConfig — create a visible Automation instead to avoid duplicate crons.
+    final legacyCronSchedule =
+        (hasCronSchedule && automationManager == null) ? rawCronSchedule : null;
+
     final newAgent = CustomAgentConfig(
       id: id,
       name: name,
       systemPrompt: systemPrompt,
-      cronSchedule: cronSchedule,
+      cronSchedule: legacyCronSchedule,
       cronMessage: cronMessage,
       skills: skills,
       disabledSkills: disabledSkills,
@@ -176,14 +225,58 @@ class ManageAgentsTool extends Tool {
 
     try {
       await agentManager.saveCustomAgents(currentAgents);
-      return ToolResult(
-        output: 'Successfully created custom agent "${newAgent.name}" (ID: ${newAgent.id}). '
-            '${cronSchedule != null ? 'Scheduled with: $cronSchedule' : 'No schedule set.'}',
-        metadata: {'id': newAgent.id},
-      );
     } catch (e) {
       return ToolResult.error('Failed to save custom agent: $e');
     }
+
+    if (bridgedSchedule != null && automationManager != null) {
+      final automationTitle =
+          (input['automationTitle'] as String?)?.trim().isNotEmpty == true
+              ? (input['automationTitle'] as String).trim()
+              : newAgent.name;
+      final automationInstructions =
+          (rawCronMessage != null && rawCronMessage.isNotEmpty)
+              ? rawCronMessage
+              : (systemPrompt.isNotEmpty ? systemPrompt : newAgent.name);
+      try {
+        final createdAutomation = await automationManager!.createAutomation(
+          title: automationTitle,
+          instructions: automationInstructions,
+          schedule: bridgedSchedule,
+          agentId: newAgent.id,
+          enabled: enabled,
+        );
+        final locale = agentManager.config.user.language;
+        final humanSchedule = CronUtils.formatHumanReadable(
+          createdAutomation.schedule,
+          locale: locale,
+        );
+        return ToolResult(
+          output:
+              'Successfully created custom agent "${newAgent.name}" (ID: ${newAgent.id}) '
+              'and linked Automation "${createdAutomation.title}" (Automation ID: ${createdAutomation.id}, '
+              'Schedule: $humanSchedule). Do not create a duplicate automation.',
+          metadata: {
+            'id': newAgent.id,
+            'automationId': createdAutomation.id,
+          },
+        );
+      } catch (e) {
+        return ToolResult(
+          output:
+              'Created custom agent "${newAgent.name}" (ID: ${newAgent.id}), '
+              'but failed to create linked Automation: $e. '
+              'Use manage_automations(action: "create", agentId: "${newAgent.id}") to attach the schedule.',
+          metadata: {'id': newAgent.id},
+        );
+      }
+    }
+
+    return ToolResult(
+      output: 'Successfully created custom agent "${newAgent.name}" (ID: ${newAgent.id}). '
+          '${legacyCronSchedule != null ? 'Scheduled with: $legacyCronSchedule' : 'No schedule set.'}',
+      metadata: {'id': newAgent.id},
+    );
   }
 
   Future<ToolResult> _deleteAgent(Map<String, dynamic> input) async {
@@ -202,7 +295,15 @@ class ManageAgentsTool extends Tool {
 
     try {
       await agentManager.saveCustomAgents(currentAgents);
-      return ToolResult(output: 'Successfully deleted custom agent with ID "$id".');
+      final reassignedCount = automationManager != null
+          ? await automationManager!.reassignDeletedAgentToAuto(id)
+          : 0;
+      final suffix = reassignedCount > 0
+          ? ' Reassigned $reassignedCount bound automation(s) to Auto (Ontology).'
+          : '';
+      return ToolResult(
+        output: 'Successfully deleted custom agent with ID "$id".$suffix',
+      );
     } catch (e) {
       return ToolResult.error('Failed to delete custom agent: $e');
     }

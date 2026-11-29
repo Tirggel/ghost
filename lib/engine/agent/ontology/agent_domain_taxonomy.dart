@@ -178,6 +178,32 @@ class AgentDomainTaxonomy {
         'bilanz',
         'umsatz',
         'preis',
+        'bitcoin',
+        'btc',
+        'ethereum',
+        'eth',
+        'solana',
+        'sol',
+        'chf',
+        'eur',
+        'usd',
+        'kurs',
+        'wechselkurs',
+        'ticker',
+        'währung',
+        'waehrung',
+        'currency',
+        'exchange rate',
+        'coingecko',
+        'coinmarketcap',
+        'börse',
+        'boerse',
+        'etf',
+        'rendite',
+        'dividende',
+        'aktie',
+        'depot',
+        'marktpreis',
       ],
     ),
     DomainDefinition(
@@ -394,6 +420,13 @@ class AgentDomainTaxonomy {
         .toList();
   }
 
+  static final RegExp _urlPattern = RegExp(
+    r'(?:https?:\/\/|www\.)\S+',
+    caseSensitive: false,
+  );
+
+  static String _stripUrls(String text) => text.replaceAll(_urlPattern, ' ');
+
   /// Infers implicit competencies from an agent's name, system prompt, and notes.
   /// Returns canonical domain keys with confidence scores in `0.65..0.80`.
   static List<({String domainKey, String label, double confidence})>
@@ -404,7 +437,7 @@ class AgentDomainTaxonomy {
     String notes = '',
     String languageCode = 'de',
   }) {
-    final text = '$name\n$systemPrompt\n$cronMessage\n$notes'.trim();
+    final text = _stripUrls('$name\n$systemPrompt\n$cronMessage\n$notes').trim();
     if (text.isEmpty) return const [];
 
     final hitsByDomain = <String, int>{};
@@ -457,7 +490,8 @@ class AgentDomainTaxonomy {
 
     final rawWeights = <String, double>{};
 
-    void scoreText(String text, double fieldWeight) {
+    void scoreText(String rawText, double fieldWeight) {
+      final text = _stripUrls(rawText).trim();
       if (text.isEmpty) return;
       for (final def in standardDomains) {
         var matchedCount = 0;
@@ -501,11 +535,13 @@ class AgentDomainTaxonomy {
     scoreText(cleanTitle, 2.0);
     scoreText(cleanDesc, 1.0);
 
-    // Normalize weights to (0, 1] relative to max domain weight
+    // Normalize weights to (0, 1] relative to max domain weight, sorted descending
     final normalizedWeights = <String, double>{};
     if (rawWeights.isNotEmpty) {
       final maxWeight = rawWeights.values.reduce((a, b) => a > b ? a : b);
-      for (final entry in rawWeights.entries) {
+      final sortedEntries = rawWeights.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      for (final entry in sortedEntries) {
         normalizedWeights[entry.key] =
             maxWeight > 0 ? (entry.value / maxWeight).clamp(0.0, 1.0) : 0.0;
       }

@@ -260,6 +260,31 @@ class AutomationManager {
     return updateAutomation(id, enabled: enabled);
   }
 
+  /// Reassigns all automations explicitly bound to [deletedAgentId] back to
+  /// `Auto (Ontology)` so deleted custom agents never leave dangling IDs.
+  Future<int> reassignDeletedAgentToAuto(String deletedAgentId) async {
+    final cleanId = deletedAgentId.trim();
+    if (cleanId.isEmpty ||
+        cleanId == Automation.autoAgentId ||
+        cleanId == 'default-agent') {
+      return 0;
+    }
+
+    final affectedIds = _automations.values
+        .where((a) => a.agentId == cleanId)
+        .map((a) => a.id)
+        .toList();
+    for (final id in affectedIds) {
+      await updateAutomation(id, agentId: Automation.autoAgentId);
+    }
+    if (affectedIds.isNotEmpty) {
+      _log.info(
+        'Reassigned ${affectedIds.length} automation(s) from deleted agent $cleanId to Auto (Ontology)',
+      );
+    }
+    return affectedIds.length;
+  }
+
   /// Delete an automation, its run logs, and all linked `auto_<id>_*` sessions.
   Future<void> deleteAutomation(String id) async {
     _cancelSchedule(id);
@@ -629,12 +654,13 @@ JSON schema:
 Rules:
 - Prefer "agentId": "auto" unless the user clearly names a specific agent or one custom agent is an unmistakable exact match.
 - NEVER round times or intervals to 5- or 15-minute steps; preserve exact minutes and interval counts from the prompt:
+  * "daily at 08:00" / "jeden Morgen um 8" -> "mode": "daily", "times": ["08:00"]
+  * "daily at 8:12" / "täglich um 8:12" -> "mode": "daily", "times": ["08:12"]
+  * "weekdays at 8:12 and 17:43" -> "mode": "weekdays", "times": ["08:12", "17:43"]
+  * "every 3 hours at :12" -> "mode": "hourly", "intervalValue": 3, "times": ["00:12"]
   * "every 3 minutes" / "alle 3 Minuten" -> "mode": "interval", "intervalValue": 3, "intervalUnit": "minutes"
   * "every 7 minutes" / "alle 7 Minuten" -> "mode": "interval", "intervalValue": 7, "intervalUnit": "minutes"
   * "every 2 hours" / "alle 2 Stunden" -> "mode": "interval", "intervalValue": 2, "intervalUnit": "hours"
-  * "every 3 hours at :12" -> "mode": "hourly", "intervalValue": 3, "times": ["00:12"]
-  * "daily at 8:12" / "täglich um 8:12" -> "mode": "daily", "times": ["08:12"]
-  * "weekdays at 8:12 and 17:43" -> "mode": "weekdays", "times": ["08:12", "17:43"]
 - For specific days (e.g. "Mondays and Thursdays at 10:07"), use "mode": "weekly" with ISO daysOfWeek (1=Mon..7=Sun).
 - If no schedule is specified, default to daily at "09:00".
 - Only use "mode": "custom" with a valid 5-field Unix cron if the pattern cannot be represented by the structured modes.
@@ -724,7 +750,8 @@ Rules:
   }
 
   /// Reconciles unambiguous interval numbers (e.g. "alle 3 Minuten") and
-  /// explicit HH:mm times (e.g. "8:12") from [prompt] if the LLM rounded them.
+  /// explicit daily/morning/weekday times (e.g. "jeden Morgen um 8", "8:12")
+  /// from [prompt] if the LLM picked the wrong mode or rounded them.
   AutomationSchedule _reconcilePromptSchedule(
     String prompt,
     AutomationSchedule schedule,
@@ -762,26 +789,130 @@ Rules:
       }
     }
 
+    if (intervalMatch == null) {
+      final hasWeekdayIndicator = RegExp(
+        r'\b(werktags|arbeitstags|mo-fr|montag bis freitag|weekdays?|monday to friday)\b',
+        caseSensitive: false,
+      ).hasMatch(prompt);
+      final hasDailyIndicator = RegExp(
+        r'\b(jeden\s+(?:morgen|abend|mittag|tag)|täglich|taeglich|alltäglich|every\s+(?:morning|evening|day)|daily)\b',
+        caseSensitive: false,
+      ).hasMatch(prompt);
+
+      if (hasWeekdayIndicator || hasDailyIndicator) {
+        final extractedTimes = _extractPromptTimes(prompt);
+        if (extractedTimes.isNotEmpty) {
+          final targetMode = hasWeekdayIndicator
+              ? AutomationScheduleMode.weekdays
+              : AutomationScheduleMode.daily;
+          final needsModeFix =
+              schedule.mode == AutomationScheduleMode.interval ||
+                  schedule.mode == AutomationScheduleMode.hourly ||
+                  schedule.mode == AutomationScheduleMode.custom;
+          final needsTimeFix = schedule.mode == targetMode &&
+              !_sameStringList(
+                _normalizeTimes(schedule.times),
+                extractedTimes,
+              );
+          if (needsModeFix || needsTimeFix) {
+            return AutomationSchedule(
+              mode: targetMode,
+              times: extractedTimes,
+              daysOfWeek: targetMode == AutomationScheduleMode.weekdays
+                  ? const [1, 2, 3, 4, 5]
+                  : schedule.daysOfWeek,
+            );
+          }
+        }
+      }
+    }
+
     // Normalize HH:mm values in daily/weekdays/weekly without rounding minutes
     if (schedule.mode == AutomationScheduleMode.daily ||
         schedule.mode == AutomationScheduleMode.weekdays ||
         schedule.mode == AutomationScheduleMode.weekly) {
-      final normalized = schedule.times
-          .map((t) {
-            final p = AutomationSchedule.parseTime(t);
-            return p != null
-                ? AutomationSchedule.normalizeTime(p.hour, p.minute)
-                : t;
-          })
-          .toSet()
-          .toList()
-        ..sort();
+      final normalized = _normalizeTimes(schedule.times);
       if (normalized.isNotEmpty) {
         return schedule.copyWith(times: normalized);
       }
     }
 
     return schedule;
+  }
+
+  List<String> _normalizeTimes(List<String> times) {
+    return times
+        .map((t) {
+          final p = AutomationSchedule.parseTime(t);
+          return p != null
+              ? AutomationSchedule.normalizeTime(p.hour, p.minute)
+              : t;
+        })
+        .toSet()
+        .toList()
+      ..sort();
+  }
+
+  bool _sameStringList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  List<String> _extractPromptTimes(String prompt) {
+    final found = <String>{};
+
+    // Explicit "um 8", "um 8 Uhr", "um 08:15", "at 8", "at 8am", "at 8:15 pm"
+    final anchoredRegex = RegExp(
+      r'(?:um|at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|uhr)?\b',
+      caseSensitive: false,
+    );
+    for (final m in anchoredRegex.allMatches(prompt)) {
+      final t = _toNormalizedTime(
+        m.group(1)!,
+        m.group(2),
+        m.group(3),
+      );
+      if (t != null) found.add(t);
+    }
+
+    // Also pick up any additional HH:mm times (e.g. "um 08:15 und 17:43")
+    final hhmmRegex = RegExp(
+      r'\b(\d{1,2}):(\d{2})\s*(am|pm)?\b',
+      caseSensitive: false,
+    );
+    for (final m in hhmmRegex.allMatches(prompt)) {
+      final t = _toNormalizedTime(
+        m.group(1)!,
+        m.group(2),
+        m.group(3),
+      );
+      if (t != null) found.add(t);
+    }
+
+    final list = found.toList()..sort();
+    return list;
+  }
+
+  String? _toNormalizedTime(String hourStr, String? minStr, String? meridiem) {
+    var hour = int.tryParse(hourStr);
+    final minute = minStr != null ? int.tryParse(minStr) : 0;
+    if (hour == null || minute == null) return null;
+    if (minute < 0 || minute > 59) return null;
+
+    final mer = meridiem?.toLowerCase();
+    if (mer == 'pm') {
+      if (hour < 1 || hour > 12) return null;
+      if (hour < 12) hour += 12;
+    } else if (mer == 'am') {
+      if (hour < 1 || hour > 12) return null;
+      if (hour == 12) hour = 0;
+    } else if (hour < 0 || hour > 23) {
+      return null;
+    }
+    return AutomationSchedule.normalizeTime(hour, minute);
   }
 
   Map<String, dynamic> _extractJsonObject(String raw) {

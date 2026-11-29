@@ -914,6 +914,7 @@ class ConfigRouter {
       await _syncAgentManagerConfig();
       await agentManager.reloadCustomAgents(updatedAgents);
       await agentManager.syncOntologySkillsAndPermissions();
+      await automationManager?.reassignDeletedAgentToAuto(agentId);
 
       return {'status': 'ok', 'deletedId': agentId};
     });

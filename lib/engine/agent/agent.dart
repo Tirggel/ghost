@@ -590,6 +590,7 @@ class Agent {
           'import_skill', 'list_skills',
           'sessions_list', 'sessions_history',
           'manage_agents',
+          'manage_automations',
         };
 
         final isLocalProvider = activeProvider.providerId == 'ollama' ||
