@@ -13,6 +13,8 @@ Skill _$SkillFromJson(Map<String, dynamic> json) => Skill(
   emoji: json['emoji'] as String?,
   category: json['category'] as String? ?? 'general',
   requiresHitl: json['requiresHitl'] as bool? ?? false,
+  hitlExempt: json['hitlExempt'] as bool? ?? false,
+  system1Exempt: json['system1Exempt'] as bool? ?? false,
   securityLevel: json['securityLevel'] as String? ?? 'standard',
   requiredSkills:
       (json['requiredSkills'] as List<dynamic>?)
@@ -32,6 +34,8 @@ Map<String, dynamic> _$SkillToJson(Skill instance) => <String, dynamic>{
   'emoji': instance.emoji,
   'category': instance.category,
   'requiresHitl': instance.requiresHitl,
+  'hitlExempt': instance.hitlExempt,
+  'system1Exempt': instance.system1Exempt,
   'securityLevel': instance.securityLevel,
   'requiredSkills': instance.requiredSkills,
   'hasPython': instance.hasPython,

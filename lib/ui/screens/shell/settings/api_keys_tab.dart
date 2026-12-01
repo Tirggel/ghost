@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../../../../core/constants.dart';
@@ -323,6 +323,7 @@ class _ApiKeysTabState extends ConsumerState<ApiKeysTab> {
     if (service == 'ipex-llm') return 11435;
     if (service == 'vllm') return 8000;
     if (service == 'litellm') return 4000;
+    if (service == 'llama_cpp') return 8080;
     return 80;
   }
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class AppConstants {
   static final GlobalKey<NavigatorState> navigatorKey =
@@ -8,7 +8,7 @@ class AppConstants {
       GlobalKey<ScaffoldMessengerState>();
 
   static const String appName = 'Ghost';
-  static const String appVersion = 'v0.4.0-alpha';
+  static const String appVersion = 'v0.5.0-alpha';
   static const String logoGhost = 'assets/icons/logo/ghost.png';
 
   // UI Constants
@@ -99,6 +99,7 @@ class AppConstants {
     },
     {'id': 'ipex-llm', 'label': 'IPEX-LLM (Intel)', 'icon': 'ollama.png'},
     {'id': 'litellm', 'label': 'LiteLLM (Local)', 'icon': 'litellm.png'},
+    {'id': 'llama_cpp', 'label': 'llama.cpp (Local)', 'icon': 'llama.png'},
     {'id': 'lmstudio', 'label': 'LM Studio (Local)', 'icon': 'lmstudio.png'},
     {'id': 'minimax', 'label': 'MiniMax', 'icon': 'minimax-color.png'},
     {'id': 'mistral', 'label': 'Mistral AI', 'icon': 'mistral-color.png'},
@@ -125,7 +126,8 @@ class AppConstants {
         id == 'ipex-llm' ||
         id == 'vllm' ||
         id == 'litellm' ||
-        id == 'lmstudio';
+        id == 'lmstudio' ||
+        id == 'llama_cpp';
   }
 
   static Map<String, String> getProvider(String id) {

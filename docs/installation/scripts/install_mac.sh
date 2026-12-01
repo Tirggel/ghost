@@ -4,7 +4,7 @@ set -eu
 # ObjectBox macOS Installation Script
 # https://github.com/objectbox/objectbox-c/releases
 
-cLibVersion=5.3.2
+cLibVersion=6.0.0-rc
 cLibArgs="$*"
 
 echo "Installing ObjectBox native library for macOS (v${cLibVersion})..."

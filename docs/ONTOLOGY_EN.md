@@ -22,7 +22,7 @@ The Knowledge Graph is backed by ObjectBox (`$stateDir/objectbox_ontology` or sh
 
 ## 📋 Built-In T-Box Predicates
 
-Ghost seeds 17 default relation definitions on startup:
+Ghost seeds **30 default relation definitions** on startup:
 
 ### Personal & World Knowledge (12 Predicates)
 
@@ -41,15 +41,47 @@ Ghost seeds 17 default relation definitions on startup:
 | `SPRICHT` | `Person` → `Language` | ❌ | ❌ | Spoken languages |
 | `KENNT` | `Person` → `Person` | ❌ | ❌ | Known contacts / relationships |
 
+### Contact & Family Knowledge (9 Predicates)
+
+| Predicate | Domain → Range | Functional | Transitive | Purpose |
+|---|---|---|---|---|
+| `HAT_ADRESSE` | `Person` → `Place` | ✅ | ❌ | Postal address |
+| `HAT_TELEFON` | `Person` → `Contact` | ✅ | ❌ | Phone number |
+| `HAT_EMAIL` | `Person` → `Contact` | ✅ | ❌ | Email address |
+| `HAT_GEBURTSTAG` | `Person` → `Date` | ✅ | ❌ | Birthday |
+| `IST_KIND_VON` | `Person` → `Person` | ❌ | ❌ | Parent relationship |
+| `IST_SOHN_VON` | `Person` → `Person` | ❌ | ❌ | Son of |
+| `IST_TOCHTER_VON` | `Person` → `Person` | ❌ | ❌ | Daughter of |
+| `IST_ELTERNTEIL_VON` | `Person` → `Person` | ❌ | ❌ | Parent of |
+| `IST_PARTNER_VON` | `Person` → `Person` | ❌ | ❌ | Partner relationship |
+
 ### Governance, Skills & Multi-Agent Routing (5 Predicates)
 
 | Predicate | Domain → Range | Functional | Transitive | Purpose |
 |---|---|---|---|---|
 | `DARF_NUTZEN` | `Agent` → `Skill` | ❌ | ❌ | Opt-out skill permission synchronized from `disabledSkills` |
-| `HAT_KOMPETENZ` | `Agent` → `Domain` | ❌ | ❌ | Agent domain competency used by `TaskOrchestrator` routing |
+| `HAT_KOMPETENZ` | `Agent` → `Domain` | ❌ | ❌ | Agent domain competency used by `TaskOrchestrator` routing (also `CodingAgent` → `CodingFaehigkeit`) |
 | `GEHOERT_ZU_DOMAIN` | `Skill` → `Domain` | ✅ | ❌ | Maps each skill category to a canonical routing domain |
 | `BENOETIGT_SKILL` | `Skill` → `Skill` | ❌ | ✅ | Transitive skill dependency chain loaded by `ghost_load_skill` |
 | `ERFORDERT_HITL` | `Skill` → `SecurityPolicy` | ✅ | ❌ | Governance policy forcing Human-In-The-Loop approval for high/critical skills |
+
+### Coding Infrastructure (4 Predicates)
+
+| Predicate | Domain → Range | Functional | Transitive | Purpose |
+|---|---|---|---|---|
+| `NUTZT_ENDPUNKT` | `CodingAgent` → `InferenzEndpunkt` | ❌ | ❌ | Coding routing candidate |
+| `UNTERSTUETZT_SPRACHE` | `McpServer` → `ProgrammingLanguage` | ❌ | ❌ | Language filter for MCP attachment |
+| `BIETET_FAEHIGKEIT` | `McpServer` → `McpFaehigkeit` | ❌ | ❌ | Tools a server exposes |
+| `NUTZT_MCP` | `CodingAgent` → `McpServer` | ❌ | ❌ | Attach a lazy MCP server to a coding agent |
+
+Coding infrastructure is stored as generic `OntologyNode`s (no new ObjectBox
+entity classes) with entity types `CodingAgent`, `InferenzEndpunkt`,
+`CodingFaehigkeit`, `McpServer`, `McpFaehigkeit` and `ProgrammingLanguage`.
+All of them and the four coding predicates are governance-protected: the
+conversation fact extractor may neither create nor rewire them. Only
+`CodingOntologySeeder` and the Coding settings/RPC write them. They remain part
+of `ontology_backup.json`, and `CodingOntologySeeder.ensureSeeded()` repairs
+missing nodes after a restore. See the **[Coding System Guide](CODING_SYSTEM_EN.md)**.
 
 ---
 
@@ -61,7 +93,7 @@ Handled by [`OntologyExtractor`](../lib/engine/agent/ontology/ontology_extractor
 Before each non-greeting turn (`rawPromptText.length >= 4`, with a 2-second timeout):
 - Queries `user:primary`, the configured user name (`userConfig.name`), and up to 5 entity nodes matched directly inside the user's message (`findMatchingNodesInText`).
 - Performs multi-hop traversal (`maxDepth: 2`, `maxFacts: 15`).
-- Filters out internal governance predicates (`DARF_NUTZEN`, `HAT_KOMPETENZ`, `GEHOERT_ZU_DOMAIN`, `BENOETIGT_SKILL`, `ERFORDERT_HITL`).
+- Filters out internal governance predicates (`DARF_NUTZEN`, `HAT_KOMPETENZ`, `GEHOERT_ZU_DOMAIN`, `BENOETIGT_SKILL`, `ERFORDERT_HITL`, `NUTZT_ENDPUNKT`, `UNTERSTUETZT_SPRACHE`, `BIETET_FAEHIGKEIT`, `NUTZT_MCP`).
 - Injects compact triples into the system prompt under `[KNOWLEDGE GRAPH (VERIFIED STRUCTURED FACTS)]`.
 
 ### 2. Async Post-Turn Extraction & Memory-Poisoning Protection

@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'package:objectbox/objectbox.dart';
 
+import '../../models/skill_policy.dart';
+
 /// T-Box: Schema and semantic rules for an ontology relation/predicate.
 @Entity()
 class OntologyRelationDef {
@@ -363,6 +365,8 @@ class SkillOntologySummary {
     required this.shortDescription,
     this.category = 'general',
     this.requiresHitl = false,
+    this.hitlExempt = false,
+    this.system1Exempt = false,
     this.securityLevel = 'standard',
     this.dependencies = const [],
     this.hasMcp = false,
@@ -375,15 +379,26 @@ class SkillOntologySummary {
   final String shortDescription;
   final String category;
   final bool requiresHitl;
+
+  /// Per-skill opt-outs (see `SkillPolicy`); locked skills ignore them.
+  final bool hitlExempt;
+  final bool system1Exempt;
+
   final String securityLevel;
   final List<String> dependencies;
   final bool hasMcp;
   final bool hasPython;
   final bool hasNode;
 
+  /// Critical / financial / security skills keep both gates active.
+  bool get governanceLocked => SkillPolicy.isGovernanceLocked(
+        category: category,
+        securityLevel: securityLevel,
+      );
+
   /// Formats a single token-efficient index line for Stage 1 system prompt injection.
   String toCompactIndexLine() {
-    final hitlTag = requiresHitl ? ' [HITL]' : '';
+    final hitlTag = requiresHitl && !hitlExempt ? ' [HITL]' : '';
     final desc = shortDescription.trim().isNotEmpty
         ? shortDescription.trim()
         : name;
@@ -406,14 +421,23 @@ class SkillOntologySummary {
             .toList() ??
         const <String>[];
 
+    final category = (meta['category'] as String?) ?? 'general';
+    final securityLevel = (meta['securityLevel'] as String?) ?? 'standard';
+    final locked = SkillPolicy.isGovernanceLocked(
+      category: category,
+      securityLevel: securityLevel,
+    );
+
     return SkillOntologySummary(
       slug: slug,
       name: node.label,
       shortDescription: (meta['shortDescription'] as String?) ?? '',
-      category: (meta['category'] as String?) ?? 'general',
+      category: category,
       requiresHitl:
           requiresHitlOverride ?? (meta['requiresHitl'] as bool? ?? false),
-      securityLevel: (meta['securityLevel'] as String?) ?? 'standard',
+      hitlExempt: !locked && SkillPolicy.parseFlag(meta['hitlExempt']),
+      system1Exempt: !locked && SkillPolicy.parseFlag(meta['system1Exempt']),
+      securityLevel: securityLevel,
       dependencies: dependenciesOverride ?? rawDeps,
       hasMcp: meta['hasMcp'] as bool? ?? false,
       hasPython: meta['hasPython'] as bool? ?? false,
@@ -427,6 +451,8 @@ class SkillOntologySummary {
         'shortDescription': shortDescription,
         'category': category,
         'requiresHitl': requiresHitl,
+        'hitlExempt': hitlExempt,
+        'system1Exempt': system1Exempt,
         'securityLevel': securityLevel,
         'dependencies': dependencies,
         'hasMcp': hasMcp,

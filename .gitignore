@@ -61,9 +61,15 @@ app.*.map.json
 **/ios/Flutter/Generated.xcconfig
 **/ios/Flutter/appframeworkdir
 **/ios/Flutter/ephemeral
+**/ios/Flutter/flutter_export_environment.sh
 **/macos/Flutter/ephemeral/
+**/macos/Flutter/flutter_export_environment.sh
 **/ios/Runner/GeneratedPluginRegistrant.h
 **/ios/Runner/GeneratedPluginRegistrant.m
+
+# Linux/Windows generated plugin scaffolding
+**/linux/flutter/ephemeral/
+**/windows/flutter/ephemeral/
 
 # ----------------------------------------------------------------------------
 # Project Specific (Ghost)
@@ -116,3 +122,7 @@ gateway.sh
 # Tests (Not needed for execution)
 test/
 
+
+# Release archives
+ghost-*.tar.gz
+ghost-*.zip

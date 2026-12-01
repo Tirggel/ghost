@@ -152,6 +152,7 @@ class SkillHitlMatcher {
     'process',
     'browser_click',
     'browser_type',
+    'mcp_call',
   };
 
   static const Set<String> _supportedShellTools = {'bash', 'exec'};

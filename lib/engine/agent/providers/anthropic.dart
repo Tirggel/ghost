@@ -8,6 +8,7 @@ import 'package:logging/logging.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
 import '../../infra/errors.dart';
+import 'model_capability_resolver.dart';
 
 final _log = Logger('Ghost.AnthropicProvider');
 
@@ -43,19 +44,14 @@ class AnthropicProvider implements AIModelProvider {
   String get displayName => _displayName;
 
   @override
-  ModelCapabilities get capabilities {
-    final lower = model.toLowerCase();
-    
-    // Claude 3 models support vision
-    if (lower.contains('claude-3')) {
-      return const ModelCapabilities(
-        supportsText: true,
-        supportsImage: true,
-      );
-    }
-    
-    return ModelCapabilities.textOnly();
-  }
+  ModelCapabilities get capabilities =>
+      ModelCapabilityResolver.curated(providerId, modelId) ??
+      ModelCapabilities.textOnly();
+
+  /// Ghost sends images only; Anthropic PDF `document` blocks are not wired yet.
+  @override
+  Set<AttachmentKind> get supportedAttachmentKinds =>
+      const {AttachmentKind.image};
 
   @override
   Future<AIResponse> chat({

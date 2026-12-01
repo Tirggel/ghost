@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -924,7 +924,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    AppFormLabel('settings.billing.tx_type'.tr()),
+                    AppFormLabel('settings.billing.tx_type'),
                     const SizedBox(height: 6),
                     Row(
                       children: [
@@ -983,7 +983,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                     ),
                     const SizedBox(height: 16),
                     AppFormLabel(
-                      isSend ? 'settings.billing.tx_recipient'.tr() : 'settings.billing.tx_sender'.tr(),
+                      isSend ? 'settings.billing.tx_recipient' : 'settings.billing.tx_sender',
                     ),
                     const SizedBox(height: 6),
                     TextField(
@@ -1001,7 +1001,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              AppFormLabel('settings.billing.tx_amount'.tr()),
+                              AppFormLabel('settings.billing.tx_amount'),
                               const SizedBox(height: 6),
                               TextField(
                                 controller: amountController,
@@ -1019,7 +1019,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const AppFormLabel('Asset'),
+                              const AppFormLabel('settings.billing.tx_asset'),
                               const SizedBox(height: 6),
                               TextField(
                                 controller: symbolController,
@@ -1034,7 +1034,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                       ],
                     ),
                     const SizedBox(height: 16),
-                    AppFormLabel('settings.billing.tx_hash_label'.tr()),
+                    AppFormLabel('settings.billing.tx_hash_label'),
                     const SizedBox(height: 6),
                     TextField(
                       controller: hashController,

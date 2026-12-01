@@ -4,9 +4,16 @@ import '../../config/secure_storage.dart';
 import '../../infra/errors.dart';
 import '../../models/provider.dart';
 import '../../infra/env.dart';
+import '../../coding/coding_tool_policy.dart';
+import '../../coding/inference_endpoint.dart';
 import 'anthropic.dart';
 import 'openai.dart';
 import 'gemini.dart';
+import 'schema_adapter.dart';
+import 'ollama.dart';
+import 'llama_cpp.dart';
+import 'local_provider_detection.dart';
+import 'model_capability_resolver.dart';
 
 final _log = Logger('Ghost.ProviderFactory');
 
@@ -55,6 +62,7 @@ class ProviderFactory {
         model.startsWith('ipex-llm/') ||
         model.startsWith('vllm/') ||
         model.startsWith('litellm/') ||
+        model.startsWith('llama_cpp/') ||
         model.startsWith('openai/') ||
         model.startsWith('vercel-ai-gateway/')) {
       return false;
@@ -135,6 +143,34 @@ class ProviderFactory {
       effective = effective.substring(0, effective.length - 1);
     }
     return effective;
+  }
+
+  /// Base URL for a local provider: the saved URL wins, then the URL of the
+  /// last auto-detected server, then [fallback].
+  static Future<String> _localBaseUrl(
+    SecureStorage storage,
+    String provider,
+    String fallback,
+  ) async {
+    final stored = (await storage.get('${provider}_base_url') ?? '').trim();
+    if (stored.isNotEmpty) return stored;
+    final detected = LocalProviderCache.urlFor(provider);
+    if (detected != null && detected.isNotEmpty) return detected;
+    return fallback;
+  }
+
+  /// [baseUrl] if the caller passed one, else the last detected URL, else
+  /// [fallback].
+  static String _resolveLocalUrl(
+    String? baseUrl,
+    String provider,
+    String fallback,
+  ) {
+    final explicit = (baseUrl ?? '').trim();
+    if (explicit.isNotEmpty) return explicit;
+    final detected = LocalProviderCache.urlFor(provider);
+    if (detected != null && detected.isNotEmpty) return detected;
+    return fallback;
   }
 
   static Future<AIModelProvider> create({
@@ -286,8 +322,10 @@ class ProviderFactory {
         );
 
       case 'vllm':
-        final baseUrl = await storage.get('vllm_base_url') ?? '';
-        final effectiveUrl = _normalizeUrl(baseUrl, 'http://localhost:8000/v1');
+        final effectiveUrl = _normalizeUrl(
+          await _localBaseUrl(storage, 'vllm', 'http://localhost:8000/v1'),
+          'http://localhost:8000/v1',
+        );
         return OpenAIProvider(
           apiKey: 'vllm',
           model: model,
@@ -298,9 +336,11 @@ class ProviderFactory {
 
       case 'litellm':
         final apiKey = await storage.get('litellm_api_key') ?? 'litellm';
-        final baseUrl = await storage.get('litellm_base_url') ?? '';
-        final effectiveUrl =
-            baseUrl.isNotEmpty ? baseUrl : 'http://localhost:4000';
+        final effectiveUrl = await _localBaseUrl(
+          storage,
+          'litellm',
+          'http://localhost:4000',
+        );
         return OpenAIProvider(
           apiKey: apiKey,
           model: model,
@@ -310,9 +350,10 @@ class ProviderFactory {
         );
 
       case 'ollama':
-        final baseUrl = await storage.get('ollama_base_url') ?? '';
-        final effectiveUrl =
-            _normalizeUrl(baseUrl, 'http://localhost:11434/v1');
+        final effectiveUrl = _normalizeUrl(
+          await _localBaseUrl(storage, 'ollama', 'http://localhost:11434/v1'),
+          'http://localhost:11434/v1',
+        );
         return OpenAIProvider(
           apiKey: 'ollama',
           model: model,
@@ -322,9 +363,14 @@ class ProviderFactory {
         );
 
       case 'ipex-llm':
-        final baseUrl = await storage.get('ipex-llm_base_url') ?? '';
-        final effectiveUrl =
-            _normalizeUrl(baseUrl, 'http://localhost:11435/v1');
+        final effectiveUrl = _normalizeUrl(
+          await _localBaseUrl(
+            storage,
+            'ipex-llm',
+            'http://localhost:11435/v1',
+          ),
+          'http://localhost:11435/v1',
+        );
         return OpenAIProvider(
           apiKey: 'ipex-llm',
           model: model,
@@ -334,15 +380,37 @@ class ProviderFactory {
         );
 
       case 'lmstudio':
-        final baseUrl = await storage.get('lmstudio_base_url') ?? '';
-        final effectiveUrl =
-            _normalizeUrl(baseUrl, 'http://localhost:1234/v1');
+        final effectiveUrl = _normalizeUrl(
+          await _localBaseUrl(
+            storage,
+            'lmstudio',
+            'http://localhost:1234/v1',
+          ),
+          'http://localhost:1234/v1',
+        );
         return OpenAIProvider(
           apiKey: 'lmstudio',
           model: model,
           baseUrl: effectiveUrl,
           displayName: 'LM Studio (Local)',
           providerId: 'lmstudio',
+        );
+
+      case 'llama_cpp':
+        // llama.cpp is OpenAI-compatible for chat and defaults to port 8080;
+        // an auto-detected server (e.g. on 8082) is used when nothing is saved.
+        final effectiveUrl = _normalizeUrl(
+          await _localBaseUrl(
+            storage,
+            'llama_cpp',
+            'http://localhost:8080/v1',
+          ),
+          'http://localhost:8080/v1',
+        );
+        return LlamaCppProvider(
+          baseUrl: effectiveUrl,
+          model: model,
+          displayName: 'llama.cpp (Local)',
         );
 
       case 'minimax':
@@ -386,6 +454,105 @@ class ProviderFactory {
     }
   }
 
+  /// Strips a trailing `/v1` (native Ollama / llama.cpp root URLs).
+  static String _stripV1(String url) {
+    var effective = url.trim();
+    while (effective.endsWith('/')) {
+      effective = effective.substring(0, effective.length - 1);
+    }
+    if (effective.endsWith('/v1')) {
+      effective = effective.substring(0, effective.length - 3);
+    }
+    return effective;
+  }
+
+  /// Resolves the API key/token for an endpoint from the vault or environment.
+  static Future<String?> _keyForEndpoint(
+    InferenceEndpoint endpoint,
+    SecureStorage storage,
+  ) async {
+    final ref = endpoint.apiKeyRef?.trim();
+    if (ref == null || ref.isEmpty) return null;
+    try {
+      final fromVault = await storage.get(ref);
+      if (fromVault != null && fromVault.isNotEmpty) return fromVault;
+    } catch (_) {}
+    final fromEnv = Env.get(ref);
+    if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+    return null;
+  }
+
+  /// Tool calls per answer for an endpoint tier: local CPU models get exactly
+  /// one, so they must read a file before patching it.
+  static int maxToolCallsForTier(EndpointCostTier tier) =>
+      tier == EndpointCostTier.local
+          ? CodingToolPolicy.maxToolCallsPerStepLocal
+          : ToolSchemaAdapter.defaultMaxToolCalls;
+
+  /// Creates a provider instance for an ontology `InferenzEndpunkt` node.
+  ///
+  /// Supports `ollama` (native API), `llama_cpp` (llama-server), generic
+  /// `openai_compatible` servers and `native_provider` (delegates to the
+  /// existing Ghost provider factory).
+  static Future<AIModelProvider> createFromEndpoint({
+    required InferenceEndpoint endpoint,
+    required SecureStorage storage,
+  }) async {
+    final apiKey = await _keyForEndpoint(endpoint, storage);
+
+    switch (endpoint.providerType) {
+      case InferenceProviderType.nativeProvider:
+        return create(
+          model: endpoint.modelId,
+          provider: endpoint.providerId,
+          storage: storage,
+        );
+
+      case InferenceProviderType.ollama:
+        return OllamaProvider(
+          baseUrl: _stripV1(endpoint.normalizedBaseUrl),
+          model: endpoint.modelId,
+          apiKey: apiKey ?? 'ollama',
+          numCtx: endpoint.ctx,
+          schemaMode: endpoint.schemaMode,
+          timeoutMs: endpoint.timeoutMs,
+          defaultTemperature: endpoint.temperature,
+          defaultMaxTokens: endpoint.maxTokens,
+          supportsTools: endpoint.supportsTools,
+          maxToolCalls: maxToolCallsForTier(endpoint.costTier),
+          displayName: endpoint.label,
+          providerId: 'ollama',
+        );
+
+      case InferenceProviderType.llamaCpp:
+        return LlamaCppProvider(
+          baseUrl: _normalizeUrl(endpoint.baseUrl, 'http://localhost:8080/v1'),
+          model: endpoint.modelId,
+          schemaMode: endpoint.schemaMode,
+          timeoutMs: endpoint.timeoutMs,
+          defaultTemperature: endpoint.temperature,
+          defaultMaxTokens: endpoint.maxTokens,
+          numCtx: endpoint.ctx,
+          maxToolCalls: maxToolCallsForTier(endpoint.costTier),
+          providerId: 'llama_cpp',
+          displayName: endpoint.label,
+        );
+
+      case InferenceProviderType.openaiCompatible:
+        return OpenAIProvider(
+          apiKey: apiKey ?? 'local',
+          model: endpoint.modelId,
+          baseUrl: _normalizeUrl(
+            endpoint.baseUrl,
+            'http://localhost:8000/v1',
+          ),
+          providerId: endpoint.providerId ?? 'openai_compatible',
+          displayName: endpoint.label,
+          numCtx: endpoint.ctx,
+        );
+    }
+  }
+
   static Future<List<String>> listModels({
     required String provider,
     required String apiKey,
@@ -417,22 +584,38 @@ class ProviderFactory {
             baseUrl: 'https://openrouter.ai/api/v1');
         break;
       case 'lmstudio':
-        final effectiveUrl =
-            _normalizeUrl(baseUrl ?? '', 'http://localhost:1234/v1');
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'lmstudio', 'http://localhost:1234/v1'),
+          'http://localhost:1234/v1',
+        );
         models =
             await OpenAIProvider.listModels('lmstudio', baseUrl: effectiveUrl);
         break;
       case 'ollama':
-        final effectiveUrl =
-            _normalizeUrl(baseUrl ?? '', 'http://localhost:11434/v1');
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'ollama', 'http://localhost:11434/v1'),
+          'http://localhost:11434/v1',
+        );
         models =
             await OpenAIProvider.listModels('ollama', baseUrl: effectiveUrl);
         break;
       case 'ipex-llm':
-        final effectiveUrl =
-            _normalizeUrl(baseUrl ?? '', 'http://localhost:11435/v1');
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'ipex-llm', 'http://localhost:11435/v1'),
+          'http://localhost:11435/v1',
+        );
         models =
             await OpenAIProvider.listModels('ipex-llm', baseUrl: effectiveUrl);
+        break;
+      case 'llama_cpp':
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'llama_cpp', 'http://localhost:8080/v1'),
+          'http://localhost:8080/v1',
+        );
+        models = await OpenAIProvider.listModels(
+          'llama_cpp',
+          baseUrl: effectiveUrl,
+        );
         break;
       case 'mistral':
         models = await OpenAIProvider.listModels(apiKey,
@@ -471,15 +654,18 @@ class ProviderFactory {
             baseUrl: 'https://router.huggingface.co/v1');
         break;
       case 'vllm':
-        final effectiveUrl = baseUrl != null && baseUrl.isNotEmpty
-            ? baseUrl
-            : 'http://localhost:8000/v1';
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'vllm', 'http://localhost:8000/v1'),
+          'http://localhost:8000/v1',
+        );
         models = await OpenAIProvider.listModels('vllm', baseUrl: effectiveUrl);
         break;
       case 'litellm':
-        final effectiveUrl = baseUrl != null && baseUrl.isNotEmpty
-            ? baseUrl
-            : 'http://localhost:4000';
+        final effectiveUrl = _resolveLocalUrl(
+          baseUrl,
+          'litellm',
+          'http://localhost:4000',
+        );
         models = await OpenAIProvider.listModels(
             apiKey.isNotEmpty ? apiKey : 'litellm',
             baseUrl: effectiveUrl);
@@ -508,21 +694,130 @@ class ProviderFactory {
     return models;
   }
 
-  static Future<ModelCapabilities> getModelCapabilities({
+  /// Capability resolution with provenance.
+  ///
+  /// Looks up user overrides, provider metadata (OpenRouter catalogue,
+  /// Ollama `/api/show`, LM Studio, llama.cpp) and finally the curated family
+  /// table. Never throws.
+  static Future<ModelCapabilityInfo> capabilitiesFor({
     required String model,
     required String provider,
     required SecureStorage storage,
+    bool forceRefresh = false,
   }) async {
+    final resolved = _resolveProvider(model, provider);
     try {
-      final p = await create(
+      final baseUrl = await _capabilityBaseUrl(storage, resolved);
+      final info = await ModelCapabilityResolver.instance.resolve(
+        provider: resolved,
         model: model,
-        provider: provider,
         storage: storage,
+        baseUrl: baseUrl,
+        forceRefresh: forceRefresh,
       );
-      return p.capabilities;
-    } catch (_) {
-      return ModelCapabilities.textOnly();
+      return maskToTransport(info, resolved);
+    } catch (e) {
+      _log.warning('Capability resolution failed for $resolved/$model: $e');
+      final curated = ModelCapabilityResolver.curated(resolved, model);
+      if (curated != null) {
+        return maskToTransport(
+          ModelCapabilityInfo(
+            capabilities: curated,
+            source: CapabilitySource.curated,
+            detail: 'fallback after resolver error',
+          ),
+          resolved,
+        );
+      }
+      return ModelCapabilityInfo.unknown('capability resolution failed');
     }
+  }
+
+  /// Attachment kinds the provider implementation can serialize on the wire.
+  ///
+  /// The Gemini provider sends every inline media type as a `DataPart`; the
+  /// OpenAI-compatible, Anthropic and Ollama providers only encode images
+  /// today. A model may still report more (e.g. through OpenRouter metadata) —
+  /// Ghost then falls back to text/notice instead of silently dropping it.
+  static Set<AttachmentKind> nativeAttachmentKinds(String provider) {
+    if (provider == 'google') {
+      return const {
+        AttachmentKind.image,
+        AttachmentKind.audio,
+        AttachmentKind.video,
+        AttachmentKind.pdf,
+      };
+    }
+    return const {AttachmentKind.image};
+  }
+
+  /// Applies the transport limitation to resolved model capabilities.
+  static ModelCapabilityInfo maskToTransport(
+    ModelCapabilityInfo info,
+    String provider,
+  ) {
+    final native = nativeAttachmentKinds(provider);
+    final caps = info.capabilities;
+    final masked = caps.copyWith(
+      supportsImage:
+          caps.supportsImage && native.contains(AttachmentKind.image),
+      supportsAudio:
+          caps.supportsAudio && native.contains(AttachmentKind.audio),
+      supportsVideo:
+          caps.supportsVideo && native.contains(AttachmentKind.video),
+      supportsPdf: caps.supportsPdf && native.contains(AttachmentKind.pdf),
+    );
+    final unchanged = masked.supportsImage == caps.supportsImage &&
+        masked.supportsAudio == caps.supportsAudio &&
+        masked.supportsVideo == caps.supportsVideo &&
+        masked.supportsPdf == caps.supportsPdf;
+    if (unchanged) return info;
+    return ModelCapabilityInfo(
+      capabilities: masked,
+      source: info.source,
+      detail: info.detail,
+      resolvedAt: info.resolvedAt,
+    );
+  }
+
+  /// Base URL used for provider capability metadata (native server endpoints).
+  static Future<String?> _capabilityBaseUrl(
+    SecureStorage storage,
+    String provider,
+  ) async {
+    switch (provider) {
+      case 'ollama':
+        return _normalizeUrl(
+          await _localBaseUrl(storage, 'ollama', 'http://localhost:11434/v1'),
+          'http://localhost:11434/v1',
+        );
+      case 'lmstudio':
+        return _normalizeUrl(
+          await _localBaseUrl(storage, 'lmstudio', 'http://localhost:1234/v1'),
+          'http://localhost:1234/v1',
+        );
+      case 'llama_cpp':
+        return _normalizeUrl(
+          await _localBaseUrl(storage, 'llama_cpp', 'http://localhost:8080/v1'),
+          'http://localhost:8080/v1',
+        );
+      default:
+        return null;
+    }
+  }
+
+  static Future<ModelCapabilityInfo> getModelCapabilities({
+    required String model,
+    required String provider,
+    required SecureStorage storage,
+    bool forceRefresh = false,
+  }) {
+    return capabilitiesFor(
+      model: model,
+      provider: provider,
+      storage: storage,
+      forceRefresh: forceRefresh,
+    );
   }
 
   static Future<List<Map<String, dynamic>>> listModelsDetailed({
@@ -539,22 +834,16 @@ class ProviderFactory {
 
     final results = <Map<String, dynamic>>[];
     for (final id in modelIds) {
-      try {
-        final p = await create(
-          model: id,
-          provider: provider,
-          storage: storage,
-        );
-        results.add({
-          'id': id,
-          'capabilities': p.capabilities.toJson(),
-        });
-      } catch (_) {
-        results.add({
-          'id': id,
-          'capabilities': ModelCapabilities.textOnly().toJson(),
-        });
-      }
+      final info = await capabilitiesFor(
+        model: id,
+        provider: provider,
+        storage: storage,
+      );
+      results.add({
+        'id': id,
+        'capabilities': info.capabilities.toJson(),
+        'source': info.source.name,
+      });
     }
     return results;
   }
@@ -644,18 +933,21 @@ class ProviderFactory {
             .testConnection();
         break;
       case 'vllm':
-        final effectiveUrl = baseUrl != null && baseUrl.isNotEmpty
-            ? baseUrl
-            : 'http://localhost:8000/v1';
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'vllm', 'http://localhost:8000/v1'),
+          'http://localhost:8000/v1',
+        );
         await OpenAIProvider(
           apiKey: 'vllm',
           baseUrl: effectiveUrl,
         ).testConnection();
         break;
       case 'litellm':
-        final effectiveUrl = baseUrl != null && baseUrl.isNotEmpty
-            ? baseUrl
-            : 'http://localhost:4000';
+        final effectiveUrl = _resolveLocalUrl(
+          baseUrl,
+          'litellm',
+          'http://localhost:4000',
+        );
         await OpenAIProvider(
           apiKey:
               'litellm', // Test connection for local litellm doesn't strictly need a key, or we just use 'litellm'
@@ -663,29 +955,43 @@ class ProviderFactory {
         ).testConnection();
         break;
       case 'ollama':
-        final effectiveUrl = baseUrl != null && baseUrl.isNotEmpty
-            ? baseUrl
-            : 'http://localhost:11434/v1';
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'ollama', 'http://localhost:11434/v1'),
+          'http://localhost:11434/v1',
+        );
         await OpenAIProvider(
           apiKey: 'ollama',
           baseUrl: effectiveUrl,
         ).testConnection();
         break;
       case 'ipex-llm':
-        final effectiveUrl = baseUrl != null && baseUrl.isNotEmpty
-            ? baseUrl
-            : 'http://localhost:11435/v1';
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'ipex-llm', 'http://localhost:11435/v1'),
+          'http://localhost:11435/v1',
+        );
         await OpenAIProvider(
           apiKey: 'ipex-llm',
           baseUrl: effectiveUrl,
         ).testConnection();
         break;
       case 'lmstudio':
-        final effectiveUrl =
-            _normalizeUrl(baseUrl ?? '', 'http://localhost:1234/v1');
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'lmstudio', 'http://localhost:1234/v1'),
+          'http://localhost:1234/v1',
+        );
         await OpenAIProvider(
           apiKey: 'lmstudio',
           baseUrl: effectiveUrl,
+        ).testConnection();
+        break;
+      case 'llama_cpp':
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'llama_cpp', 'http://localhost:8080/v1'),
+          'http://localhost:8080/v1',
+        );
+        await LlamaCppProvider(
+          baseUrl: effectiveUrl,
+          model: 'none',
         ).testConnection();
         break;
       case 'minimax':

@@ -311,6 +311,7 @@ class InternalGatewayManager {
         _agentManager!.skillManager,
         ontology: _agentManager!.ontologyStoreService,
       );
+      CodingTools.registerAll(toolRegistry, _agentManager!.codingRuntime);
       BillingTools.registerAll(toolRegistry, storage, _agentManager!);
       BlockchainTools.registerAll(toolRegistry, storage, _agentManager!);
       BinanceTools.registerAll(toolRegistry, storage);
@@ -419,6 +420,11 @@ class InternalGatewayManager {
         configPath: configPath,
         agentManager: _agentManager!,
         storage: storage,
+      ).register();
+
+      CodingRpcRouter(
+        gateway: _server!,
+        runtime: _agentManager!.codingRuntime,
       ).register();
 
       AutomationRouter(

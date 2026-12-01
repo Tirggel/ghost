@@ -1,10 +1,20 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'app_selectable_card.dart';
+import 'app_snackbar.dart';
 import 'app_styles.dart';
 import '../../core/constants.dart';
+import '../../engine/models/skill_policy.dart';
 import '../../providers/gateway_provider.dart';
+
+/// Callback for the per-skill HITL / System-1 toggles. Omitted parameters keep
+/// the current state; `true` disables the respective check for this skill.
+typedef SkillPolicyChanged = Future<void> Function(
+  String slug, {
+  bool? hitlExempt,
+  bool? system1Exempt,
+});
 
 class SkillsSelector extends ConsumerWidget {
   const SkillsSelector({
@@ -16,6 +26,7 @@ class SkillsSelector extends ConsumerWidget {
     this.isManagement = false,
     this.onDelete,
     this.onTap,
+    this.onPolicyChanged,
   });
 
   final String? title;
@@ -25,6 +36,7 @@ class SkillsSelector extends ConsumerWidget {
   final bool isManagement;
   final Function(String slug)? onDelete;
   final Function(String slug)? onTap;
+  final SkillPolicyChanged? onPolicyChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -59,6 +71,11 @@ class SkillsSelector extends ConsumerWidget {
                   name: (skill['name'] as String?) ?? slug,
                   description: (skill['description'] as String?) ?? '',
                   emoji: skill['emoji'] as String?,
+                  category: (skill['category'] as String?) ?? 'general',
+                  securityLevel:
+                      (skill['securityLevel'] as String?) ?? 'standard',
+                  hitlExempt: skill['hitlExempt'] as bool? ?? false,
+                  system1Exempt: skill['system1Exempt'] as bool? ?? false,
                   isEnabled: isEnabled,
                   isEditing: isEditing,
                   isManagement: isManagement,
@@ -74,6 +91,7 @@ class SkillsSelector extends ConsumerWidget {
                   },
                   onDelete: onDelete != null ? () => onDelete!(slug) : null,
                   onTap: onTap != null ? () => onTap!(slug) : null,
+                  onPolicyChanged: onPolicyChanged,
                 );
               }).toList(),
             );
@@ -95,43 +113,174 @@ class SkillsSelector extends ConsumerWidget {
   }
 }
 
-class _SkillItem extends StatelessWidget {
+class _SkillItem extends StatefulWidget {
   const _SkillItem({
     required this.slug,
     required this.name,
     required this.description,
     this.emoji,
+    required this.category,
+    required this.securityLevel,
+    required this.hitlExempt,
+    required this.system1Exempt,
     required this.isEnabled,
-
     required this.isEditing,
     this.isManagement = false,
     required this.onChanged,
     this.onDelete,
     this.onTap,
+    this.onPolicyChanged,
   });
 
   final String slug;
   final String name;
   final String description;
   final String? emoji;
+  final String category;
+  final String securityLevel;
+  final bool hitlExempt;
+  final bool system1Exempt;
   final bool isEnabled;
-
   final bool isEditing;
   final bool isManagement;
   final ValueChanged<bool?> onChanged;
   final VoidCallback? onDelete;
   final VoidCallback? onTap;
+  final SkillPolicyChanged? onPolicyChanged;
+
+  @override
+  State<_SkillItem> createState() => _SkillItemState();
+}
+
+class _SkillItemState extends State<_SkillItem> {
+  late bool _hitlExempt = widget.hitlExempt;
+  late bool _system1Exempt = widget.system1Exempt;
+
+  bool get _policyLocked => SkillPolicy.isGovernanceLocked(
+        category: widget.category,
+        securityLevel: widget.securityLevel,
+      );
+
+  bool get _showPolicyToggles =>
+      widget.isManagement && widget.onPolicyChanged != null;
+
+  @override
+  void didUpdateWidget(covariant _SkillItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hitlExempt != widget.hitlExempt) {
+      _hitlExempt = widget.hitlExempt;
+    }
+    if (oldWidget.system1Exempt != widget.system1Exempt) {
+      _system1Exempt = widget.system1Exempt;
+    }
+  }
+
+  Future<void> _applyPolicy({bool? hitlExempt, bool? system1Exempt}) async {
+    final previousHitl = _hitlExempt;
+    final previousSystem1 = _system1Exempt;
+    setState(() {
+      if (hitlExempt != null) _hitlExempt = hitlExempt;
+      if (system1Exempt != null) _system1Exempt = system1Exempt;
+    });
+    try {
+      await widget.onPolicyChanged!(
+        widget.slug,
+        hitlExempt: hitlExempt,
+        system1Exempt: system1Exempt,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _hitlExempt = previousHitl;
+        _system1Exempt = previousSystem1;
+      });
+      AppSnackBar.showError(
+        context,
+        'settings.skills.policy_save_failed'.tr(namedArgs: {'error': '$e'}),
+      );
+    }
+  }
+
+  Widget _policyToggle({
+    required Key key,
+    required String label,
+    required String tooltip,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: AppConstants.fontSizeLabelTiny,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.5,
+              color: value ? AppColors.textDim : AppColors.warning,
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 42,
+            height: 24,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: AppSwitch(key: key, value: value, onChanged: onChanged),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPolicyRow() {
+    final lockedHint = 'settings.skills.policy_locked_hint'.tr();
+    return Wrap(
+      spacing: 18,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _policyToggle(
+          key: Key('skill-hitl-toggle-${widget.slug}'),
+          label: 'settings.skills.hitl_toggle'.tr(),
+          tooltip: _policyLocked
+              ? lockedHint
+              : 'settings.skills.hitl_toggle_hint'.tr(),
+          value: _policyLocked ? true : !_hitlExempt,
+          onChanged: _policyLocked
+              ? null
+              : (enabled) => _applyPolicy(hitlExempt: !enabled),
+        ),
+        _policyToggle(
+          key: Key('skill-system1-toggle-${widget.slug}'),
+          label: 'settings.skills.system1_toggle'.tr(),
+          tooltip: _policyLocked
+              ? lockedHint
+              : 'settings.skills.system1_toggle_hint'.tr(),
+          value: _policyLocked ? true : !_system1Exempt,
+          onChanged: _policyLocked
+              ? null
+              : (enabled) => _applyPolicy(system1Exempt: !enabled),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final bool canToggle = isEditing;
+    final bool canToggle = widget.isEditing;
 
     return AppSelectableCard(
-      isSelected: isEnabled,
-      onTap: isManagement ? onTap : (canToggle ? () => onChanged(!isEnabled) : null),
-      leading: (emoji != null && emoji!.isNotEmpty)
+      isSelected: widget.isEnabled,
+      onTap: widget.isManagement
+          ? widget.onTap
+          : (canToggle ? () => widget.onChanged(!widget.isEnabled) : null),
+      leading: (widget.emoji != null && widget.emoji!.isNotEmpty)
           ? Text(
-              emoji!,
+              widget.emoji!,
               style: const TextStyle(
                 fontSize: 24,
                 fontFamilyFallback: [
@@ -151,26 +300,34 @@ class _SkillItem extends StatelessWidget {
       title: Row(
         children: [
           Text(
-            name,
+            widget.name,
             style: const TextStyle(
               fontWeight: FontWeight.bold,
               color: AppColors.textMain,
               fontSize: AppConstants.fontSizeBody,
             ),
           ),
-
         ],
       ),
-      subtitle: Text(
-        description,
-        style: const TextStyle(
-          fontSize: AppConstants.fontSizeSmall,
-          color: AppColors.textDim,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.description,
+            style: const TextStyle(
+              fontSize: AppConstants.fontSizeSmall,
+              color: AppColors.textDim,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (_showPolicyToggles) ...[
+            const SizedBox(height: 8),
+            _buildPolicyRow(),
+          ],
+        ],
       ),
-      trailing: isManagement
+      trailing: widget.isManagement
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -187,7 +344,7 @@ class _SkillItem extends StatelessWidget {
                       return AppColors.white;
                     }),
                   ),
-                  onPressed: onTap,
+                  onPressed: widget.onTap,
                   tooltip: 'common.edit'.tr(),
                 ),
                 const SizedBox(width: 4),
@@ -204,16 +361,16 @@ class _SkillItem extends StatelessWidget {
                       return AppColors.white;
                     }),
                   ),
-                  onPressed: onDelete,
+                  onPressed: widget.onDelete,
                   tooltip: 'common.delete'.tr(),
                 ),
               ],
             )
           : Checkbox(
-              value: isEnabled,
+              value: widget.isEnabled,
               activeColor: AppColors.primary,
               checkColor: AppColors.black,
-              onChanged: canToggle ? onChanged : null,
+              onChanged: canToggle ? widget.onChanged : null,
             ),
     );
   }

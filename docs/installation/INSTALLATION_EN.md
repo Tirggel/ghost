@@ -15,15 +15,22 @@ flutter pub get
 ```
 
 ### 2. Prerequisites
-- **Dart SDK `^3.8.0` & Flutter SDK** ([Flutter Install](https://docs.flutter.dev/get-started/install))
-- **Python 3.10+** (Required for System-1 Decision Middleware and channel STT/TTS scripts):
+- **Dart SDK `^3.14.0` & Flutter SDK `3.50.1`** ([Flutter Install](https://docs.flutter.dev/get-started/install)). Flutter 3.50.1 bundles Dart 3.14.0; older Flutter releases are rejected by `pubspec.yaml`.
+- **Python 3.10–3.13** (Required for System-1 Decision Middleware and channel STT/TTS scripts; no `onnxruntime` wheels exist for Python 3.14+):
   ```bash
   pip install -r docs/installation/requirements.txt
   ```
-- **ObjectBox Native Library (`v5.3.2`)**: Required for RAG Memory and the Native Ontology Knowledge Graph.
+- **ObjectBox Native Library (`6.0.0-rc`)**: Required for RAG Memory and the Native Ontology Knowledge Graph. It must match the Dart packages `objectbox` / `objectbox_flutter_libs` 6.0.0-rc.1.
   - **Linux:** `bash docs/installation/scripts/install_linux.sh`
   - **macOS:** `bash docs/installation/scripts/install_mac.sh`
   - **Windows:** `powershell -ExecutionPolicy Bypass -File docs/installation/scripts/install.ps1`
+- **Desktop build toolchains** (only needed when building from source):
+  - **Linux:** Clang, CMake, Ninja, `pkg-config`, `libgtk-3-dev`, `liblzma-dev`, `libstdc++-12-dev`, `libsecret-1-dev`, `libjsoncpp-dev`, `libasound2-dev`
+  - **macOS:** Xcode with the macOS 11.0+ SDK
+  - **Windows:** Visual Studio 2022 with the Desktop development with C++ workload
+
+> [!IMPORTANT]
+> Upgrading from `v0.4.0` moves Ghost from ObjectBox 5.x to 6.0.0-rc. Create a **system backup** under **Settings → Reset → Backup** before upgrading. The ObjectBox data model itself (`modelVersion` 5) is unchanged.
 
 ### 3. Run Ghost
 The easiest way to run Ghost is to start the integrated application. The **Integrated Engine** (gateway, agent loop, ObjectBox stores, Kanban orchestrator, and Automations scheduler) starts automatically within the app:
@@ -40,7 +47,7 @@ On first launch, the interactive **Setup Wizard** guides you through configurati
 
 ## 🧠 Memory, RAG & Ontology Setup
 
-Ghost uses **ObjectBox (`5.3.2`)** locally for both semantic RAG (`objectbox_rag`) and the structured Ontology Knowledge Graph (`objectbox_ontology`).
+Ghost uses **ObjectBox (`6.0.0-rc`)** locally for both semantic RAG (`objectbox_rag`) and the structured Ontology Knowledge Graph (`objectbox_ontology`). The Flutter plugins download the matching native library automatically during `flutter build`.
 
 1. **Native Libraries**: Ensure the ObjectBox C library is installed for your OS (see Step 2 above).
 2. **RAG & Local Embedding Requirement**: Under **Settings → Toolbox → Memory**, select an embedding provider/model and click Test & Enable. To protect local privacy, **Workspace RAG** (automatically indexing `.txt`, `.md`, `.json`, and `.pdf` files placed inside `<workspace>/rag/`, isolated per registered project `workspacePath`) requires a local embedding provider such as **Ollama** or **LM Studio**.
@@ -48,14 +55,31 @@ Ghost uses **ObjectBox (`5.3.2`)** locally for both semantic RAG (`objectbox_rag
 
 ---
 
+## 🧑‍💻 Local Coding Models (Optional)
+
+The coding subsystem is enabled by default but stays dormant until a local endpoint answers. The seeded defaults target Ollama:
+
+```bash
+ollama serve
+ollama pull qwen2.5-coder:1.5b-base
+ollama pull qwen2.5-coder:3b
+```
+
+For llama.cpp, start `llama-server --host 127.0.0.1 --port 8080 --ctx-size 16384` and configure an endpoint with provider type `llama_cpp` and base URL `http://localhost:8080/v1`.
+
+Open **Settings → Toolbox → Coding & MCP** to verify endpoints, edit models/context/schema mode, manage lazy MCP servers, and set verification limits. Disable the whole subsystem there if you only use online providers. See the **[Coding System Guide](../CODING_SYSTEM_EN.md)** for routing, MCP security, patch verification, and all RPC methods.
+
+---
+
 ## 🛡️ System-1 Decision Middleware Setup (Optional)
 
-Ghost includes a local non-autoregressive decision middleware powered by ModernBERT INT8 ONNX:
+Ghost includes a local non-autoregressive decision middleware powered by ModernBERT INT8 ONNX. Use **Python 3.10–3.13** (no `onnxruntime` wheels for 3.14+):
 1. **Python Dependencies**:
    ```bash
-   pip install -r docs/installation/requirements.txt
+   python3.11 -m venv scripts/.venv        # or: uv venv --python 3.11 scripts/.venv
+   scripts/.venv/bin/python -m pip install -r docs/installation/requirements.txt
    ```
-   *(Installs `onnxruntime`, `transformers`, and `numpy`, along with `faster-whisper`, `piper-tts`, and `pathvalidate`.)*
+   `System1Service.resolvePythonExecutable()` prefers `scripts/.venv/bin/python`, so a virtualenv is all it takes to enable System-1.
 2. **Model File**: Ensure `ghost_system1_int8.onnx` is placed at `scripts/models/ghost_system1_int8.onnx`.
 3. **Activation**: Open **Settings → Security** and toggle **System-1 Decision Middleware**.
 
@@ -93,7 +117,7 @@ To compile a standalone release bundle for your current OS (including bundled na
 
 ### Multi-Platform CI/CD via GitHub Actions
 Because Flutter Desktop requires native platform toolchains (MSVC on Windows, Xcode on macOS, Clang/GTK3 on Linux), Ghost includes an automated workflow in [`.github/workflows/build-releases.yml`](../../.github/workflows/build-releases.yml):
-- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.4.0 && git push origin v0.4.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
+- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.5.0 && git push origin v0.5.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
 - **Manual Trigger**: Run the workflow anytime under the **Actions** tab on GitHub via **Run workflow**.
 
 ---
@@ -120,6 +144,7 @@ Open **Settings → Reset** inside the Ghost app to create selective encrypted Z
 ---
 
 ## 📚 Specialized Guides
+- **[Coding System Guide](../CODING_SYSTEM_EN.md)**: Local coding models, ontology routing, MCP servers, verified patches, and the Coding & MCP settings tab.
 - **[Ontology & Knowledge Graph Guide](../ONTOLOGY_EN.md)**: T-Box/A-Box architecture, Interactive Graph Explorer, SFT JSONL export/import, and Memory-Poisoning protection.
 - **[Automations & Scheduled Workflows](../AUTOMATIONS_EN.md)**: Human-friendly cron schedules, `+ Create with Prompt`, `manage_automations` tool, and run transcripts.
 - **[Kanban & Task Orchestration](../KANBAN_ORCHESTRATION.md)**: Multi-agent workflows, ontology routing, `/goal`, `/plan`, `/boost`, `/grill-me`, `/swarm`, `/teamwork`, `/review`, `/fix`, `/think`, `/browser`, `/agents`, and `ghost_delegate_task`.

@@ -300,6 +300,11 @@ class OntologyDatasetExportOptionsDto {
     'GEHOERT_ZU_DOMAIN',
     'BENOETIGT_SKILL',
     'ERFORDERT_HITL',
+    // Coding infrastructure (GEMINI.md §10)
+    'NUTZT_ENDPUNKT',
+    'UNTERSTUETZT_SPRACHE',
+    'BIETET_FAEHIGKEIT',
+    'NUTZT_MCP',
   };
 
   final bool includePersonalFacts;

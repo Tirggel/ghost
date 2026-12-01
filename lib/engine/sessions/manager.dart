@@ -71,7 +71,11 @@ class SessionManager {
     return approved;
   }
 
-  Session _hydrateSessionFromTranscript({
+  /// Builds the session metadata from a stored transcript.
+  ///
+  /// Exposed for tests; the provider/model pin is only taken from the
+  /// explicit `session_config_update` marker.
+  Session hydrateSessionFromTranscript({
     required String id,
     required List<Message> messages,
     required String channelType,
@@ -86,6 +90,7 @@ class SessionManager {
     String? sessionAgentName;
     String? sessionTitle;
     bool isTitleManual = false;
+    bool modelExplicit = false;
 
     for (final m in messages) {
       if (m.metadata.containsKey('agentId')) {
@@ -94,11 +99,16 @@ class SessionManager {
       if (m.metadata.containsKey('agentName')) {
         sessionAgentName = m.metadata['agentName'] as String?;
       }
-      if (m.metadata.containsKey('model')) {
-        sessionModel = m.metadata['model'] as String?;
-      }
-      if (m.metadata.containsKey('provider')) {
+      // Provider/model metadata is also written on user and assistant messages
+      // (display of what was used). Only the explicit config-update marker may
+      // pin the session, otherwise a single turn would freeze the provider.
+      if (m.content == 'session_config_update') {
+        final rawModel = m.metadata['model'] as String?;
+        // "auto" is the marker used by `agent.setSessionModel` to clear a pin.
+        sessionModel =
+            (rawModel == null || rawModel == 'auto') ? null : rawModel;
         sessionProvider = m.metadata['provider'] as String?;
+        modelExplicit = m.metadata['modelExplicit'] == true;
       }
       if (m.metadata.containsKey('workspaceId')) {
         sessionWorkspaceId = m.metadata['workspaceId'] as String?;
@@ -136,6 +146,7 @@ class SessionManager {
       workspaceName: sessionWorkspaceName,
       title: sessionTitle,
       isTitleManual: isTitleManual,
+      modelExplicit: modelExplicit,
       approvedHitlSkills: approvedHitlSkills,
       type: groupId != null ? SessionType.group : SessionType.main,
       history: messages,
@@ -158,7 +169,7 @@ class SessionManager {
           final peerId = meta['senderId'] as String? ?? 'unknown';
           final groupId = meta['groupId'] as String?;
 
-          final session = _hydrateSessionFromTranscript(
+          final session = hydrateSessionFromTranscript(
             id: id,
             messages: messages,
             channelType: channelType,
@@ -233,7 +244,7 @@ class SessionManager {
             meta['senderId'] == peerId &&
             (groupId == null || meta['groupId'] == groupId)) {
           // Restore existing session
-          final restored = _hydrateSessionFromTranscript(
+          final restored = hydrateSessionFromTranscript(
             id: existingId,
             messages: transcript,
             channelType: channelType,

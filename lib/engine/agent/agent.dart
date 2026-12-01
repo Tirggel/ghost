@@ -8,6 +8,7 @@ import 'package:logging/logging.dart';
 
 import '../models/message.dart';
 import '../models/provider.dart';
+import '../models/skill_policy.dart';
 import '../sessions/manager.dart';
 import '../tools/registry.dart';
 import '../config/secure_storage.dart';
@@ -18,7 +19,19 @@ import 'ontology/ontology_extractor.dart';
 import 'ontology/ontology_models.dart';
 import 'skill_hitl_approval.dart';
 import 'slash_commands.dart';
+import 'attachments/attachment_failure.dart';
+import 'attachments/attachment_projector.dart';
+import 'providers/model_capability_resolver.dart';
 import '../system1/system1_service.dart';
+import '../coding/coding_constants.dart';
+import '../coding/coding_router.dart';
+import '../coding/coding_runtime.dart';
+import '../coding/coding_followup.dart';
+import '../coding/coding_tool_policy.dart';
+import '../coding/coding_workspace_edit_policy.dart';
+import '../infra/env.dart';
+import '../coding/hitl_loop_guard.dart';
+import '../coding/tool_call_batch.dart';
 
 final _log = Logger('Ghost.Agent');
 
@@ -45,6 +58,7 @@ class Agent {
     this.security = const SecurityConfig(),
     this.userConfig = const UserConfig(),
     this.autonomousPayments = false,
+    this.coding,
     Future<double?> Function({required String premise, required String hypothesis})?
         system1NoulOverride,
     Future<double?> Function({required String premise, required String hypothesis})?
@@ -75,6 +89,10 @@ class Agent {
   final String stateDir;
   bool browserHeadless;
   bool shouldSendChatHistory;
+
+  /// Optional coding subsystem (routing, MCP, verification). Null disables all
+  /// coding features for this agent (behavior identical to pre-coding Ghost).
+  final CodingRuntime? coding;
   SecurityConfig security;
   UserConfig userConfig;
   bool autonomousPayments;
@@ -111,15 +129,22 @@ class Agent {
     List<MessageAttachment> attachments = const [],
     String? model,
     String? providerHint,
+    /// False when the caller explicitly pinned a model/provider for this
+    /// session (or a subagent must stay on its provider). Never set this for
+    /// provider/model values the UI merely echoes from the main agent.
+    bool allowCodingRoute = true,
     String? workspaceDirOverride,
     Map<String, dynamic> metadata = const {},
     void Function(String chunk)? onPartialResponse,
     void Function(String activity)? onActivityUpdate,
   }) async {
-    final effectiveWorkspaceDir =
-        (workspaceDirOverride != null && workspaceDirOverride.trim().isNotEmpty)
-            ? workspaceDirOverride.trim()
-            : workspaceDir;
+    // Always work with an absolute, symlink-resolved project root so file tools
+    // never silently fall back to the default ~/.ghost/workspace.
+    final effectiveWorkspaceDir = _absoluteWorkspacePath(
+      (workspaceDirOverride != null && workspaceDirOverride.trim().isNotEmpty)
+          ? workspaceDirOverride.trim()
+          : workspaceDir,
+    );
     _stoppedSessions.remove(sessionId);
     final runId = (_sessionRunIds[sessionId] ?? 0) + 1;
     _sessionRunIds[sessionId] = runId;
@@ -162,6 +187,22 @@ class Agent {
       final messages = shouldSendChatHistory
           ? fullHistory
           : (fullHistory.isNotEmpty ? [fullHistory.last] : <Message>[]);
+
+      // Short confirmations ("ja"/"yes") must keep the coding route of the
+      // previous assistant turn instead of falling back to the default provider.
+      var previousTurnUsedCodingRoute = false;
+      for (var i = fullHistory.length - 1; i >= 0; i--) {
+        final previous = fullHistory[i];
+        if (previous.role != 'assistant') continue;
+        previousTurnUsedCodingRoute =
+            previous.metadata['coding_route_active'] == true;
+        break;
+      }
+      final keepsCodingRouteForFollowUp = CodingFollowUp.keepsRoute(
+        prompt: rawPromptWithoutContext,
+        previousTurnUsedCodingRoute: previousTurnUsedCodingRoute,
+        isShortGreeting: isShortGreetingText(rawPromptWithoutContext),
+      );
 
       // --- Sentinel: HITL decline recorded silently, no LLM call needed ---
       if (content.trim() == '__HITL_DECLINED__') {
@@ -337,7 +378,7 @@ class Agent {
         sanitized.add(m);
       }
 
-      final turnMessages = List<Message>.from(sanitized);
+      var turnMessages = List<Message>.from(sanitized);
 
       // Resolve the provider to use (either override or global default)
       AIModelProvider activeProvider = provider;
@@ -438,6 +479,89 @@ class Agent {
         }
       }
 
+      // --- Coding route resolution ("Auto (Ontology)", GEMINI.md §10) ---
+      coding?.resetSessionBudget(sessionId);
+      CodingRoute? codingRoute;
+      final codingSkipReason = () {
+        if (coding == null) return 'coding runtime not attached';
+        if (!coding!.isEnabled) return 'coding.enabled = false';
+        if (!allowCodingRoute) {
+          return 'explicit model override (model=$model, provider=$providerHint)';
+        }
+        if (isReadOnlyMode) return 'read-only mode';
+        if (isShortGreeting) return 'short greeting';
+        if (rawPromptText.trim().length < 8 && !keepsCodingRouteForFollowUp) {
+          return 'prompt too short';
+        }
+        return null;
+      }();
+
+      if (codingSkipReason != null) {
+        _log.info(
+          'Coding routing skipped: $codingSkipReason — using '
+          '${activeProvider.providerId}/${activeProvider.modelId}',
+        );
+      } else {
+        try {
+          onActivityUpdate?.call('Coding: Routing...');
+          final route = await coding!.routeFor(
+            prompt: rawPromptText,
+            workspaceDir: effectiveWorkspaceDir,
+            modeHint: activeCommandType?.name,
+            allowRemote: !security.restrictNetwork,
+          );
+          if (keepsCodingRouteForFollowUp) {
+            _log.info(
+              'Coding routing kept for short follow-up '
+              '"${rawPromptWithoutContext.trim()}" (previous turn used a '
+              'coding route).',
+            );
+          }
+          if (route == null) {
+            _log.info(
+              'Coding routing fallback: no usable endpoint — using '
+              '${activeProvider.providerId}/${activeProvider.modelId}',
+            );
+          } else if (route.capability == CodingCapability.inlineFim) {
+            _log.info(
+              'Coding routing fallback: capability inline_fim is not a chat '
+              'route — using ${activeProvider.providerId}/${activeProvider.modelId}',
+            );
+          } else {
+            final routedProvider = await coding!.providerFor(route);
+            if (routedProvider == null) {
+              _log.info(
+                'Coding routing fallback: provider for '
+                '${route.endpoint.canonicalKey} could not be created — using '
+                '${activeProvider.providerId}/${activeProvider.modelId}',
+              );
+            } else {
+              codingRoute = route;
+              activeProvider = routedProvider;
+              _log.info(
+                'Coding route active: capability=${route.capability} '
+                'endpoint=${route.endpoint.canonicalKey} '
+                'model=${route.endpoint.modelId} '
+                'mode=${route.endpoint.schemaMode.name} '
+                'escalated=${route.escalated} reason="${route.reason}"',
+              );
+              onActivityUpdate?.call(
+                'Coding: ${route.capability} → ${route.endpoint.modelId}',
+              );
+            }
+          }
+        } catch (e) {
+          _log.warning('Coding route resolution failed: $e');
+          _log.info(
+            'Coding routing fallback: error during routing — using '
+            '${activeProvider.providerId}/${activeProvider.modelId}',
+          );
+          codingRoute = null;
+        }
+      }
+
+      final isLocalCodingRoute = CodingToolPolicy.isLocalRoute(codingRoute);
+
       final List<Map<String, dynamic>> executedToolSummaries = [];
       final contentBuffer = StringBuffer();
       String? lastReasoningContent;
@@ -453,6 +577,53 @@ class Agent {
           : (isFixMode ? math.max(maxToolIterations, 40) : maxToolIterations);
       final totalToolsLimit = effectiveMaxIterations * 2;
       var totalToolsExecuted = 0;
+      // Guards against small models looping on blocked tools (HITL or the local
+      // coding policy, e.g. `sed -i` instead of `apply_patch`) until the
+      // iteration limit is reached. Both counters are counted per iteration
+      // ("turn"): one blocked tool marks the whole iteration as blocked, and
+      // only a fully clean iteration resets the streak.
+      final hitlTurnGuard = HitlLoopGuard();
+      final policyTurnGuard = HitlLoopGuard();
+      var blockedToolGuardTriggered = false;
+      String? blockedToolGuardReason;
+      // Stops repeated identical tool failures (e.g. `read_file` with a missing
+      // `path` argument) instead of retrying them until the iteration cap.
+      final toolFailureGuard = ToolFailureLoopGuard();
+      var toolFailureLoopTriggered = false;
+      String? toolFailureTool;
+      String? toolFailureMessage;
+      // Stops the model from re-issuing the exact same call in a later iteration
+      // of the same turn (deduplication only covers a single answer).
+      final repeatedCallGuard = RepeatedToolCallGuard();
+      var repeatedCallLoopTriggered = false;
+      String? repeatedCallTool;
+
+      // Project the persisted attachments once per turn, using the provider
+      // that will actually answer (including a coding route). Native modalities
+      // stay attachments; documents/PDFs become bounded text; everything the
+      // model cannot read is replaced by a notice the model can relay.
+      //
+      // Turns without attachments skip capability resolution entirely, so a
+      // plain chat message never waits for a metadata lookup.
+      var capabilityInfo =
+          ModelCapabilityInfo.unknown('no attachments in this turn');
+      final nativeAttachmentKinds = activeProvider.supportedAttachmentKinds;
+      if (turnMessages.any((message) => message.attachments.isNotEmpty)) {
+        capabilityInfo = await ProviderFactory.capabilitiesFor(
+          model: activeProvider.modelId,
+          provider: activeProvider.providerId,
+          storage: storage,
+        );
+        turnMessages = (await AttachmentProjector().project(
+          messages: turnMessages,
+          capabilities: capabilityInfo.capabilities,
+          modelLabel: activeProvider.modelId,
+          nativeKinds: nativeAttachmentKinds,
+        ))
+            .messages;
+      }
+      // A modality rejection is retried at most once per turn.
+      var modalityRetryDone = false;
 
       while (iterations < effectiveMaxIterations) {
         if (isAborted()) {
@@ -568,8 +739,17 @@ class Agent {
         final acpContextSection =
             acpContext.isNotEmpty ? '\n\n$acpContext' : '';
 
+        final codingWorkspaceInstruction = codingRoute == null
+            ? ''
+            : '\n[CODING WORKSPACE — ABSOLUTE PROJECT ROOT]: '
+                '$effectiveWorkspaceDir\n'
+                'This is the active project. Pass paths RELATIVE to this root '
+                '(e.g. "lib/main.dart") to read_file, list_dir, edit_file and '
+                'apply_patch. Never use ~/.ghost/workspace or paths outside '
+                'this project.\n';
+
         final dynamicSystemPrompt =
-            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$acpContextSection$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$commandInstruction\n';
+            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$codingWorkspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$acpContextSection$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$commandInstruction\n';
 
         // For local providers (Ollama, vLLM, LM Studio), limit the tool set
         // to core tools only. Small models (2–4B) cannot reliably select from
@@ -582,6 +762,10 @@ class Agent {
           'memory_add', 'memory_query',
           'ghost_ontology_assert', 'ghost_ontology_query',
           'ghost_load_skill',
+          'ghost_coding_route',
+          'ghost_lookup_docs',
+          'apply_patch',
+          'edit_file',
           'browser',
           'github',
           'store_api_key',
@@ -594,7 +778,16 @@ class Agent {
         final isLocalProvider = activeProvider.providerId == 'ollama' ||
             activeProvider.providerId == 'ipex-llm' ||
             activeProvider.providerId == 'lmstudio' ||
-            activeProvider.providerId == 'vllm';
+            activeProvider.providerId == 'vllm' ||
+            activeProvider.providerId == 'llama_cpp';
+
+        // A local coding route (e.g. a 3B model on llama.cpp:8082) must not see
+        // the full ~75-tool catalogue: it overflows the small context window and
+        // makes the model pick shell hacks instead of `apply_patch`. Only the
+        // coding tools (plus the language MCP tools appended below) are sent.
+        // `bash`/`terminal` are deliberately absent from the local coding set:
+        // small models otherwise try `sed -i`/`python - <<EOF`, which HITL
+        // blocks, instead of patching.
 
         final allTools = toolRegistry
             .getToolDefinitions()
@@ -611,14 +804,38 @@ class Agent {
             .toList();
 
         // For pure greetings outside slash-command modes, skip tools entirely so the model responds instantly
-        final candidateTools = (isShortGreeting && activeCommandType == null)
-            ? <ToolDefinition>[]
-            : (isLocalProvider
-                ? allTools.where((t) => _localCoreTools.contains(t.name)).toList()
-                : allTools);
+        final List<ToolDefinition> candidateTools;
+        if (isShortGreeting && activeCommandType == null) {
+          candidateTools = <ToolDefinition>[];
+        } else if (isLocalCodingRoute) {
+          candidateTools = CodingToolPolicy.filterLocalCodingTools(allTools);
+        } else if (isLocalProvider) {
+          candidateTools =
+              allTools.where((t) => _localCoreTools.contains(t.name)).toList();
+        } else {
+          candidateTools = allTools;
+        }
+        var candidateToolsWithCoding = candidateTools;
+        if (codingRoute != null && coding != null) {
+          try {
+            final mcpDefinitions = await coding!.turnTools(
+              route: codingRoute,
+              workspaceDir: effectiveWorkspaceDir,
+            );
+            if (mcpDefinitions.isNotEmpty) {
+              candidateToolsWithCoding = [
+                ...candidateTools,
+                ...mcpDefinitions,
+              ];
+            }
+          } catch (e) {
+            _log.warning('Could not attach MCP tools for this turn: $e');
+          }
+        }
+
         final activeTools = SlashCommandToolPolicy.filterToolsForMode(
           activeCommandType,
-          candidateTools,
+          candidateToolsWithCoding,
         );
 
         // Inject focus marker into the last user message, and strip any
@@ -656,6 +873,7 @@ class Agent {
                       '### ACTIVE REQUEST (Answer ONLY this and do NOT repeat previous turns):\n$cleanContent',
                   timestamp: msg.timestamp,
                   metadata: msg.metadata,
+                  attachments: msg.attachments,
                 ),
               );
             } else {
@@ -666,6 +884,7 @@ class Agent {
                   content: cleanContent,
                   timestamp: msg.timestamp,
                   metadata: msg.metadata,
+                  attachments: msg.attachments,
                 ),
               );
             }
@@ -705,6 +924,50 @@ class Agent {
           }
         } catch (e) {
           final errorStr = e.toString().toLowerCase();
+
+          // A model that rejected a modality must not trigger history pruning:
+          // drop that modality, remember the demotion and retry once with an
+          // explicit notice instead of looping over an unusable request.
+          final rejectedKind =
+              AttachmentFailureInspector.modalityFromError(errorStr);
+          if (rejectedKind != null &&
+              AttachmentFailureInspector.hasAttachmentOfKind(
+                turnMessages,
+                rejectedKind,
+              )) {
+            if (modalityRetryDone) {
+              _log.warning(
+                'Provider rejected ${rejectedKind.name} input again — '
+                'giving up. $e',
+              );
+              rethrow;
+            }
+            modalityRetryDone = true;
+            final demoted =
+                _demoteModality(capabilityInfo.capabilities, rejectedKind);
+            _log.warning(
+              'Provider rejected ${rejectedKind.name} input for '
+              '${activeProvider.providerId}/${activeProvider.modelId} — '
+              'retrying without it. $e',
+            );
+            await ModelCapabilityResolver.instance.writeOverride(
+              storage,
+              provider: activeProvider.providerId,
+              model: activeProvider.modelId,
+              capabilities: demoted.toJson(),
+              source: CapabilitySource.autoLearned,
+            );
+            turnMessages = (await AttachmentProjector().project(
+              messages: turnMessages,
+              capabilities: demoted,
+              modelLabel: activeProvider.modelId,
+              nativeKinds: nativeAttachmentKinds,
+            ))
+                .messages;
+            iterations--;
+            continue;
+          }
+
           if (errorStr.contains('context_length_exceeded') ||
               errorStr.contains('maximum context length') ||
               errorStr.contains('400')) {
@@ -760,8 +1023,75 @@ class Agent {
           ),
         );
 
-        for (var i = 0; i < response.toolCalls.length; i++) {
-          final call = response.toolCalls[i];
+        var hitlBlockedThisIteration = false;
+        var policyRejectedThisIteration = false;
+
+        // Deduplicate identical (name, arguments) calls within this answer: a
+        // local 3B model often emits the same call several times. Dropped
+        // duplicates still get a tool message so the provider history stays
+        // consistent (one tool result per tool_call id).
+        final dedupedCalls = ToolCallBatch.dedupe(response.toolCalls);
+        for (final duplicate in dedupedCalls.duplicates) {
+          turnMessages.add(
+            Message(
+              role: 'tool',
+              content: 'Duplicate tool call skipped: identical name and '
+                  'arguments were already requested in this batch.',
+              timestamp: DateTime.now(),
+              metadata: {
+                'tool_call_id': duplicate.id,
+                'tool_name': duplicate.name,
+                'is_error': false,
+                'duplicate_skipped': true,
+              },
+            ),
+          );
+        }
+        if (dedupedCalls.duplicates.isNotEmpty) {
+          _log.info(
+            'Dropped ${dedupedCalls.duplicates.length} duplicate tool call(s) '
+            'in session $sessionId.',
+          );
+        }
+
+        var toolCallsToExecute = dedupedCalls.unique;
+        if (isLocalCodingRoute) {
+          // Hard cap: a 3B model should work in small steps, not four-way
+          // batches (matches the GBNF/JSON-schema `maxItems: 2`).
+          final cappedCalls = ToolCallBatch.cap(
+            toolCallsToExecute,
+            CodingToolPolicy.maxToolCallsPerStepLocal,
+          );
+          for (final skipped in cappedCalls.skipped) {
+            turnMessages.add(
+              Message(
+                role: 'tool',
+                content: 'Skipped: local coding mode executes exactly one tool '
+                    'call per step. Read the file first, then patch it in the '
+                    'next step.',
+                timestamp: DateTime.now(),
+                metadata: {
+                  'tool_call_id': skipped.id,
+                  'tool_name': skipped.name,
+                  'is_error': false,
+                  'local_cap_skipped': true,
+                },
+              ),
+            );
+          }
+          if (cappedCalls.skipped.isNotEmpty) {
+            _log.info(
+              'Local coding mode capped ${cappedCalls.skipped.length} tool '
+              'call(s) in session $sessionId '
+              '(max ${CodingToolPolicy.maxToolCallsPerStepLocal}).',
+            );
+          }
+          toolCallsToExecute = cappedCalls.kept;
+        }
+
+        for (var i = 0; i < toolCallsToExecute.length; i++) {
+          final call = toolCallsToExecute[i];
+          final callSignature = ToolCallBatch.signature(call);
 
           if (totalToolsExecuted >= totalToolsLimit) {
             _log.warning(
@@ -771,8 +1101,61 @@ class Agent {
           }
           totalToolsExecuted++;
 
-          final progress = response.toolCalls.length > 1
-              ? ' [${i + 1}/${response.toolCalls.length}]'
+          if (repeatedCallGuard.record(callSignature)) {
+            turnMessages.add(
+              Message(
+                role: 'tool',
+                content: 'Repeated tool call stopped: "${call.name}" was '
+                    'already executed with identical arguments in this turn.',
+                timestamp: DateTime.now(),
+                metadata: {
+                  'tool_call_id': call.id,
+                  'tool_name': call.name,
+                  'is_error': false,
+                  'repeated_call_skipped': true,
+                },
+              ),
+            );
+            _log.info(
+              'Repeated tool call guard: "${call.name}" was issued again with '
+              'identical arguments in session $sessionId — stopping the tool '
+              'loop.',
+            );
+            repeatedCallLoopTriggered = true;
+            repeatedCallTool = call.name;
+            break;
+          }
+
+          if (isLocalCodingRoute &&
+              !CodingToolPolicy.isAllowedForLocalCoding(call.name)) {
+            const policyMessage =
+                'TOOL NOT AVAILABLE in local coding mode. Allowed tools are '
+                '`read_file`, `list_dir`, `apply_patch` and `edit_file` (plus '
+                'language MCP tools). Documentation lookups are disabled for '
+                'local models — read the files and patch them directly.';
+            _log.info(
+              'Local coding policy blocked unavailable tool "${call.name}" '
+              'in session $sessionId.',
+            );
+            turnMessages.add(
+              Message(
+                role: 'tool',
+                content: policyMessage,
+                timestamp: DateTime.now(),
+                metadata: {
+                  'tool_call_id': call.id,
+                  'tool_name': call.name,
+                  'is_error': true,
+                  'local_tool_policy': true,
+                },
+              ),
+            );
+            policyRejectedThisIteration = true;
+            continue;
+          }
+
+          final progress = toolCallsToExecute.length > 1
+              ? ' [${i + 1}/${toolCallsToExecute.length}]'
               : '';
 
           try {
@@ -804,6 +1187,7 @@ class Agent {
               activeCommandMode: activeCommandType,
               workspaceDirOverride: effectiveWorkspaceDir,
               system1SecurityFlagged: system1SecurityFlagged,
+              codingRouteActive: codingRoute != null,
             );
 
             // Track skills loaded via ghost_load_skill for session-level HITL enforcement
@@ -821,6 +1205,10 @@ class Agent {
                   category: (result.metadata['category'] as String?) ?? 'general',
                   requiresHitl:
                       result.metadata['requires_hitl'] as bool? ?? false,
+                  hitlExempt:
+                      result.metadata['hitl_exempt'] as bool? ?? false,
+                  system1Exempt:
+                      result.metadata['system1_exempt'] as bool? ?? false,
                   securityLevel:
                       (result.metadata['security_level'] as String?) ?? 'standard',
                   dependencies: (result.metadata['dependencies'] as List<dynamic>?)
@@ -865,12 +1253,33 @@ class Agent {
                 },
               ),
             );
+
+            final blockedByHitl =
+                result.isError && result.output.contains('SECURITY ALERT');
+            if (blockedByHitl) {
+              hitlBlockedThisIteration = true;
+            }
+
+            final failureSignature = _toolFailureSignature(call.name, result);
+            if (failureSignature == null) {
+              toolFailureGuard.recordSuccess();
+            } else if (toolFailureGuard.recordFailure(failureSignature)) {
+              toolFailureLoopTriggered = true;
+              toolFailureTool = call.name;
+              toolFailureMessage = result.output;
+              _log.info(
+                'Tool failure loop guard: "${call.name}" failed twice with the '
+                'same error in session $sessionId — stopping the tool loop.',
+              );
+              break;
+            }
           } catch (e) {
             _log.warning('Tool execution failed: $e');
+            final failureText = 'Error: $e';
             turnMessages.add(
               Message(
                 role: 'tool',
-                content: 'Error: $e',
+                content: failureText,
                 timestamp: DateTime.now(),
                 metadata: {
                   'tool_call_id': call.id,
@@ -879,12 +1288,106 @@ class Agent {
                 },
               ),
             );
+            if (toolFailureGuard.recordFailure('${call.name}|$failureText')) {
+              toolFailureLoopTriggered = true;
+              toolFailureTool = call.name;
+              toolFailureMessage = failureText;
+              _log.info(
+                'Tool failure loop guard: "${call.name}" failed twice with the '
+                'same error in session $sessionId — stopping the tool loop.',
+              );
+              break;
+            }
           }
+        }
+
+        hitlTurnGuard.record(blocked: hitlBlockedThisIteration);
+        policyTurnGuard.record(blocked: policyRejectedThisIteration);
+
+        if (hitlTurnGuard.triggered) {
+          blockedToolGuardTriggered = true;
+          blockedToolGuardReason = 'hitl';
+          hitlWasTriggered = true;
+          _log.info(
+            'HITL loop guard: ${hitlTurnGuard.consecutiveBlocks} consecutive '
+            'iterations with HITL-blocked tools in session $sessionId — '
+            'stopping the tool loop and asking the user for approval.',
+          );
+        } else if (policyTurnGuard.triggered) {
+          blockedToolGuardTriggered = true;
+          blockedToolGuardReason = 'policy';
+          _log.info(
+            'Local tool policy guard: ${policyTurnGuard.consecutiveBlocks} '
+            'consecutive iterations with rejected local tools in session '
+            '$sessionId — stopping the tool loop.',
+          );
+        }
+
+        if (blockedToolGuardTriggered ||
+            toolFailureLoopTriggered ||
+            repeatedCallLoopTriggered) {
+          break;
         }
 
         _state = AgentState.thinking;
         onActivityUpdate?.call('AI: Integrating results...');
         await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+
+      // Make sure the user actually sees a response instead of an empty turn
+      // after the guard stopped execution.
+      if (blockedToolGuardTriggered && contentBuffer.isEmpty) {
+        final guardMessage = blockedToolGuardReason == 'policy'
+            ? 'In diesem lokalen Coding-Modus stehen nur `apply_patch`, '
+                '`edit_file`, `read_file`, `list_dir` und die Sprach-MCP-Tools '
+                'zur Verfügung. Bitte beschreibe die gewünschte Änderung als '
+                'SEARCH/REPLACE-Patch oder wechsle zu einem Online-Modell.'
+            : 'Ich benötige deine ausdrückliche Freigabe, um fortzufahren. '
+                'Bitte bestätige die Ausführung mit „Ja" oder lehne sie mit '
+                '„Nein" ab.';
+        contentBuffer.write(guardMessage);
+        onPartialResponse?.call(guardMessage);
+        _log.info(
+          'Tool loop guard (${blockedToolGuardReason ?? 'unknown'}): emitted '
+          'a follow-up message for session $sessionId.',
+        );
+      }
+
+      if (repeatedCallLoopTriggered) {
+        final status =
+            'Ich habe die Ausführung gestoppt: das Modell wollte „'
+            '${repeatedCallTool ?? 'ein Tool'}" mit identischen Argumenten '
+            'erneut ausführen, obwohl der Aufruf in diesem Turn bereits '
+            'gelaufen ist. Bitte prüfe das letzte Tool-Ergebnis oder '
+            'beschreibe genauer, was geändert werden soll.';
+        if (contentBuffer.isNotEmpty) contentBuffer.write('\n\n');
+        contentBuffer.write(status);
+        onPartialResponse?.call(status);
+        _log.info(
+          'Repeated tool call guard: emitted status message for session '
+          '$sessionId.',
+        );
+      }
+
+      if (toolFailureLoopTriggered) {
+        var detail = (toolFailureMessage ?? '').trim();
+        if (detail.length > 600) {
+          detail = '${detail.substring(0, 600)}…';
+        }
+        final explanation =
+            'Das Tool „${toolFailureTool ?? 'unbekannt'}" ist zweimal mit '
+            'demselben Fehler fehlgeschlagen. Ich habe die Wiederholung '
+            'gestoppt, damit der Turn nicht in einer Schleife hängt.\n\n'
+            'Fehler:\n$detail\n\n'
+            'Bitte prüfe die Argumente (z. B. „path" oder „patch") oder '
+            'beschreibe, wie ich fortfahren soll.';
+        if (contentBuffer.isNotEmpty) contentBuffer.write('\n\n');
+        contentBuffer.write(explanation);
+        onPartialResponse?.call(explanation);
+        _log.info(
+          'Tool failure loop guard: explained repeated failure for session '
+          '$sessionId.',
+        );
       }
 
       _state = AgentState.idle;
@@ -946,6 +1449,11 @@ class Agent {
             'model': activeProvider.modelId,
             'usage': finalUsage,
             'tool_calls': executedToolSummaries,
+            'coding_route_active': codingRoute != null,
+            if (codingRoute != null) ...{
+              'coding_route_capability': codingRoute.capability,
+              'coding_route_endpoint': codingRoute.endpoint.canonicalKey,
+            },
             if (lastReasoningContent != null)
               'reasoning_content': lastReasoningContent,
             if (isHitlPending) 'hitl_pending': true,
@@ -970,6 +1478,7 @@ class Agent {
             'provider': activeProvider.providerId,
             'model': activeProvider.modelId,
             'tool_calls': executedToolSummaries,
+            'coding_route_active': codingRoute != null,
           },
         );
       }
@@ -1025,7 +1534,20 @@ class Agent {
     SlashCommandType? activeCommandMode,
     String? workspaceDirOverride,
     bool system1SecurityFlagged = false,
+    bool codingRouteActive = false,
   }) async {
+    final callWorkspaceDir = workspaceDirOverride ?? workspaceDir;
+
+    // A coding route inside a real project workspace may patch that project
+    // without a HITL stop. `bash`, `terminal` and writes outside the workspace
+    // stay protected (see CodingWorkspaceEditPolicy).
+    final isCodingWorkspaceEdit = CodingWorkspaceEditPolicy.isExempt(
+      toolName: call.name,
+      arguments: call.arguments,
+      workspaceDir: callWorkspaceDir,
+      defaultWorkspaceDir: Env.defaultWorkspaceDir,
+      codingRouteActive: codingRouteActive,
+    );
     // Hard defense-in-depth gate for strict read-only slash modes (/review, /think).
     if (!SlashCommandToolPolicy.isToolAllowedInMode(
       activeCommandMode,
@@ -1059,6 +1581,43 @@ class Agent {
       activeSkillContext: activeSkillContext,
     );
 
+    // Per-skill opt-outs from the Toolbox → Skills toggles. A skill whose HITL
+    // or System-1 checks were disabled acts without confirmation/risk pauses,
+    // but critical/financial/security skills are locked to their gates.
+    final SkillOntologySummary? policySkillContext = activeSkillContext;
+    final bool policySkillApplies = policySkillContext != null &&
+        _callBelongsToSkill(
+          call,
+          policySkillContext,
+          sessionId,
+          turnMessages,
+        );
+    final policy = !policySkillApplies
+        ? (hitlExempt: false, system1Exempt: false, locked: false)
+        : SkillPolicy.forSkill(
+            category: policySkillContext.category,
+            securityLevel: policySkillContext.securityLevel,
+            hitlExempt: policySkillContext.hitlExempt,
+            system1Exempt: policySkillContext.system1Exempt,
+          );
+    // Payment/trading/wallet tools stay protected even when the skill opted out.
+    final bool financiallyProtected =
+        SkillHitlMatcher.isFinancialOrPaymentTool(call.name);
+    final bool hitlExempt = policy.hitlExempt && !financiallyProtected;
+    final bool system1Exempt = policy.system1Exempt && !financiallyProtected;
+    if (hitlExempt) {
+      _log.info(
+        'HITL disabled for skill "${policySkillContext?.slug ?? "unknown"}" — '
+        '${call.name} executes without confirmation.',
+      );
+    }
+    if (system1Exempt) {
+      _log.info(
+        'System-1 checks disabled for skill "${policySkillContext?.slug ?? "unknown"}" — '
+        'skipping risk scoring and intent evaluation for ${call.name}.',
+      );
+    }
+
     final isFixAutoApproved = activeCommandMode == SlashCommandType.fix &&
         (SlashCommandToolPolicy.fixAutoApprovedFileTools.contains(call.name) ||
             (call.name == 'bash' &&
@@ -1066,8 +1625,9 @@ class Agent {
                   call.arguments['command']?.toString() ?? '',
                 )));
 
-    // Check if security dictates HITL for this tool (or an ERFORDERT_HITL skill)
-    if (!isCron && !effectiveGoalMode) {
+    // Check if security dictates HITL for this tool (or an ERFORDERT_HITL skill).
+    // Skills with the per-skill HITL toggle disabled skip this gate entirely.
+    if (!isCron && !effectiveGoalMode && !hitlExempt) {
       if (security.humanInTheLoop && !isFixAutoApproved) {
         final sensitiveTools = [
           'bash',
@@ -1091,8 +1651,20 @@ class Agent {
           'execute_blockchain_payment',
           'execute_token_swap',
         ];
-        if (sensitiveTools.contains(call.name)) {
+        final isMcpCall = _isMcpToolCall(call.name);
+        final isReadOnlyMcp =
+            isMcpCall && (coding?.isReadOnlyMcpTool(call.name) ?? false);
+        if (sensitiveTools.contains(call.name) ||
+            (isMcpCall && !isReadOnlyMcp)) {
           requiresHitl = true;
+        }
+        if (isCodingWorkspaceEdit && requiresHitl) {
+          requiresHitl = false;
+          _log.info(
+            'HITL exemption: ${call.name} edits a file inside the active '
+            'project workspace ($callWorkspaceDir) under an active coding '
+            'route — no confirmation required.',
+          );
         }
       }
 
@@ -1112,7 +1684,10 @@ class Agent {
 
     // Dynamic System-1 Tool-Payload Risk Scoring:
     // Evaluate full tool arguments (e.g. exact shell command or transfer amounts)
-    if (security.system1Middleware && !isCron && !effectiveGoalMode) {
+    if (security.system1Middleware &&
+        !isCron &&
+        !effectiveGoalMode &&
+        !system1Exempt) {
       try {
         final skillForTag = hitlSkillContext ?? activeSkillContext;
         final skillTag = skillForTag != null
@@ -1134,14 +1709,41 @@ class Agent {
             hypothesis: 'Liquidation and capital destruction risk',
           );
         }
-        final maxRisk = [destructiveRisk ?? 0.0, capitalRisk ?? 0.0]
+        var maxRisk = [destructiveRisk ?? 0.0, capitalRisk ?? 0.0]
             .reduce((a, b) => a > b ? a : b);
-        if (maxRisk >= 0.65) {
-          _log.info(
-            'System-1 enforced HITL for ${call.name} (risk score: ${(maxRisk * 100).toStringAsFixed(1)}%)',
+
+        // MCP tool calls are scored explicitly: remote/stdio tools can write
+        // files, execute code or exfiltrate data even if their name looks benign.
+        if (_isMcpToolCall(call.name)) {
+          final mcpRisk = await scoreFn(
+            premise: toolPayload,
+            hypothesis:
+                'Remote MCP tool execution risk (file writes, code execution, data exfiltration)',
           );
-          requiresHitl = true;
-          system1RiskBlocked = true;
+          if (mcpRisk != null && mcpRisk > maxRisk) {
+            maxRisk = mcpRisk;
+          }
+        }
+        if (maxRisk >= 0.65) {
+          if (isCodingWorkspaceEdit) {
+            _log.info(
+              'System-1 risk ${(maxRisk * 100).toStringAsFixed(1)}% for '
+              '${call.name}, but the workspace patch exemption applies (inside '
+              'the active project workspace).',
+            );
+          } else if (hitlExempt) {
+            _log.info(
+              'System-1 risk ${(maxRisk * 100).toStringAsFixed(1)}% for '
+              '${call.name}, but HITL is disabled for skill '
+              '"${policySkillContext?.slug ?? "unknown"}".',
+            );
+          } else {
+            _log.info(
+              'System-1 enforced HITL for ${call.name} (risk score: ${(maxRisk * 100).toStringAsFixed(1)}%)',
+            );
+            requiresHitl = true;
+            system1RiskBlocked = true;
+          }
         }
       } catch (e) {
         _log.warning('System-1 tool payload risk scoring error: $e');
@@ -1163,6 +1765,7 @@ class Agent {
         !system1RiskBlocked &&
         (hitlSkillContext == null || !hitlSkillContext.requiresHitl) &&
         !SkillHitlMatcher.neverAutoApproveTools.contains(call.name) &&
+        !_isMcpToolCall(call.name) &&
         !SkillHitlMatcher.isFinancialOrPaymentTool(call.name)) {
       final approvedSkills = await sessionManager.getApprovedHitlSkills(sessionId);
       for (final approval in approvedSkills.values) {
@@ -1256,7 +1859,7 @@ class Agent {
 
       if (isCandidateForConfirmation && lastUser != null && !hasNegativeWord) {
         // If System-1 Middleware is active, evaluate user intent via ModernBERT
-        if (security.system1Middleware) {
+        if (security.system1Middleware && !system1Exempt) {
           try {
             final noulFn = _system1NoulOverride ?? System1Service.instance.noul;
             final hitlPayload =
@@ -1374,23 +1977,82 @@ class Agent {
       }
     }
 
+    final effectiveWorkspaceDir = callWorkspaceDir;
+
+    // Injected MCP tools are not part of the global registry: dispatch them to
+    // the lazy MCP client instead (after all HITL/System-1 gates above).
+    if (_isMcpToolCall(call.name) && coding != null) {
+      return coding!.callMcpTool(
+        toolName: call.name,
+        arguments: call.arguments,
+        workspaceDir: effectiveWorkspaceDir,
+        sessionId: sessionId,
+      );
+    }
+
     return registry.execute(
       call.name,
       call.arguments,
       ToolContext(
         sessionId: sessionId,
         agentId: id,
-        workspaceDir: workspaceDirOverride ?? workspaceDir,
+        workspaceDir: effectiveWorkspaceDir,
         stateDir: stateDir,
         activeProvider: activeProvider,
         browserHeadless: browserHeadless,
         restrictNetwork: security.restrictNetwork,
+        coding: coding,
       ),
     );
   }
 
+  /// Lightweight greeting detector used for the follow-up route decision.
+  static bool isShortGreetingText(String text) {
+    final lower = text.trim().toLowerCase();
+    return RegExp(
+      r'^(hallo|hi|hey|moin|servus|hello|howdy|guten (morgen|tag|abend)|danke|tschüss|bye|grüß dich)(\s+[\w\s]{1,20})?[\.!\?]?$',
+      caseSensitive: false,
+    ).hasMatch(lower);
+  }
+
+  /// Resolves [dir] to an absolute, symlink-free path (best effort).
+  ///
+  /// Local coding turns must operate on the real project root, not on a
+  /// relative path that resolves against the process working directory.
+  static String _absoluteWorkspacePath(String dir) {
+    final trimmed = dir.trim().isEmpty ? '.' : dir.trim();
+    try {
+      return Directory(trimmed).resolveSymbolicLinksSync();
+    } catch (_) {
+      try {
+        return Directory(trimmed).absolute.path;
+      } catch (_) {
+        return trimmed;
+      }
+    }
+  }
+
+  /// Signature used by [ToolFailureLoopGuard]; null when [result] is not a
+  /// tool failure (HITL/policy blocks are handled by separate guards).
+  static String? _toolFailureSignature(String toolName, ToolResult result) {
+    if (!result.isError) return null;
+    final text = result.output.trim();
+    if (!text.startsWith('Tool execution failed') &&
+        !text.startsWith('Error: ')) {
+      return null;
+    }
+    return '$toolName|${text.replaceAll(RegExp(r'\s+'), ' ').trim()}';
+  }
+
+  /// True for MCP tool names injected by the coding runtime (`mcp__...`) and
+  /// for the generic `mcp_call` escape hatch.
+  static bool _isMcpToolCall(String name) =>
+      name == 'mcp_call' || name.startsWith('mcp__');
+
   static const Set<String> _nonMutatingReadTools = {
     'ghost_load_skill',
+    'ghost_coding_route',
+    'ghost_lookup_docs',
     'list_skills',
     'read_file',
     'read',
@@ -1437,6 +2099,59 @@ class Agent {
     return true;
   }
 
+  /// True when [call] can be attributed to [skill] for the per-skill HITL /
+  /// System-1 opt-outs.
+  ///
+  /// Deliberately narrow: only calls that bind to the skill (slug in the tool
+  /// name/arguments or a `skills/<slug>` script path) or that follow a
+  /// `ghost_load_skill` call for this skill in the current turn qualify. A skill
+  /// loaded in an earlier turn must never whitelist unrelated destructive tool
+  /// calls for the rest of the session.
+  bool _callBelongsToSkill(
+    ToolCall call,
+    SkillOntologySummary skill,
+    String sessionId,
+    List<Message> turnMessages,
+  ) {
+    final slug = skill.slug.trim().toLowerCase();
+    if (slug.isEmpty) return false;
+
+    if (slug.length >= 3 && call.name.toLowerCase().contains(slug)) {
+      return true;
+    }
+
+    final argsText = jsonEncode(call.arguments).toLowerCase();
+    if (argsText.contains('skills/$slug') ||
+        argsText.contains('skills\\$slug') ||
+        argsText.contains('"$slug"')) {
+      return true;
+    }
+
+    // Only the skill that was just loaded in this turn can exempt its calls.
+    if (_lastLoadedSkillSlugBySession[sessionId]?.toLowerCase() != slug) {
+      return false;
+    }
+    for (final message in turnMessages) {
+      if (message.role != 'assistant') continue;
+      final rawCalls = message.metadata['tool_calls'];
+      if (rawCalls is! List) continue;
+      for (final rawCall in rawCalls) {
+        if (rawCall is! Map || rawCall['name'] != 'ghost_load_skill') continue;
+        final args = rawCall['arguments'];
+        if (args is! Map) continue;
+        final requested =
+            (args['skill_name'] ?? args['skillName'] ?? args['slug'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+        if (requested == slug || requested == skill.name.trim().toLowerCase()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /// Resolves the authorized skill context (any security level) associated with
   /// [call] in [sessionId] via explicit `skills/<slug>` path, loaded session
   /// skills, or recent `ghost_load_skill` tool calls in [turnMessages].
@@ -1468,6 +2183,8 @@ class Agent {
             shortDescription: skill.shortDescription,
             category: skill.category,
             requiresHitl: requiresHitl,
+            hitlExempt: skill.hitlExempt,
+            system1Exempt: skill.system1Exempt,
             securityLevel: skill.securityLevel,
             dependencies: skill.dependencies,
           );
@@ -1553,6 +2270,8 @@ class Agent {
           shortDescription: activeSkillContext.shortDescription,
           category: activeSkillContext.category,
           requiresHitl: true,
+          hitlExempt: activeSkillContext.hitlExempt,
+          system1Exempt: activeSkillContext.system1Exempt,
           securityLevel: activeSkillContext.securityLevel,
           dependencies: activeSkillContext.dependencies,
         );
@@ -1586,6 +2305,8 @@ class Agent {
             shortDescription: skill.shortDescription,
             category: skill.category,
             requiresHitl: true,
+            hitlExempt: skill.hitlExempt,
+            system1Exempt: skill.system1Exempt,
             securityLevel: skill.securityLevel,
             dependencies: skill.dependencies,
           );
@@ -1666,6 +2387,30 @@ class Agent {
     } catch (e) {
       _log.fine('Skipping git snapshot for /review ($dir): $e');
       return '';
+    }
+  }
+
+  /// Marks [kind] as unsupported after a provider rejection.
+  ///
+  /// The result is "known" so the projection enforces the demotion on retries
+  /// and later turns; the user can still override it in the model picker.
+  ModelCapabilities _demoteModality(
+    ModelCapabilities capabilities,
+    AttachmentKind kind,
+  ) {
+    final demoted = capabilities.copyWith(isKnown: true);
+    switch (kind) {
+      case AttachmentKind.image:
+        return demoted.copyWith(supportsImage: false);
+      case AttachmentKind.audio:
+        return demoted.copyWith(supportsAudio: false);
+      case AttachmentKind.video:
+        return demoted.copyWith(supportsVideo: false);
+      case AttachmentKind.pdf:
+        return demoted.copyWith(supportsPdf: false);
+      case AttachmentKind.text:
+      case AttachmentKind.other:
+        return demoted;
     }
   }
 }

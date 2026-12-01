@@ -2,6 +2,8 @@
 
 import 'package:json_annotation/json_annotation.dart';
 
+import 'skill_policy.dart';
+
 part 'skill.g.dart';
 
 @JsonSerializable()
@@ -13,6 +15,8 @@ class Skill {
     this.emoji,
     this.category = 'general',
     this.requiresHitl = false,
+    this.hitlExempt = false,
+    this.system1Exempt = false,
     this.securityLevel = 'standard',
     this.requiredSkills = const [],
     this.hasPython = false,
@@ -29,8 +33,27 @@ class Skill {
   final String? emoji;
   final String category;
   final bool requiresHitl;
+
+  /// `true` when the user disabled HITL confirmation for this skill.
+  final bool hitlExempt;
+
+  /// `true` when the user disabled System-1 checks for this skill.
+  final bool system1Exempt;
+
   final String securityLevel;
   final List<String> requiredSkills;
+
+  /// Critical / financial / security skills keep both gates active.
+  bool get governanceLocked => SkillPolicy.isGovernanceLocked(
+        category: category,
+        securityLevel: securityLevel,
+      );
+
+  /// Per-skill HITL toggle state (on = HITL checks active).
+  bool get hitlEnabled => !hitlExempt;
+
+  /// Per-skill System-1 toggle state (on = checks active).
+  bool get system1Enabled => !system1Exempt;
 
   final bool hasPython;
   final bool hasNode;
@@ -46,6 +69,8 @@ class Skill {
     String? emoji,
     String? category,
     bool? requiresHitl,
+    bool? hitlExempt,
+    bool? system1Exempt,
     String? securityLevel,
     List<String>? requiredSkills,
     bool? hasPython,
@@ -60,6 +85,8 @@ class Skill {
       emoji: emoji ?? this.emoji,
       category: category ?? this.category,
       requiresHitl: requiresHitl ?? this.requiresHitl,
+      hitlExempt: hitlExempt ?? this.hitlExempt,
+      system1Exempt: system1Exempt ?? this.system1Exempt,
       securityLevel: securityLevel ?? this.securityLevel,
       requiredSkills: requiredSkills ?? this.requiredSkills,
       hasPython: hasPython ?? this.hasPython,

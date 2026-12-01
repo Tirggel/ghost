@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_logger/easy_logger.dart';
 import 'core/gateway.dart';
@@ -15,13 +15,15 @@ import 'package:window_manager/window_manager.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await EasyLocalization.ensureInitialized();
-  await windowManager.ensureInitialized();
 
-  windowManager.waitUntilReadyToShow(null, () async {
-    await windowManager.maximize();
-    await windowManager.show();
-    await windowManager.focus();
-  });
+  // window_manager 0.7: the window is addressed directly through the native
+  // API. `ensureInitialized`/`waitUntilReadyToShow` no longer exist.
+  final window = WindowManager.instance.getCurrent();
+  if (window != null) {
+    window.maximize();
+    window.show();
+    window.focus();
+  }
 
   // Only show warnings and errors from easy_localization
   EasyLocalization.logger.enableLevels = [
@@ -95,7 +97,15 @@ class MainApp extends ConsumerWidget {
       theme: AppTheme.darkTheme,
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: AppConstants.snackbarKey,
-      localizationsDelegates: context.localizationDelegates,
+      // easy_localization only contributes the legacy `flutter_localizations`
+      // delegates, and material_ui's own fallback (`DefaultMaterialLocalizations`)
+      // covers English only. Without the material_ui delegates every widget that
+      // needs `MaterialLocalizations` (TextField, dialogs, …) throws for
+      // non-English locales such as `de`.
+      localizationsDelegates: [
+        ...context.localizationDelegates,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       supportedLocales: context.supportedLocales,
       locale: context.locale,
       builder: (context, child) {

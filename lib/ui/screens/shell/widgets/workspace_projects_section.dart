@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -52,7 +52,7 @@ class _WorkspaceProjectsSectionState
     try {
       final selectedDir = widget.pickDirectoryOverride != null
           ? await widget.pickDirectoryOverride!()
-          : await FilePicker.platform.getDirectoryPath(
+          : await FilePicker.getDirectoryPath(
               dialogTitle: 'workspaces.pick_existing_dir'.tr(),
             );
       if (selectedDir == null || selectedDir.trim().isEmpty) return;

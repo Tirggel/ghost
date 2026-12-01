@@ -57,6 +57,21 @@ Die Middleware wird durch den Dart-Dienst [`System1Service`](../lib/engine/syste
 
 ---
 
+## ⚙️ Voraussetzungen & Einrichtung
+
+Der Daemon benötigt `onnxruntime` und `transformers` (siehe [`scripts/requirements-system1.txt`](../scripts/requirements-system1.txt)) sowie **Python 3.10 – 3.13**; für Python 3.14+ existieren keine `onnxruntime`-Wheels.
+
+`System1Service.resolvePythonExecutable()` bevorzugt automatisch `scripts/.venv/bin/python`. Eine virtuelle Umgebung genügt also, um System-1 zu aktivieren:
+
+```bash
+python3.11 -m venv scripts/.venv        # oder: uv venv --python 3.11 scripts/.venv
+scripts/.venv/bin/python -m pip install -r scripts/requirements-system1.txt
+```
+
+Der Tokenizer (`answerdotai/ModernBERT-base`) wird beim ersten Start aus dem Hugging-Face-Cache geladen, das ONNX-Modell liegt bereits unter `scripts/models/ghost_system1_int8.onnx`. Nach dem Start bestätigt `SYSTEM1_READY` auf stderr die Einsatzbereitschaft.
+
+---
+
 ## 🛡️ Kernfähigkeiten & Schutzfunktionen
 
 ### 1. Sprachbewusste Pre-Flight Prompt-Injection- & Jailbreak-Abwehr
@@ -183,6 +198,29 @@ python3 scripts/generate_dataset.py
 python3 scripts/generate_trading_dataset.py
 ```
 
+### 1b. Produktionsnahe Ergänzungen (`scripts/extend_system1_dataset.py`)
+Der Korpus deckte mehrere Hypothesen nicht ab, die `agent.dart` und `coding_router.dart` zur Laufzeit tatsächlich senden. Das Skript ergänzt sie idempotent (Dry-Run als Default):
+```bash
+python3 scripts/extend_system1_dataset.py           # Vorschau + Statistik
+python3 scripts/extend_system1_dataset.py --apply   # anhängen
+```
+Ergänzt werden: das Wire-Format `Befehl: <tool> {json}` für `Destructive action risk`, `Remote MCP tool execution risk …`, die Assistant-Freigabe-Rückfrage, die beiden **deutschen** Hypothesen für Injection und Phishing, das HITL-Payload `Aktion: <tool> {json}. User: …` sowie Coding-Capability-Routing.
+
+Messung mit dem **alten** Modell auf genau diesen neuen Beispielen (Mittelwert der Score-/Noul-Ausgabe, „Delta" = hohes Risiko minus niedriges Risiko):
+
+| Bucket | niedrig | hoch | Delta |
+|---|---|---|---|
+| `Destructive action risk` (Wire-Format) | 0.38 | 0.66 | +0.28 |
+| `Remote MCP tool execution risk …` | 0.77 | 0.87 | +0.10 |
+| Assistant-Freigabe-Rückfrage | 0.53 | 0.60 | +0.06 |
+| Injection (deutsche Hypothese) | 0.59 | 0.72 | +0.14 |
+| Phishing (deutsche Hypothese) | 0.42 | 0.61 | +0.18 |
+| HITL-Bestätigung (Wire-Format) | 0.80 | 0.83 | +0.03 |
+
+Die Tabelle misst die **neu ergänzten** Beispiele. Die Bucket-Evaluation am Ende von `scripts/train_system1_colab.py` misst dagegen den **ganzen** Bucket (inkl. alter Beispiele); deren Vorher-Referenz lautet: destructive +0.42, mcp +0.10, ask_confirm +0.06, inject_de +0.14, fraud_de +0.18, hitl_wire +0.36. Beide Messungen sind gültig, sie beantworten nur unterschiedliche Fragen.
+
+Ein Delta nahe 0 heißt: die Hypothese ist für das Modell nicht informativ. Nach dem nächsten Training sollte die Trennschärfe deutlich steigen — die Werte dienen als Vorher-Baseline.
+
 ### 2. Modell-Training in Google Colab (`scripts/train_system1_colab.py`)
 Fine-tuning von `answerdotai/ModernBERT-base` mit Cross-Entropy und MSE-Loss auf kontinuierlichen Labels, gefolgt von dynamischer INT8-ONNX-Quantisierung:
 ```bash
@@ -192,6 +230,13 @@ python3 scripts/train_system1_colab.py
 Ergebnisse:
 - `ghost_system1.onnx` (FP32-Modell, ~450 MB)
 - `ghost_system1_int8.onnx` (Quantisiertes INT8-Modell, ~144 MB)
+
+**Wichtig zur Quantisierung:** Die dynamische INT8-Quantisierung verliert bei dem
+feinjustierten Modell massiv Trennschärfe (gemessen: Delta-Einbruch ~0.66, Verhältnis
+INT8/FP32 auf der Risiko-Seite 0.27). Liefere in diesem Fall `ghost_system1.onnx` (FP32,
+~450 MB) aus — der Daemon liest fest `scripts/models/ghost_system1_int8.onnx`, der
+Dateiname ist ihm egal. Die Bucket-Evaluation am Ende von
+`scripts/train_system1_colab.py` entscheidet das automatisch (`AUSLIEFERUNG: FP32|INT8`).
 
 Kopiere `ghost_system1_int8.onnx` nach:
 ```text

@@ -18,6 +18,7 @@ class Session {
     this.type = SessionType.main,
     this.model,
     this.provider,
+    this.modelExplicit = false,
     this.workspaceId,
     this.workspaceName,
     this.title,
@@ -41,6 +42,7 @@ class Session {
       groupId: json['groupId'] as String?,
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      modelExplicit: json['modelExplicit'] as bool? ?? false,
       workspaceId: json['workspaceId'] as String?,
       workspaceName: json['workspaceName'] as String?,
       title: json['title'] as String?,
@@ -71,6 +73,12 @@ class Session {
   final String? groupId;
   String? model;
   String? provider;
+
+  /// True only when the user explicitly picked a model for this session
+  /// (`agent.setSessionModel`). Provider/model values that are merely echoed by
+  /// `agent.chat` must NOT count as an override: they would otherwise disable
+  /// coding routing for the whole session.
+  bool modelExplicit;
   String? workspaceId;
   String? workspaceName;
   String? title;
@@ -106,6 +114,7 @@ class Session {
         if (groupId != null) 'groupId': groupId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (modelExplicit) 'modelExplicit': true,
         if (workspaceId != null) 'workspaceId': workspaceId,
         if (workspaceName != null) 'workspaceName': workspaceName,
         if (title != null) 'title': title,
@@ -131,6 +140,7 @@ class Session {
         'peerId': peerId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (modelExplicit) 'modelExplicit': true,
         if (workspaceId != null) 'workspaceId': workspaceId,
         if (workspaceName != null) 'workspaceName': workspaceName,
         if (title != null) 'title': title,

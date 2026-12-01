@@ -142,7 +142,13 @@ class OntologyExtractor {
 
     try {
       final relations = ontology.getAllRelationDefs();
+      // Governance predicates (skills, agents, coding endpoints, MCP servers)
+      // are system-managed: they are neither hinted to the extractor nor
+      // writable from conversation text (memory-poisoning protection, see
+      // GEMINI.md §3/§10).
       final relationHints = relations
+          .where((r) => !OntologyStoreService.governancePredicates
+              .contains(r.predicate))
           .map(
             (r) =>
                 '- ${r.predicate} (${r.domainType} -> ${r.rangeType}, '
@@ -207,20 +213,36 @@ Rules:
 
         if (subject.isEmpty || predicate.isEmpty || object.isEmpty) continue;
         if (confidence < 0.7) continue;
+        if (OntologyStoreService.governancePredicates.contains(
+          OntologyStoreService.normalizePredicate(predicate),
+        )) {
+          continue;
+        }
+        if (OntologyStoreService.isInfrastructureEntityType(subjectType) ||
+            OntologyStoreService.isInfrastructureEntityType(objectType)) {
+          continue;
+        }
 
         final isPrimaryUser = _isPrimaryUserReference(subject, primaryName);
-        await ontology.assertFact(
-          subjectLabel: isPrimaryUser && primaryName.isNotEmpty
-              ? primaryName
-              : subject,
-          subjectType: isPrimaryUser ? 'Person' : subjectType,
-          subjectKey: isPrimaryUser ? OntologyStoreService.primaryUserKey : null,
-          predicate: predicate,
-          objectLabel: object,
-          objectType: objectType,
-          confidence: confidence,
-        );
-        savedCount++;
+        try {
+          await ontology.assertFact(
+            subjectLabel: isPrimaryUser && primaryName.isNotEmpty
+                ? primaryName
+                : subject,
+            subjectType: isPrimaryUser ? 'Person' : subjectType,
+            subjectKey:
+                isPrimaryUser ? OntologyStoreService.primaryUserKey : null,
+            predicate: predicate,
+            objectLabel: object,
+            objectType: objectType,
+            confidence: confidence,
+            protectInfrastructure: true,
+          );
+          savedCount++;
+        } on StateError catch (e) {
+          // Protected infrastructure node/predicate: skip this triple only.
+          _log.fine('Skipped protected ontology triple: $e');
+        }
       }
 
       if (savedCount > 0) {

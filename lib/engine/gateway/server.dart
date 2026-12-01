@@ -182,7 +182,7 @@ class GatewayServer {
 
         // ACP endpoint: upgrade to WebSocket
         if (request.url.path == 'acp' && acpServer != null) {
-          final acpHandler = webSocketHandler((ws) {
+          final acpHandler = webSocketHandler((ws, protocol) {
             AcpWebSocketClient(
               server: acpServer!,
               channel: ws,
@@ -382,7 +382,7 @@ class GatewayServer {
     }
   }
 
-  void _handleWebSocket(WebSocketChannel webSocket) {
+  void _handleWebSocket(WebSocketChannel webSocket, String? subprotocol) {
     final clientId = _uuid.v4();
     final client = GatewayClient(
       id: clientId,

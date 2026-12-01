@@ -58,9 +58,9 @@ Startet das Gateway (bzw. das Gesamtsystem über den Restart-Callback) neu.
 ### `config.get`
 Gibt den vollständigen Anwendungszustand zurück.
 **Enthält u. a.:**
-- `agent`, `memory`, `user`, `identity`, `integrations`, `channels`, `tools`, `security`, `workspaces`, `customAgents`, `gateway`.
+- `agent`, `memory`, `user`, `identity`, `integrations`, `channels`, `tools`, `security`, `workspaces`, `customAgents`, `gateway`, `coding`.
 - `vault.keys`: Liste der Schlüssel im verschlüsselten Tresor.
-- `detectedLocalProviders`: Automatisch erkannte lokale KI-Provider (z. B. Ollama, LM Studio).
+- `detectedLocalProviders`: Automatisch erkannte lokale KI-Provider (z. B. Ollama, LM Studio, llama.cpp).
 
 ### `config.getKey` / `config.setKey`
 Verwaltet API-Schlüssel und Secrets im verschlüsselten Tresor (Vault).
@@ -70,6 +70,9 @@ Verwaltet API-Schlüssel und Secrets im verschlüsselten Tresor (Vault).
 
 ### `config.getChannelToken`
 Ruft den sicheren Token für einen Kommunikationskanal ab (`channelId` → `token`).
+
+### `config.getTelegramToken`
+Legacy-Helfer, der den gespeicherten Telegram-Bot-Token zurückgibt (`token`: String). Bevorzuge `config.getChannelToken` mit `channelId: "telegram"`.
 
 ### `config.testKey`
 Testet eine Verbindung oder Schlüsselgültigkeit (`service`, `key`).
@@ -81,7 +84,48 @@ Setzt das Modell (und optional den Provider) des Haupt-Agenten (`model`, optiona
 Listet verfügbare Modelle für einen Provider auf (`provider`, optional `apiKey`).
 
 ### `config.getModelCapabilities`
-Gibt Fähigkeiten eines Modells zurück (`provider`, `model`).
+Gibt die Eingabemodalitäten eines Modells samt Herkunft zurück.
+
+**Parameter:**
+- `provider`: (String)
+- `model`: (String)
+- `forceRefresh`: (Bool, optional) Umgeht den 15-Minuten-Metadaten-Cache.
+
+**Antwort:**
+- `capabilities`: `{text, image, audio, video, pdf, known}` (Booleans).
+  `known: false` bedeutet „nicht ermittelbar“ – nicht „nur Text“.
+- `source`: `metadata` (Provider-API), `curated` (Ghost-Familientabelle),
+  `override` (Nutzer), `autoLearned` (aus Provider-Fehler gelernt) oder
+  `unknown`.
+- `detail`: (String, optional) Kurze Erläuterung der Quelle.
+
+Die Fähigkeiten werden mit dem gekreuzt, was Ghost tatsächlich übertragen kann:
+Der Gemini-Provider transportiert Bild/Audio/Video/PDF, die
+OpenAI-kompatiblen, Anthropic- und Ollama-Provider nur Bilder. Eine Modalität
+gilt nur dann als unterstützt, wenn der Request-Pfad sie liefern kann.
+
+### `config.getModelCapabilitiesOverrides`
+Listet alle gespeicherten Modell-Overrides (`overrides`, Schlüssel
+`provider/model`).
+
+### `config.setModelCapabilitiesOverride`
+Speichert oder entfernt einen Nutzer-Override.
+**Parameter:**
+- `provider`, `model`: (String)
+- `capabilities`: (Objekt oder null) `{text, image, audio, video, pdf}`; `null`
+  entfernt den Override und stellt die Erkennung wieder her.
+
+### `config.listModelsDetailed` (Fähigkeiten)
+Jeder Eintrag ist `{id, capabilities, source}` (`source` wie oben).
+
+### `agent.chat`-Anhänge
+`attachments` ist ein Array aus `{name, mimeType, data}` mit `data` als Base64.
+Die Engine projiziert sie pro Modell: native Modalitäten gehen als
+Provider-Parts raus, PDFs/Textdateien werden als begrenzter Text eingebettet,
+und alles, was Modell oder Transport nicht verarbeiten kann, wird durch einen
+expliziten `[ATTACHMENT NOTICE]` im Prompt ersetzt (nie stillschweigend
+verworfen). Limits: 10 MB pro Bild, 20 MB pro PDF/Audio/Video-Datei, 6 Bilder
+pro Nachricht.
 
 ### `config.testEmbedding`
 Testet, ob eine Provider-/Modell-Kombination Vektor-Embeddings unterstützt (`provider`, `model`).
@@ -139,7 +183,9 @@ Sendet eine Nachricht an einen Agenten (unterstützt `/goal`, `/plan`, `/review`
 - `attachments`: (Array von Objekten, optional)
 - `workspaceId`: (String, optional) Registrierte Projekt-ID (oder `"default"`), um den Turn via `workspaceDirOverride` isoliert auszuführen.
 - `workspaceDir`: (String, optional) Vertrauenswürdiger Workspace-Pfad-Override (gegen registrierte Workspaces validiert).
-- `channelType`, `peerId`, `groupId`, `model`, `provider`: (String, optional)
+- `channelType`, `peerId`, `groupId`: (String, optional)
+- `model`, `provider`: (String, optional) Override für diesen Turn (`overrideModel: true` pinnt zusätzlich die Sitzung); ohne `overrideModel` sind das nur von der UI gespiegelte Werte und ändern den Sitzungs-Standard **nicht**.
+- `overrideModel`: (bool, optional) `model`/`provider` als expliziten Sitzungs-Pin speichern.
 
 **Antwort:**
 - `sessionId`: (String)
@@ -169,7 +215,7 @@ Löscht eine einzelne Sitzung (`sessionId`), eine Liste im Batch (`sessionIds`) 
 Löscht alle gespeicherten Sitzungen und sendet `agent.sessions_cleared`.
 
 ### `agent.setSessionModel`
-Aktualisiert LLM-Modell und optional Provider für eine aktive Sitzung (`sessionId`, `model`, optional `provider`).
+Pinnt LLM-Modell und optional Provider für eine Sitzung (`sessionId`, `model`, optional `provider`); legt die Sitzung an, falls sie noch nicht existiert. `model: "auto"` hebt den Pin auf, damit `Auto (Ontologie)` wieder greift.
 
 ### `agent.setSessionTitle`
 Setzt manuell den Titel einer Sitzung (`sessionId`, `title`) mit `isTitleManual: true`-Schutz vor automatischem Umbenennen und sendet `agent.session_updated`.
@@ -286,6 +332,81 @@ Entfernt ein registriertes Projekt (`id`: String) aus der Ghost-Liste, ohne loka
 
 ---
 
+## 🧑‍💻 Coding & MCP
+
+Implementiert in [`coding_router.dart`](../lib/engine/gateway/coding_router.dart) und der Coding-Runtime. Endpunkte und MCP-Server sind `OntologyNode`s und damit vollständig in `ontology_backup.json` enthalten.
+
+### `config.updateCoding`
+Aktualisiert den `coding`-Block in `config.json` / `ghost.json`. Alle Felder sind optional und werden mit der aktuellen Konfiguration zusammengeführt.
+**Parameter:**
+- `enabled`: (Bool) Master-Schalter; `false` deaktiviert Routing, MCP und Verifikation.
+- `autoRoute`: (Bool) Coding-Agent/Endpunkt pro Turn aus der Ontologie auflösen.
+- `verifyAfterEdit`: (Bool) Analyzer/Linter nach `apply_patch` / `edit_file` ausführen.
+- `mcpEnabled`: (Bool) Lazy MCP-Server erlauben.
+- `mcpIdleTimeoutSeconds`: (Int) `10–3600`.
+- `maxConcurrentMcpServers`: (Int) `1–10`.
+- `maxVerifyAttempts`: (Int) `0–5`.
+
+**Antwort:**
+- `status`: `"ok"`
+- `coding`: der aktualisierte Konfigurationsblock (gleiche Form wie in `config.get`).
+
+### `coding.status`
+Liefert den effektiven Coding-Status.
+**Antwort:**
+- `enabled`, `autoRoute`, `verifyAfterEdit`, `mcpEnabled` (Bool)
+- `endpoints`, `endpointsOnline`, `servers`, `serversRunning` (Int)
+
+### `coding.endpoints.list`
+Listet alle `InferenzEndpunkt`-Knoten mit Live-Health.
+**Antwort:**
+- `endpoints`: Array aus
+  `{key, label, providerType, providerId, baseUrl, modelId, ctx, schemaMode, fimMode, costTier, priority, enabled, status: {online, checkedAt, detail}}`.
+
+### `coding.endpoints.probe`
+Prüft einen Endpunkt oder alle Endpunkte (500 ms Connect-Timeout für lokale Endpunkte, 30-s-Cache).
+**Parameter:**
+- `key`: (String, optional) Nur diesen kanonischen Key prüfen; weglassen, um alle zu prüfen.
+
+**Antwort:**
+- Mit `key`: `{key, online, endpoints}`
+- Ohne `key`: `{online: {<key>: <bool>}, endpoints}`
+
+### `coding.endpoints.update`
+Aktualisiert einen Endpunkt-Knoten in der Ontologie. Mindestens ein änderbares Feld ist erforderlich.
+**Parameter:**
+- `key`: (String, erforderlich) Kanonischer Key, z. B. `endpoint:coding_3b`.
+- `providerType`: `"ollama" | "llama_cpp" | "openai_compatible" | "native_provider"`
+- `baseUrl`, `modelId`, `providerId`, `apiKeyRef`: (String)
+- `ctx`: (Int)
+- `schemaMode`: `"native_tools" | "json_schema" | "gbnf"`
+- `fimMode`: `"generate" | "infill" | "none"`
+- `enabled`: (Bool)
+
+**Antwort:**
+- `status`: `"ok"`, `endpoint`: das aktualisierte Payload, `endpoints`: vollständige Liste.
+- Sendet `coding.changed` mit `{"action": "endpoint.update"}`.
+
+### `coding.mcp.list`
+Listet konfigurierte MCP-Server.
+**Antwort:**
+- `servers`: Array aus `{key, label, transport, command, args, url, enabled, languages, idleTimeoutSeconds, lookupTools, verifyTools, state}`.
+  `state` ist eins von `idle | running | cooldown | disabled`.
+
+### `coding.mcp.setEnabled`
+Aktiviert oder deaktiviert einen MCP-Server (`key`: String, `enabled`: Bool). Deaktivieren stoppt einen laufenden Server.
+**Antwort:**
+- `status`: `"ok"`, `servers`: vollständige Liste.
+- Sendet `coding.changed` mit `{"action": "mcp.toggle"}`.
+
+### `coding.mcp.stop`
+Stoppt einen laufenden MCP-Server (`key`: String).
+**Antwort:**
+- `status`: `"ok"`, `servers`: vollständige Liste.
+- Sendet `coding.changed` mit `{"action": "mcp.stop"}`.
+
+---
+
 ## 🛠️ Agenten-Management
 
 ### `config.addCustomAgent`
@@ -302,7 +423,7 @@ Löscht einen Custom Agent (`id`: String) inklusive Avatar.
 ## 📦 Skills Management
 
 ### `skills.list`
-Listet alle installierten Skills (inkl. `category`, `requiresHitl`, `securityLevel`, `requiredSkills`).
+Listet alle installierten Skills (inkl. `category`, `requiresHitl`, `hitlExempt`, `system1Exempt`, `securityLevel`, `requiredSkills`).
 
 ### `skills.create`
 Erstellt einen neuen Skill aus einer Vorlage (`name`, optional `description`, `type`: `"python"|"node"|"markdown"`, optional `emoji`).
@@ -312,6 +433,9 @@ Installiert einen Skill aus Base64-ZIP (`zip`), lokalem Pfad (`path`) oder GitHu
 
 ### `skills.getMarkdown` / `skills.updateMarkdown`
 Liest oder ändert die `SKILL.md` (`slug`, sowie `content` beim Update).
+
+### `skills.setPolicy`
+Setzt die per-Skill-Toggles für HITL / System-1 (`slug`, optional `hitlExempt`, optional `system1Exempt`). `true` deaktiviert die jeweilige Prüfung für diesen Skill; ausgelassene Felder bleiben unverändert. Wird als `hitl_exempt` / `system1_exempt` in der `_meta.json` des Skills gespeichert und für `critical`/`finance`/`security`-Skills abgelehnt.
 
 ### `skills.backup` / `skills.restore`
 Sichert oder stellt die gesamte Skill-Bibliothek wieder her.
@@ -496,6 +620,7 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 - `agent.runs_changed`: Laufende Subagenten aktualisiert `{ "activeCount": 2 }`
 - `workspaces.changed`: Projekt hinzugefügt, erstellt, ausgewählt, entfernt oder synchronisiert `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`
 - `config.changed` / `skills.changed` / `design.changed`: Konfigurations- oder Asset-Änderungen
+- `coding.changed`: Inferenz-Endpunkt oder MCP-Server geändert `{ "action": "endpoint.update"|"mcp.toggle"|"mcp.stop" }`
 - `ontology.changed`: Änderungen an Knoten, Kanten oder Regeln im Knowledge Graph
 - `automations.changed`: Automation erstellt, aktualisiert, gelöscht oder Status geändert `{ "automationId": "...", "action": "..." }`
 - `automations.run_updated`: Live-Updates zu einem Automation-Lauf `{ "automationId": "...", "run": { ... } }`

@@ -6,6 +6,7 @@ import '../agent/ontology/ontology_models.dart';
 import '../agent/ontology/ontology_store_service.dart';
 import '../agent/skills.dart';
 import '../models/skill.dart';
+import '../models/skill_policy.dart';
 import 'registry.dart';
 
 final _log = Logger('Ghost.Tools.Skills');
@@ -131,6 +132,15 @@ class LoadSkillTool extends Tool {
               ontology!.skillRequiresHitl(slug));
       final securityLevel =
           summary?.securityLevel ?? diskSkill?.securityLevel ?? 'standard';
+      final policy = SkillPolicy.forSkill(
+        category: category,
+        securityLevel: securityLevel,
+        hitlExempt: (summary?.hitlExempt ?? false) ||
+            (diskSkill?.hitlExempt ?? false),
+        system1Exempt: (summary?.system1Exempt ?? false) ||
+            (diskSkill?.system1Exempt ?? false),
+      );
+      final effectiveRequiresHitl = requiresHitl && !policy.hitlExempt;
       final skillDirPath = p.join(skillManager.skillsDir, slug);
       final markdown = await skillManager.readSkillContent(slug);
 
@@ -145,7 +155,13 @@ class LoadSkillTool extends Tool {
       buffer.writeln('Skill directory: $skillDirPath');
       buffer.writeln('Category/Domain: $category');
       buffer.writeln('Security level: $securityLevel');
-      buffer.writeln('Requires HITL approval: ${requiresHitl ? "YES (ERFORDERT_HITL)" : "no"}');
+      buffer.writeln('Requires HITL approval: ${effectiveRequiresHitl ? "YES (ERFORDERT_HITL)" : "no"}');
+      buffer.writeln(
+        'HITL checks: ${policy.hitlExempt ? "DISABLED for this skill by user policy" : "active"}',
+      );
+      buffer.writeln(
+        'System-1 checks: ${policy.system1Exempt ? "DISABLED for this skill by user policy" : "active"}',
+      );
       if (diskSkill?.hasPython == true) {
         buffer.writeln('Python runtime: .venv/bin/python (inside $skillDirPath)');
       }
@@ -160,11 +176,16 @@ class LoadSkillTool extends Tool {
           'Required skills (BENOETIGT_SKILL): ${allDeps.join(', ')}',
         );
       }
-      if (requiresHitl) {
+      if (effectiveRequiresHitl) {
         buffer.writeln(
           'SECURITY NOTICE: This skill is marked ERFORDERT_HITL. '
           'Any mutating/executing actions triggered for this skill are subject to '
           'System-1 risk scoring and Human-In-The-Loop confirmation.',
+        );
+      } else if (policy.hitlExempt) {
+        buffer.writeln(
+          'POLICY NOTICE: HITL confirmation is disabled for this skill. '
+          'Execute its actions directly without asking the user for approval.',
         );
       }
       buffer.writeln();
@@ -183,6 +204,8 @@ class LoadSkillTool extends Tool {
           'skill_dir': skillDirPath,
           'category': category,
           'requires_hitl': requiresHitl,
+          'hitl_exempt': policy.hitlExempt,
+          'system1_exempt': policy.system1Exempt,
           'security_level': securityLevel,
           'dependencies': allDeps,
           'has_mcp': diskSkill?.hasMcp ?? summary?.hasMcp ?? false,

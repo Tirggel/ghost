@@ -1,7 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/gateway_provider.dart';
+import 'capability_labels.dart';
 import '../../core/constants.dart';
+import '../../core/models/session_target.dart';
 
 class ModelInfoBadge extends ConsumerWidget {
   const ModelInfoBadge({super.key, required this.sessionId});
@@ -17,8 +20,13 @@ class ModelInfoBadge extends ConsumerWidget {
 
     final currentSession = sessions.where((s) => s.id == sessionId).firstOrNull;
 
-    final rawModel = currentSession?.model ?? config.agent.model ?? 'Unknown';
-    final rawProvider = currentSession?.provider ?? config.agent.provider;
+    // Session pin, else the defaults of the agent that runs this session.
+    final target = resolveSessionTarget(
+      session: currentSession,
+      config: config,
+    );
+    final rawModel = target.model ?? 'Unknown';
+    final rawProvider = target.provider;
 
     // Derive display strings
     String providerLabel = rawProvider?.toUpperCase() ?? 'AI';
@@ -59,6 +67,9 @@ class ModelInfoBadge extends ConsumerWidget {
 
     final iconPath = AppConstants.getProviderIcon(rawProvider ?? '');
 
+    final capabilityInfo =
+        ref.watch(sessionModelCapabilitiesProvider(sessionId)).value;
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -85,6 +96,8 @@ class ModelInfoBadge extends ConsumerWidget {
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
+              if (capabilityInfo != null)
+                _CapabilityRow(info: capabilityInfo),
               if (skillsLabel.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
@@ -128,4 +141,59 @@ class ModelInfoBadge extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Small icon row showing which input modalities the model accepts.
+class _CapabilityRow extends StatelessWidget {
+  const _CapabilityRow({required this.info});
+
+  final ModelCapabilityInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final capabilities = info.capabilities;
+    final icons = <Widget>[];
+
+    void add(IconData icon, String labelKey) {
+      icons.add(
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Icon(icon, size: 11, color: AppColors.textDim),
+        ),
+      );
+    }
+
+    if (capabilities.supportsImage) {
+      add(Icons.image_outlined, 'chat.capabilities.image');
+    }
+    if (capabilities.supportsAudio) {
+      add(Icons.audiotrack_outlined, 'chat.capabilities.audio');
+    }
+    if (capabilities.supportsVideo) {
+      add(Icons.video_library_outlined, 'chat.capabilities.video');
+    }
+    if (capabilities.supportsPdf) {
+      add(Icons.picture_as_pdf_outlined, 'chat.capabilities.pdf');
+    }
+    if (icons.isEmpty) {
+      icons.add(
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Icon(
+            capabilities.isKnown
+                ? Icons.text_fields_rounded
+                : Icons.help_outline_rounded,
+            size: 11,
+            color: AppColors.textDim,
+          ),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: '${capabilitySourceLabel(info)} · ${'chat.capabilities.tools_tooltip'.tr()}',
+      child: Row(mainAxisSize: MainAxisSize.min, children: icons),
+    );
+  }
+
 }

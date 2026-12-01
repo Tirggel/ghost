@@ -2,6 +2,7 @@
 
 import 'package:logging/logging.dart';
 
+import '../coding/coding_tool_hooks.dart';
 import '../infra/errors.dart';
 import '../models/provider.dart';
 
@@ -42,6 +43,7 @@ class ToolContext {
     this.activeProvider,
     this.browserHeadless = true,
     this.restrictNetwork = false,
+    this.coding,
   });
 
   final String sessionId;
@@ -51,6 +53,9 @@ class ToolContext {
   final AIModelProvider? activeProvider;
   final bool browserHeadless;
   final bool restrictNetwork;
+
+  /// Optional coding hooks (verification + correction budget) for file tools.
+  final CodingToolHooks? coding;
 }
 
 /// Abstract base class for tools.
@@ -129,6 +134,13 @@ class ToolGroups {
       'kanban_suggest',
       'ghost_delegate_task',
     ],
+    'group:coding': [
+      'ghost_coding_route',
+      'ghost_lookup_docs',
+      'apply_patch',
+      'edit_file',
+    ],
+    'group:mcp': ['mcp_call'],
     'group:blockchain': [
       'execute_blockchain_payment',
       'execute_token_swap',
@@ -171,6 +183,8 @@ class ToolProfiles {
       'group:ui',
       'group:vault',
       'group:skills',
+      'group:coding',
+      'group:mcp',
       'group:kanban',
       'group:blockchain',
     ],

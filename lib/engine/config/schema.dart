@@ -38,6 +38,9 @@ List<String> validateConfig(GhostConfig config) {
   // Security validation
   _validateSecurity(config.security, errors);
 
+  // Coding validation
+  _validateCoding(config.coding, errors);
+
   // Billing validation
   _validateBilling(config.billing, errors);
 
@@ -75,6 +78,7 @@ List<String> validateConfigJson(Map<String, dynamic> json) {
     'integrations',
     'customAgents',
     'security',
+    'coding',
     'billing',
     'workspaces',
   };
@@ -223,6 +227,28 @@ void _validateTools(ToolsConfig tools, List<String> errors) {
     errors.add(
       'tools.allow and tools.deny have conflicting entries: $conflicts '
       '(deny always wins)',
+    );
+  }
+}
+
+void _validateCoding(CodingConfig coding, List<String> errors) {
+  if (coding.mcpIdleTimeoutSeconds < 10 || coding.mcpIdleTimeoutSeconds > 3600) {
+    errors.add(
+      'coding.mcpIdleTimeoutSeconds must be between 10 and 3600 '
+      '(got ${coding.mcpIdleTimeoutSeconds})',
+    );
+  }
+  if (coding.maxConcurrentMcpServers < 1 ||
+      coding.maxConcurrentMcpServers > 10) {
+    errors.add(
+      'coding.maxConcurrentMcpServers must be between 1 and 10 '
+      '(got ${coding.maxConcurrentMcpServers})',
+    );
+  }
+  if (coding.maxVerifyAttempts < 0 || coding.maxVerifyAttempts > 5) {
+    errors.add(
+      'coding.maxVerifyAttempts must be between 0 and 5 '
+      '(got ${coding.maxVerifyAttempts})',
     );
   }
 }

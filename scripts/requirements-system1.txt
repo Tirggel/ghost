@@ -1,0 +1,11 @@
+# Ghost — System-1 Decision Engine (scripts/system1_daemon.py)
+#
+# Python >= 3.10 and <= 3.13 is required: onnxruntime has no wheels for 3.14+.
+# Install into scripts/.venv — System1Service auto-detects that interpreter:
+#
+#   python3.11 -m venv scripts/.venv          # or: uv venv --python 3.11 scripts/.venv
+#   scripts/.venv/bin/python -m pip install -r scripts/requirements-system1.txt
+#
+onnxruntime>=1.18
+transformers>=4.48,<6
+numpy

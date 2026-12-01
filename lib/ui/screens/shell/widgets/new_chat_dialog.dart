@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../../../../core/constants.dart';
@@ -33,7 +33,7 @@ class _NewChatDialogState extends ConsumerState<NewChatDialog> {
 
   Future<void> _checkLocalProviders() async {
     for (final p in AppConstants.aiProviders) {
-      if (p['id'] == 'ollama' || p['id'] == 'ipex-llm' || p['id'] == 'vllm' || p['id'] == 'litellm' || p['id'] == 'lmstudio') {
+      if (AppConstants.isLocalProvider(p['id'] ?? '')) {
         try {
           final models = await ref.read(configProvider.notifier).listModels(p['id']!, null);
           if (models.isNotEmpty && mounted) {
@@ -75,7 +75,7 @@ class _NewChatDialogState extends ConsumerState<NewChatDialog> {
 
     final activeProviders = config.getAvailableProviders(AppConstants.aiProviders).where((p) {
       final id = p['id']!;
-      if (id == 'ollama' || id == 'ipex-llm' || id == 'vllm' || id == 'litellm' || id == 'lmstudio') {
+      if (AppConstants.isLocalProvider(id)) {
         return _activeLocalProviders.contains(id);
       }
       return true;

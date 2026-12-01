@@ -30,6 +30,16 @@ To minimize token usage while supporting dozens of skills:
 ### 3. Session-Scoped HITL Approvals (`SkillHitlMatcher`)
 For eligible non-critical skills (excluding `requires_hitl: true` / `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, payment/trading, file-mutation, and dangerous shell tools), confirming the first invocation binds a narrow execution signature (`skillDir` strictly under `~/.ghost/skills/<slug>/`, read-only `curl`/`wget` host, or read-only `browser` host) to the active chat session—avoiding repeated confirmation prompts for follow-up calls. Approved skills appear as revocable badges in the chat header (`agent.revokeSessionSkillApproval`).
 
+### 4. Per-Skill HITL & System-1 Toggles (`hitl_exempt` / `system1_exempt`)
+**Settings → Toolbox → Skills** gives every skill two switches:
+- **HITL** — off: this skill's actions run without a confirmation dialog (no `humanInTheLoop` / `ERFORDERT_HITL` stop).
+- **System-1** — off: no System-1 tool-payload risk scoring and no System-1 confirmation-intent check for this skill's tool calls.
+
+The state is persisted in the skill's own `_meta.json` (`hitl_exempt`, `system1_exempt`), survives `skills.backup`, and is written through the UI (`ConfigNotifier.setSkillPolicy`) → RPC `skills.setPolicy`. The agent only applies an exemption to calls that clearly belong to that skill (slug in the tool name/arguments, a `skills/<slug>` path, or a `ghost_load_skill` call in the same turn), so a previously loaded skill can never whitelist unrelated destructive calls.
+
+> [!IMPORTANT]
+> `critical`, `finance` and `security` skills are locked: their toggles stay disabled and `SkillPolicy.forSkill` ignores flags written directly into `_meta.json`. Payment/trading tools (`execute_payment`, `binance_*`, `execute_blockchain_payment`, `execute_token_swap`) remain HITL-protected regardless of the toggles.
+
 ---
 
 ## 🛠️ Creating a New Skill

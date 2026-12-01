@@ -217,9 +217,6 @@ final _entities = <obx_int.ModelEntity>[
 ///
 /// See [obx.Store.new] for an explanation of all parameters.
 ///
-/// For Flutter apps, also calls `loadObjectBoxLibraryAndroidCompat()` from
-/// the ObjectBox Flutter library to fix loading the native ObjectBox library
-/// on Android 6 and older.
 Future<obx.Store> openStore({
   String? directory,
   int? maxDBSizeInKB,
@@ -229,7 +226,6 @@ Future<obx.Store> openStore({
   bool queriesCaseSensitiveDefault = true,
   String? macosApplicationGroup,
 }) async {
-  await loadObjectBoxLibraryAndroidCompat();
   return obx.Store(
     getObjectBoxModel(),
     directory: directory ?? (await defaultStoreDirectory()).path,

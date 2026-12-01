@@ -30,6 +30,16 @@ Für minimale Prompt-Größe bei maximaler Skill-Vielfalt:
 ### 3. Session-bezogene HITL-Freigaben (`SkillHitlMatcher`)
 Bei berechtigten unkritischen Skills (ausgenommen `requires_hitl: true` / `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, Zahlungs-/Trading-, Schreib- und gefährliche Shell-Tools) bindet eine einmalige Bestätigung eine enge Ausführungssignatur (`skillDir` strikt unter `~/.ghost/skills/<slug>/`, schreibgeschützte `curl`/`wget`- oder `browser`-Hosts) an den laufenden Chat. So entfallen wiederholte Rückfragen für Folgeaufrufe; aktive Freigaben erscheinen als widerrufbares Badge im Chat-Header (`agent.revokeSessionSkillApproval`).
 
+### 4. Per-Skill-Toggles für HITL & System-1 (`hitl_exempt` / `system1_exempt`)
+Unter **Einstellungen → Toolbox → Skills** besitzt jeder Skill zwei Schalter:
+- **HITL** — aus: Aktionen dieses Skills laufen ohne Bestätigungsdialog (kein `humanInTheLoop`-/`ERFORDERT_HITL`-Stopp).
+- **System-1** — aus: keine System-1-Risikobewertung und keine System-1-Intent-Prüfung für die Tool-Aufrufe dieses Skills.
+
+Die Zustände werden in der `_meta.json` des Skills (`hitl_exempt`, `system1_exempt`) gespeichert, überleben Backups (`skills.backup`) und werden über die UI (`ConfigNotifier.setSkillPolicy`) → RPC `skills.setPolicy` gesetzt. Der Agent wendet die Ausnahmen nur auf Aufrufe an, die eindeutig zu diesem Skill gehören (Slug im Tool-Namen/Argumenten, `skills/<slug>`-Pfad oder `ghost_load_skill` im selben Turn) — ein einmal geladener Skill schaltet also keine fremden, destruktiven Aufrufe frei.
+
+> [!IMPORTANT]
+> `critical`, `finance`- und `security`-Skills sind gesperrt: Ihre Toggles bleiben deaktiviert und `SkillPolicy.forSkill` ignoriert manipulationsversuche in `_meta.json`. Zahlungs-/Trading-Tools (`execute_payment`, `binance_*`, `execute_blockchain_payment`, `execute_token_swap`) bleiben unabhängig von den Toggles HITL-geschützt.
+
 ---
 
 ## 🛠️ Einen neuen Skill erstellen

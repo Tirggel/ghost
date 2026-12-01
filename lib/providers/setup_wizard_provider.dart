@@ -145,7 +145,24 @@ class SetupWizardNotifier extends Notifier<SetupWizardState> {
     state = state.copyWith(language: lang);
   }
 
-  static const localProviders = ['ollama', 'ipex-llm', 'vllm', 'litellm', 'lmstudio'];
+  static const localProviders = [
+    'ollama',
+    'ipex-llm',
+    'vllm',
+    'litellm',
+    'lmstudio',
+    'llama_cpp',
+  ];
+
+  /// Default base URLs for local providers that were not auto-detected.
+  static const Map<String, String> localProviderDefaults = {
+    'ollama': 'http://localhost:11434',
+    'ipex-llm': 'http://localhost:11435',
+    'vllm': 'http://localhost:8000',
+    'litellm': 'http://localhost:4000',
+    'lmstudio': 'http://localhost:1234',
+    'llama_cpp': 'http://localhost:8080',
+  };
 
   void updateProvider(String? provider) {
     final config = ref.read(configProvider);
@@ -162,8 +179,7 @@ class SetupWizardNotifier extends Notifier<SetupWizardState> {
         detectedUrl = detected['url'];
       } else {
         // Fallback to standard defaults if not detected
-        if (provider == 'ollama') detectedUrl = 'http://localhost:11434';
-        if (provider == 'lmstudio') detectedUrl = 'http://localhost:1234';
+        detectedUrl = localProviderDefaults[provider];
       }
     }
 

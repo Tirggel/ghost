@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -243,7 +243,22 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
             ),
           );
 
-      unawaited(ref.read(sessionsProvider.notifier).refresh());
+      // Persist the chosen model as the session pin, then reload the list so
+      // the summary shows it (and the first turn already runs with it).
+      unawaited(() async {
+        try {
+          await ref.read(sessionsProvider.notifier).setSessionModel(
+            newId,
+            result['model']!,
+            result['provider'],
+          );
+        } catch (_) {
+          // Non-fatal: the agent default is used for this session.
+        }
+        if (mounted) {
+          await ref.read(sessionsProvider.notifier).refresh();
+        }
+      }());
     }
   }
 

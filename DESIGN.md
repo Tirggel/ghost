@@ -1,6 +1,6 @@
 ---
 name: Ghost Minimalist Noir (The Monolith)
-version: 1.2.0
+version: 1.3.0
 colors:
   primary: "#ffffff"
   on_primary: "#09090b"
@@ -179,11 +179,19 @@ The Kanban system extends The Monolith with functional color coding for prioriti
 *   **Colorful Emojis:** Emojis must always be rendered in color. System-wide `EmojiPicker` uses `appEmojiPickerConfig` with a `surface` background to match the theme.
 *   **Icons:** Technical, line-based icons (Material Outlined style). Standardized at 20px for settings.
 
+### Code & Design Editor Presentation
+*   **Code Blocks:** Fenced code uses the `highlight`-based viewer with a tonal header (language badge, copy action) and a `surface_light` body. No line borders; hierarchy comes from tonal nesting.
+*   **Design System Editor:** Markdown frontmatter and body are edited in the same monochrome editor surface, keeping tokens, headings and code visually consistent with chat rendering.
+
+![Code block presentation in chat](docs/ui-preview/chat_code_block.png)
+
+![Design system Markdown editor](docs/ui-preview/editor.png)
+
 ---
 
 ## 6. Navigation & Sidebar
 *   **Structure:** Vertical sidebar with high-contrast text and pure-white primary icons.
-*   **Ordering:** Chat is positioned as the primary entry point, followed by Kanban, Automations, Email, and Settings, with Identity anchored at the bottom.
+*   **Ordering:** Chat is positioned as the primary entry point, followed by Projects, Kanban, Swarm Board (only visible while a swarm is running or its view is open), Automations, E-Mail (only visible once a mailbox is configured), and Settings, with Identity anchored at the bottom.
 *   **Consistency:** Newer workspace views (`Automations`, `Ontology Explorer`) reuse `AppHoverCard`, `AppSwitch`, `AppActionButton`, `AppSaveButton`, and sharp `0px` rectangular borders (`AppColors.surface` / `AppColors.border`).
 
 ---

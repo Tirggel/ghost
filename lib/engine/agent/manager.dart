@@ -7,6 +7,8 @@ import 'package:hive_ce/hive.dart';
 import 'package:logging/logging.dart';
 
 import '../config/config.dart';
+import '../coding/coding_ontology_seeder.dart';
+import '../coding/coding_runtime.dart';
 import '../config/io.dart';
 import '../config/secure_storage.dart';
 import '../models/message.dart';
@@ -81,9 +83,16 @@ class AgentManager {
       ontology: ontologyStoreService,
     );
     workspaceManager = WorkspaceManager(stateDir: stateDir);
+    codingRuntime = CodingRuntime(
+      config: config,
+      storage: storage,
+      ontology: ontologyStoreService,
+      workspaceDir: workspaceDir,
+    );
   }
 
   GhostConfig config;
+  late final CodingRuntime codingRuntime;
   final SessionManager sessionManager;
   final ToolRegistry toolRegistry;
   final SecureStorage storage;
@@ -145,6 +154,7 @@ class AgentManager {
     await ragMemoryEngine.initialize();
     await ontologyStoreService.initialize(sharedStore: ragMemoryEngine.store);
     await ontologyStoreService.syncUserProfile(config.user);
+
     if (config.memory.ragEnabled && config.memory.workspaceRagEnabled) {
       unawaited(ragMemoryEngine.syncWorkspaceRag(workspaceDir));
     }
@@ -187,6 +197,7 @@ class AgentManager {
       security: config.security,
       userConfig: config.user,
       autonomousPayments: config.billing.autonomous,
+      coding: codingRuntime,
     );
 
     // 2.5. Initialize System-1 Middleware if enabled
@@ -310,6 +321,7 @@ class AgentManager {
           security: config.security,
           userConfig: config.user,
           autonomousPayments: config.billing.autonomous,
+          coding: codingRuntime,
         );
 
         _customAgents[agentConfig.id] = agent;
@@ -685,6 +697,7 @@ class AgentManager {
     defaultAgent.browserHeadless = config.tools.browserHeadless;
     defaultAgent.security = config.security;
     defaultAgent.userConfig = config.user;
+    codingRuntime.updateConfig(config, workspaceDir: workspaceDir);
     defaultAgent.autonomousPayments = config.billing.autonomous;
 
     // 1.5 Update System-1 Middleware state
@@ -832,6 +845,7 @@ class AgentManager {
       await task.cancel();
     }
     await _cron.close();
+    await codingRuntime.dispose();
     await memoryEngine.close();
     await ontologyStoreService.close();
     await ragMemoryEngine.close();
@@ -1186,6 +1200,11 @@ class AgentManager {
     }
 
     await ontologyStoreService.pruneOrphanAgentNodes(activeAgentIds);
+
+    // Coding infrastructure (endpoints, coding agents, MCP servers). Also runs
+    // after a config restore so `ontology_backup.json` hot-restores keep them.
+    await CodingOntologySeeder(ontology: ontologyStoreService)
+        .ensureSeeded(config: config);
   }
 
   /// Runs a one-time, idempotent migration unlocking all installed skills for

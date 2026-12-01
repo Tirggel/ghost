@@ -3,9 +3,62 @@
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import '../coding/search_replace_patch.dart';
 import '../tools/registry.dart';
 
-/// Tools for interacting with the file system.
+/// Path aliases models commonly emit instead of `path`.
+const List<String> _pathKeys = [
+  'path',
+  'file_path',
+  'filepath',
+  'file',
+  'filename',
+  'target_file',
+];
+
+const List<String> _patchKeys = ['patch', 'diff', 'patch_text', 'replacement'];
+const List<String> _targetKeys = [
+  'target_content',
+  'target',
+  'old_string',
+  'old_text',
+  'search',
+  'find',
+];
+
+/// Reads a required string argument tolerantly (aliases, null-safe).
+///
+/// Returns `null` when the value is missing, null or blank so tools can answer
+/// with a clear message instead of throwing a `TypeError`.
+String? _stringArg(Map<String, dynamic> args, List<String> keys) {
+  for (final key in keys) {
+    final value = args[key];
+    if (value == null) continue;
+    if (value is Map || value is List) continue;
+    final text = value.toString().trim();
+    if (text.isNotEmpty) return text;
+  }
+  return null;
+}
+
+/// Reads a boolean-ish argument (`true`, `"true"`, `1`, `"yes"`).
+bool _boolArg(Map<String, dynamic> args, String key, {bool fallback = false}) {
+  final value = args[key];
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  if (value is String) {
+    final normalized = value.trim().toLowerCase();
+    if (normalized == 'true' || normalized == '1' || normalized == 'yes') {
+      return true;
+    }
+    if (normalized == 'false' || normalized == '0' || normalized == 'no') {
+      return false;
+    }
+  }
+  return fallback;
+}
+
+/// Tool descriptions for the file system tools.
 class FileSystemTools {
   FileSystemTools._();
 
@@ -122,13 +175,19 @@ class DownloadTool extends Tool {
 
   @override
   String getLogSummary(Map<String, dynamic> input) =>
-      '${input['url']} -> ${input['path']}';
+      '${input['url'] ?? ''} -> ${_stringArg(input, _pathKeys) ?? ''}';
 
   @override
   Future<ToolResult> execute(
       Map<String, dynamic> input, ToolContext context) async {
-    final urlStr = input['url'] as String;
-    final relPath = input['path'] as String;
+    final urlStr = _stringArg(input, const ['url', 'uri', 'link']);
+    if (urlStr == null) {
+      return ToolResult.error("Error: missing required 'url' argument");
+    }
+    final relPath = _stringArg(input, _pathKeys);
+    if (relPath == null) {
+      return ToolResult.error("Error: missing required 'path' argument");
+    }
     final safePath = FileSystemTools.resolveSafePath(context.workspaceDir, relPath);
     if (safePath == null) {
       return ToolResult.error('Access denied: Path "$relPath" is outside the workspace directory.');
@@ -178,12 +237,16 @@ class ReadFileTool extends Tool {
       };
 
   @override
-  String getLogSummary(Map<String, dynamic> input) => input['path'] as String;
+  String getLogSummary(Map<String, dynamic> input) =>
+      _stringArg(input, _pathKeys) ?? '';
 
   @override
   Future<ToolResult> execute(
       Map<String, dynamic> input, ToolContext context) async {
-    final path = input['path'] as String;
+    final path = _stringArg(input, _pathKeys);
+    if (path == null) {
+      return ToolResult.error("Error: missing required 'path' argument");
+    }
     final safePath = FileSystemTools.resolveSafePath(context.workspaceDir, path);
     if (safePath == null) {
       return ToolResult.error('Access denied: Path "$path" is outside the workspace directory.');
@@ -228,17 +291,27 @@ class WriteFileTool extends Tool {
       };
 
   @override
-  String getLogSummary(Map<String, dynamic> input) => input['path'] as String;
+  String getLogSummary(Map<String, dynamic> input) =>
+      _stringArg(input, _pathKeys) ?? '';
 
   @override
   Future<ToolResult> execute(
       Map<String, dynamic> input, ToolContext context) async {
-    final path = input['path'] as String;
+    final path = _stringArg(input, _pathKeys);
+    if (path == null) {
+      return ToolResult.error("Error: missing required 'path' argument");
+    }
     final safePath = FileSystemTools.resolveSafePath(context.workspaceDir, path);
     if (safePath == null) {
       return ToolResult.error('Access denied: Path "$path" is outside the workspace directory.');
     }
-    final content = input['content'] as String;
+    final contentValue = input['content'] ?? input['text'] ?? input['data'];
+    if (contentValue == null) {
+      return ToolResult.error("Error: missing required 'content' argument");
+    }
+    final content = contentValue is String
+        ? contentValue
+        : contentValue.toString();
     final file = File(safePath);
 
     try {
@@ -272,12 +345,12 @@ class ListDirTool extends Tool {
 
   @override
   String getLogSummary(Map<String, dynamic> input) =>
-      input['path'] as String? ?? '.';
+      _stringArg(input, _pathKeys) ?? '.';
 
   @override
   Future<ToolResult> execute(
       Map<String, dynamic> input, ToolContext context) async {
-    final relPath = input['path'] as String? ?? '.';
+    final relPath = _stringArg(input, _pathKeys) ?? '.';
     final safePath = FileSystemTools.resolveSafePath(context.workspaceDir, relPath);
     if (safePath == null) {
       return ToolResult.error('Access denied: Path "$relPath" is outside the workspace directory.');
@@ -303,20 +376,62 @@ class ListDirTool extends Tool {
   }
 }
 
-/// Tool to apply a search/replace diff patch or unified patch to a file.
+/// Applies a patch and (optionally) verifies it with the language analyzer.
+///
+/// Returns the verification summary text and metadata. When [patchBudget] is
+/// true the per-file correction budget is checked before and updated after the
+/// edit (max. `coding.maxVerifyAttempts` automatic corrections).
+Future<(String, Map<String, dynamic>)> _verifyEditedFile(
+  ToolContext context,
+  String relativePath, {
+  required bool patchBudget,
+}) async {
+  final hooks = context.coding;
+  if (hooks == null || !hooks.verifyAfterEdit) {
+    return ('', const <String, dynamic>{});
+  }
+  try {
+    final report = await hooks.verifyEdit(
+      sessionId: context.sessionId,
+      workspaceDir: context.workspaceDir,
+      relativePath: relativePath,
+    );
+    if (report == null) return ('', const <String, dynamic>{});
+    if (patchBudget) {
+      hooks.recordPatchVerification(
+        context.sessionId,
+        relativePath,
+        ok: report.ok,
+      );
+    }
+    return (
+      report.toCompactText(workspaceDir: context.workspaceDir),
+      {
+        'verification': report.toJson(),
+        'verified': report.ok,
+      },
+    );
+  } catch (e) {
+    return ('', {'verification_error': '$e'});
+  }
+}
+
+/// Tool to apply a compact SEARCH/REPLACE patch (or unified diff) to a file.
 class ApplyPatchTool extends Tool {
   @override
   String get name => 'apply_patch';
 
   @override
+  String get label => 'Apply Patch';
+
+  @override
   String get description =>
-      'Apply a patch or search/replace block to a file. '
-      'Can be in unified diff format or using SEARCH/REPLACE block markers:\n'
-      '<<<<<<< SEARCH\n'
-      'old content\n'
-      '=======\n'
-      'new content\n'
-      '>>>>>>> REPLACE';
+      'Apply compact SEARCH/REPLACE blocks to a file. Emit only the minimal '
+      'changed lines instead of the whole file:\n'
+      '<<<<<<< SEARCH\nold lines\n=======\nnew lines\n>>>>>>> REPLACE\n'
+      'Multiple blocks are applied atomically. A unified diff is accepted as a '
+      'fallback. After writing, the language analyzer verifies the edit '
+      '(unless verify=false); failing diagnostics are returned for correction.';
 
   @override
   Map<String, dynamic> get inputSchema => {
@@ -328,20 +443,45 @@ class ApplyPatchTool extends Tool {
           },
           'patch': {
             'type': 'string',
-            'description': 'The patch or search/replace block.',
+            'description':
+                'One or more <<<<<<< SEARCH / ======= / >>>>>>> REPLACE blocks '
+                '(or a unified diff).',
+          },
+          'create_if_missing': {
+            'type': 'boolean',
+            'description':
+                'Create the file when it does not exist (used with an empty '
+                'SEARCH block). Default: false.',
+            'default': false,
+          },
+          'verify': {
+            'type': 'boolean',
+            'description':
+                'Run the language analyzer/linter after the edit. Default: true.',
+            'default': true,
           },
         },
         'required': ['path', 'patch'],
       };
 
   @override
-  String getLogSummary(Map<String, dynamic> input) => input['path'] as String;
+  String getLogSummary(Map<String, dynamic> input) =>
+      _stringArg(input, _pathKeys) ?? '';
 
   @override
   Future<ToolResult> execute(
       Map<String, dynamic> input, ToolContext context) async {
-    final relPath = input['path'] as String;
-    final patch = input['patch'] as String;
+    final relPath = _stringArg(input, _pathKeys);
+    if (relPath == null) {
+      return ToolResult.error("Error: missing required 'path' argument");
+    }
+    final patch = _stringArg(input, _patchKeys);
+    if (patch == null) {
+      return ToolResult.error("Error: missing required 'patch' argument");
+    }
+    final createIfMissing = _boolArg(input, 'create_if_missing');
+    final shouldVerify = _boolArg(input, 'verify', fallback: true);
+
     final safePath =
         FileSystemTools.resolveSafePath(context.workspaceDir, relPath);
     if (safePath == null) {
@@ -350,77 +490,80 @@ class ApplyPatchTool extends Tool {
     }
 
     final file = File(safePath);
-    if (!await file.exists()) {
+    final exists = await file.exists();
+    if (!exists && !createIfMissing) {
       return ToolResult.error('File not found: $relPath');
     }
 
-    try {
-      final originalContent = await file.readAsString();
-
-      // Check for SEARCH/REPLACE block format
-      final searchReplacePattern = RegExp(
-        r'<<<<<<<\s*SEARCH\r?\n([\s\S]*?)\r?\n=======\r?\n([\s\S]*?)\r?\n>>>>>>>\s*REPLACE',
-        multiLine: true,
+    final hooks = context.coding;
+    if (shouldVerify && hooks != null && !hooks.canApplyPatch(
+      context.sessionId,
+      relPath,
+    )) {
+      return ToolResult.error(
+        'VERIFY LOOP LIMIT: ${hooks.maxVerifyAttempts} automatic correction '
+        'attempts for "$relPath" were already used. Stop patching this file, '
+        'summarise the remaining diagnostics for the user and ask how to '
+        'proceed.',
       );
+    }
 
-      final matches = searchReplacePattern.allMatches(patch).toList();
-      if (matches.isNotEmpty) {
-        String updated = originalContent;
-        int appliedCount = 0;
+    try {
+      final originalContent = exists ? await file.readAsString() : '';
 
-        for (final match in matches) {
-          final searchBlock = match.group(1)!;
-          final replaceBlock = match.group(2)!;
-
-          if (!updated.contains(searchBlock)) {
-            return ToolResult.error(
-                'Patch failed: Could not find target SEARCH block in $relPath.');
-          }
-
-          updated = updated.replaceFirst(searchBlock, replaceBlock);
-          appliedCount++;
-        }
-
-        await file.writeAsString(updated);
-        return ToolResult(
-          output: 'Successfully applied $appliedCount patch block(s) to $relPath.',
-          metadata: {'blocksApplied': appliedCount, 'path': relPath},
+      var parsed = SearchReplacePatch.parse(patch);
+      if (parsed.isEmpty || parsed.format != PatchFormat.searchReplace) {
+        final unified = SearchReplacePatch.parseUnifiedDiff(patch);
+        if (!unified.isEmpty) parsed = unified;
+      }
+      if (parsed.isEmpty) {
+        return ToolResult.error(
+          'Could not parse the patch. Use <<<<<<< SEARCH / ======= / '
+          '>>>>>>> REPLACE blocks with exact existing lines.',
         );
       }
 
-      // Simple unified diff parsing (fallback)
-      final lines = patch.split('\n');
-      final searchLines = <String>[];
-      final replaceLines = <String>[];
-
-      for (final line in lines) {
-        if (line.startsWith('-') && !line.startsWith('---')) {
-          searchLines.add(line.substring(1));
-        } else if (line.startsWith('+') && !line.startsWith('+++')) {
-          replaceLines.add(line.substring(1));
-        } else if (line.startsWith(' ')) {
-          searchLines.add(line.substring(1));
-          replaceLines.add(line.substring(1));
-        }
+      final applied = SearchReplacePatch.apply(originalContent, parsed);
+      if (!applied.success) {
+        return ToolResult.error(
+          'Patch failed: ${applied.error ?? 'SEARCH block not found.'}',
+        );
       }
 
-      if (searchLines.isNotEmpty) {
-        final searchBlock = searchLines.join('\n');
-        final replaceBlock = replaceLines.join('\n');
+      await file.parent.create(recursive: true);
+      await file.writeAsString(applied.content!);
 
-        if (originalContent.contains(searchBlock)) {
-          final updated =
-              originalContent.replaceFirst(searchBlock, replaceBlock);
-          await file.writeAsString(updated);
-          return ToolResult(
-            output: 'Successfully applied unified diff to $relPath.',
-            metadata: {'path': relPath},
-          );
-        }
+      final warnings = parsed.warnings.isEmpty
+          ? ''
+          : '\nWarnings: ${parsed.warnings.join(' ')}';
+      final fuzzy = applied.fuzzyMatches > 0
+          ? ' (${applied.fuzzyMatches} whitespace-tolerant match(es))'
+          : '';
+
+      final verification = shouldVerify
+          ? await _verifyEditedFile(context, relPath, patchBudget: true)
+          : ('', const <String, dynamic>{});
+
+      final output = StringBuffer()
+        ..write(
+          'Successfully applied ${applied.appliedBlocks} patch block(s) to '
+          '$relPath$fuzzy.$warnings',
+        );
+      if (verification.$1.isNotEmpty) {
+        output.write('\n${verification.$1}');
       }
 
-      return ToolResult.error(
-          'Could not parse or match patch for $relPath. Ensure SEARCH block matches exact lines.');
+      return ToolResult(
+        output: output.toString(),
+        isError: verification.$2['verified'] == false,
+        metadata: {
+          'path': relPath,
+          'blocksApplied': applied.appliedBlocks,
+          if (applied.fuzzyMatches > 0) 'fuzzyMatches': applied.fuzzyMatches,
+          if (parsed.warnings.isNotEmpty) 'warnings': parsed.warnings,
+          ...verification.$2,
+        },
+      );
     } catch (e) {
       return ToolResult.error('Failed to apply patch: $e');
     }
@@ -434,7 +577,8 @@ class EditFileTool extends Tool {
 
   @override
   String get description =>
-      'Edit a file by replacing a contiguous target string with replacement text.';
+      'Edit a file by replacing a contiguous target string with replacement text. '
+      'The edit is verified by the language analyzer afterwards (unless verify=false).';
 
   @override
   Map<String, dynamic> get inputSchema => {
@@ -457,20 +601,46 @@ class EditFileTool extends Tool {
             'description':
                 'Whether to replace multiple occurrences (default: false).',
           },
+          'verify': {
+            'type': 'boolean',
+            'description':
+                'Run the language analyzer/linter after the edit. Default: true.',
+            'default': true,
+          },
         },
         'required': ['path', 'target_content', 'replacement_content'],
       };
 
   @override
-  String getLogSummary(Map<String, dynamic> input) => input['path'] as String;
+  String getLogSummary(Map<String, dynamic> input) =>
+      _stringArg(input, _pathKeys) ?? '';
 
   @override
   Future<ToolResult> execute(
       Map<String, dynamic> input, ToolContext context) async {
-    final relPath = input['path'] as String;
-    final targetContent = input['target_content'] as String;
-    final replacementContent = input['replacement_content'] as String;
-    final allowMultiple = input['allow_multiple'] as bool? ?? false;
+    final relPath = _stringArg(input, _pathKeys);
+    if (relPath == null) {
+      return ToolResult.error("Error: missing required 'path' argument");
+    }
+    final targetContent = _stringArg(input, _targetKeys);
+    if (targetContent == null) {
+      return ToolResult.error(
+          "Error: missing required 'target_content' argument");
+    }
+    final replacementValue = input['replacement_content'] ??
+        input['replacement'] ??
+        input['new_string'] ??
+        input['new_text'] ??
+        input['replace'];
+    if (replacementValue == null) {
+      return ToolResult.error(
+          "Error: missing required 'replacement_content' argument");
+    }
+    final replacementContent = replacementValue is String
+        ? replacementValue
+        : replacementValue.toString();
+    final allowMultiple = _boolArg(input, 'allow_multiple');
+    final shouldVerify = _boolArg(input, 'verify', fallback: true);
 
     final safePath =
         FileSystemTools.resolveSafePath(context.workspaceDir, relPath);
@@ -502,10 +672,27 @@ class EditFileTool extends Tool {
           : content.replaceFirst(targetContent, replacementContent);
 
       await file.writeAsString(updated);
+
+      final verification = shouldVerify
+          ? await _verifyEditedFile(context, relPath, patchBudget: false)
+          : ('', const <String, dynamic>{});
+
+      final output = StringBuffer()
+        ..write(
+          'Successfully edited $relPath (replaced $occurrences occurrence(s)).',
+        );
+      if (verification.$1.isNotEmpty) {
+        output.write('\n${verification.$1}');
+      }
+
       return ToolResult(
-        output:
-            'Successfully edited $relPath (replaced $occurrences occurrence(s)).',
-        metadata: {'path': relPath, 'occurrences': occurrences},
+        output: output.toString(),
+        isError: verification.$2['verified'] == false,
+        metadata: {
+          'path': relPath,
+          'occurrences': occurrences,
+          ...verification.$2,
+        },
       );
     } catch (e) {
       return ToolResult.error('Failed to edit file: $e');

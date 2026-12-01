@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
+import '../../engine/agent/attachments/attachment_kind.dart';
 import '../../engine/agent/slash_commands.dart';
 import '../../providers/gateway_provider.dart';
 import '../../core/constants.dart';
@@ -18,6 +19,7 @@ import '../widgets/chat_input_field.dart';
 import '../widgets/app_dialogs.dart';
 import '../../core/models/chat_message.dart';
 import '../../core/models/chat_session.dart';
+import '../../core/models/session_target.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, required this.sessionId});
@@ -176,15 +178,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final List<ChatAttachment> chatAttachments = [];
     for (final file in attachments) {
-      if (file.bytes != null) {
-        chatAttachments.add(
-          ChatAttachment(
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) continue;
+      chatAttachments.add(
+        ChatAttachment(
+          name: file.name,
+          mimeType: AttachmentTypes.resolveMimeType(
             name: file.name,
-            mimeType: _getMimeType(file.extension),
-            data: base64Encode(file.bytes!),
+            bytes: bytes,
           ),
-        );
-      }
+          data: base64Encode(bytes),
+        ),
+      );
     }
 
     notifier.addMessageEntry(widget.sessionId, {
@@ -204,8 +209,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           .firstOrNull;
 
       final AppConfig config = ref.read(configProvider);
-      final agentModel = currentSession?.model ?? config.agent.model;
-      final agentProvider = currentSession?.provider ?? config.agent.provider;
+      // Only an explicit session pin is sent along; otherwise the agent's own
+      // defaults decide (they must not be frozen into the session here).
+      final target = resolveSessionTarget(
+        session: currentSession,
+        config: config,
+      );
       final sessionAgentId = currentSession?.agentId;
       final sessionWorkspaceId = currentSession != null
           ? currentSession.workspaceId
@@ -214,47 +223,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await ref.read(gatewayClientProvider).call('agent.chat', {
         'content': text,
         'sessionId': widget.sessionId,
-        'model': agentModel,
-        'provider': agentProvider,
+        'model': target.isPinned ? target.model : null,
+        'provider': target.isPinned ? target.provider : null,
         if (sessionAgentId != null) 'agentId': sessionAgentId,
         if (sessionWorkspaceId != null && sessionWorkspaceId.isNotEmpty)
           'workspaceId': sessionWorkspaceId,
         'attachments': chatAttachments.map((a) => a.toJson()).toList(),
       });
     } catch (_) {}
-  }
-
-  String _getMimeType(String? extension) {
-    if (extension == null) return 'application/octet-stream';
-    switch (extension.toLowerCase()) {
-      case 'pdf':
-        return 'application/pdf';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'png':
-        return 'image/png';
-      case 'gif':
-        return 'image/gif';
-      case 'webp':
-        return 'image/webp';
-      case 'mp4':
-        return 'video/mp4';
-      case 'mov':
-        return 'video/quicktime';
-      case 'mp3':
-        return 'audio/mpeg';
-      case 'wav':
-        return 'audio/wav';
-      case 'm4a':
-        return 'audio/mp4';
-      case 'txt':
-        return 'text/plain';
-      case 'md':
-        return 'text/markdown';
-      default:
-        return 'application/octet-stream';
-    }
   }
 
   void _stopProcessing() {
@@ -655,6 +631,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                 if (index == visibleMessages.length) {
                   final agentId = currentSession?.agentId;
+                  final streamingTarget = resolveSessionTarget(
+                    session: currentSession,
+                    config: ref.read(configProvider),
+                  );
 
                   return Container(
                     key: key,
@@ -664,12 +644,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       isStreaming: true,
                       metadata: {
                         'agentId': agentId,
-                        'model':
-                            currentSession?.model ??
-                            ref.read(configProvider).agent.model,
-                        'provider':
-                            currentSession?.provider ??
-                            ref.read(configProvider).agent.provider,
+                        'model': ?streamingTarget.model,
+                        'provider': ?streamingTarget.provider,
                       },
                       activity: chatState.activity,
                       sessionId: widget.sessionId,
@@ -709,6 +685,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onSend: _sendMessage,
           onStop: _stopProcessing,
           isProcessing: chatState.isProcessing,
+          sessionId: widget.sessionId,
           onImmediateCommand: (cmd) => _sendMessage(cmd, const []),
         ),
       ],

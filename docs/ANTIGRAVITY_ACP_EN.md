@@ -79,6 +79,8 @@ Additionally, Ghost's core gateway exposes an ACP WebSocket route at `ws://127.0
 
 ## 3. Connecting to Google Antigravity (`agy`)
 
+### Configuration in `.antigravity/config.json` or `settings.json`
+
 Configure Ghost in `.antigravity/config.json` or editor `settings.json`:
 
 ```json

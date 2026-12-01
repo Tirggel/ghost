@@ -8,6 +8,7 @@ import 'package:logging/logging.dart';
 
 import '../../models/message.dart';
 import '../../models/provider.dart';
+import 'model_capability_resolver.dart';
 
 final _log = Logger('Ghost.GeminiProvider');
 
@@ -34,26 +35,18 @@ class GeminiProvider extends AIModelProvider {
   String get displayName => 'Google $model';
 
   @override
-  ModelCapabilities get capabilities {
-    final lower = model.toLowerCase();
-    
-    // Gemini 1.5, 2.0, 2.5, 3 are fully multimodal
-    if (lower.contains('gemini-1.5') ||
-        lower.contains('gemini-2.0') ||
-        lower.contains('gemini-2.5') ||
-        lower.contains('gemini-3')) {
-      return const ModelCapabilities(
-        supportsText: true,
-        supportsImage: true,
-        supportsVideo: true,
-        supportsAudio: true,
-        supportsPdf: true,
-      );
-    }
-    
-    // Default or older models
-    return ModelCapabilities.textOnly();
-  }
+  ModelCapabilities get capabilities =>
+      ModelCapabilityResolver.curated(providerId, modelId) ??
+      ModelCapabilities.textOnly();
+
+  /// Gemini's `DataPart` can carry every inline media type Ghost supports.
+  @override
+  Set<AttachmentKind> get supportedAttachmentKinds => const {
+        AttachmentKind.image,
+        AttachmentKind.audio,
+        AttachmentKind.video,
+        AttachmentKind.pdf,
+      };
 
   @override
   Future<AIResponse> chat({

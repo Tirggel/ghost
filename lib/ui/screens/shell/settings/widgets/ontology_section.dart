@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../../core/constants.dart';
 import '../../../../../core/gateway.dart';
@@ -149,7 +149,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
       final data = await ref.read(configProvider.notifier).backupOntology();
       if (data == null) return;
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await FilePicker.saveFile(
         dialogTitle: 'settings.memory.save_dialog_ontology'.tr(),
         fileName: 'ghost_ontology.json',
       );
@@ -176,7 +176,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
 
   Future<void> _restoreOntology() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
@@ -216,7 +216,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
           final fileName = options.anonymizePii
               ? 'ghost_ontology_sft_public.jsonl'
               : 'ghost_ontology_sft_private.jsonl';
-          final path = await FilePicker.platform.saveFile(
+          final path = await FilePicker.saveFile(
             dialogTitle: 'settings.memory.ontology_dataset_save_dialog'.tr(),
             fileName: fileName,
           );
@@ -225,7 +225,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
           return true;
         },
         onImportJsonl: () async {
-          final result = await FilePicker.platform.pickFiles(
+          final result = await FilePicker.pickFiles(
             type: FileType.custom,
             allowedExtensions: ['jsonl', 'txt'],
           );

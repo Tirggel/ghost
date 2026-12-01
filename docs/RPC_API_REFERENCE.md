@@ -60,9 +60,9 @@ Restarts the gateway server (and triggers full restart callback if attached).
 ### `config.get`
 Returns the complete application state.
 **Response includes:**
-- `agent`, `memory`, `user`, `identity`, `integrations`, `channels`, `tools`, `security`, `workspaces`, `customAgents`, `gateway`.
+- `agent`, `memory`, `user`, `identity`, `integrations`, `channels`, `tools`, `security`, `workspaces`, `customAgents`, `gateway`, `coding`.
 - `vault.keys`: List of keys stored in the encrypted vault.
-- `detectedLocalProviders`: Auto-detected local AI endpoints (e.g. Ollama, LM Studio).
+- `detectedLocalProviders`: Auto-detected local AI endpoints (e.g. Ollama, LM Studio, llama.cpp).
 
 ### `config.getKey` / `config.setKey`
 Manage API keys and secrets in the encrypted vault.
@@ -77,6 +77,9 @@ Retrieves the secure token for a communication channel.
 
 **Response:**
 - `token`: (String)
+
+### `config.getTelegramToken`
+Legacy helper that returns the stored Telegram bot token (`token`: String). Prefer `config.getChannelToken` with `channelId: "telegram"`.
 
 ### `config.testKey`
 Tests a connection or key validity (`service`, `key`).
@@ -94,10 +97,45 @@ Lists available models for a provider.
 - `apiKey`: (String, optional)
 
 ### `config.getModelCapabilities`
-Returns details about what a specific model supports (e.g., tools, vision).
+Returns the input modalities of a specific model, with provenance.
+
 **Params:**
 - `provider`: (String)
 - `model`: (String)
+- `forceRefresh`: (bool, optional) Bypasses the 15-minute metadata cache.
+
+**Response:**
+- `capabilities`: `{text, image, audio, video, pdf, known}` (booleans).
+  `known: false` means "could not be determined" — not "text-only".
+- `source`: `metadata` (provider API), `curated` (Ghost family table),
+  `override` (user), `autoLearned` (learned from a provider error) or `unknown`.
+- `detail`: (String, optional) Short explanation of the source.
+
+Capabilities are intersected with what Ghost can actually serialize on the
+wire, so a modality is only reported as supported when the request path can
+deliver it (the Gemini provider transports image/audio/video/PDF; the
+OpenAI-compatible, Anthropic and Ollama providers transport images).
+
+### `config.getModelCapabilitiesOverrides`
+Returns all stored per-model overrides (`overrides`, keyed `provider/model`).
+
+### `config.setModelCapabilitiesOverride`
+Stores or removes a user override.
+**Params:**
+- `provider`, `model`: (String)
+- `capabilities`: (object or null) `{text, image, audio, video, pdf}`; `null`
+  removes the override and restores detection.
+
+### `config.listModelsDetailed` (capabilities)
+Each entry is `{id, capabilities, source}` (`source` as above).
+
+### `agent.chat` attachments
+`attachments` is an array of `{name, mimeType, data}` with `data` as base64.
+The engine projects them per model: native modalities are sent as provider
+parts, PDFs/text files are embedded as bounded text, and anything the model or
+transport cannot handle is replaced by an explicit `[ATTACHMENT NOTICE]` in the
+prompt (never dropped silently). Limits: 10 MB per image, 20 MB per
+PDF/audio/video file, 6 images per message.
 
 ### `config.testEmbedding`
 Tests if a provider/model combination supports vector embeddings (`provider`, `model`).
@@ -164,7 +202,9 @@ Sends a message to an agent (supports `/goal`, `/plan`, `/review`, `/fix`, `/thi
 - `workspaceId`: (String, optional) Registered project ID (or `"default"`) to scope this turn's workspace via `workspaceDirOverride` without mutating concurrent sessions.
 - `workspaceDir`: (String, optional) Trusted dynamic workspace directory override (validated against registered workspaces).
 - `channelType`: (String, optional) Channel identifier (e.g. `"gateway"`, `"vscode"`).
-- `peerId`, `groupId`, `model`, `provider`: (String, optional)
+- `peerId`, `groupId`: (String, optional)
+- `model`, `provider`: (String, optional) Per-turn override (`overrideModel: true` also pins the session). Values without `overrideModel` are only echoed by the UI and do **not** change the session default.
+- `overrideModel`: (bool, optional) Persist `model`/`provider` as the explicit session pin.
 
 **Response:**
 - `sessionId`: (String)
@@ -199,7 +239,7 @@ Deletes a single session, a batch of sessions, or all sessions.
 Deletes all persisted sessions and broadcasts `agent.sessions_cleared`.
 
 ### `agent.setSessionModel`
-Updates the LLM model and optional provider for a specific session (`sessionId`, `model`, optional `provider`).
+Pins the LLM model and optional provider for a specific session (`sessionId`, `model`, optional `provider`); creates the session when it does not exist yet. `model: "auto"` clears the pin, so `Auto (Ontology)` routing applies again.
 
 ### `agent.setSessionTitle`
 Manually renames a session (`sessionId`, `title`) with `isTitleManual: true` protection against automatic re-titling, and broadcasts `agent.session_updated`.
@@ -318,6 +358,81 @@ Removes a registered project (`id`: String) from Ghost's list without deleting a
 
 ---
 
+## 🧑‍💻 Coding & MCP
+
+Implemented in [`coding_router.dart`](../lib/engine/gateway/coding_router.dart) and the coding runtime. Endpoints and MCP servers are `OntologyNode`s, so every change is part of `ontology_backup.json`.
+
+### `config.updateCoding`
+Updates the `coding` block of `config.json` / `ghost.json`. All fields are optional and merged into the current configuration.
+**Params:**
+- `enabled`: (bool) Master switch; `false` disables routing, MCP and verification.
+- `autoRoute`: (bool) Resolve coding agent/endpoint from the ontology per turn.
+- `verifyAfterEdit`: (bool) Run analyzer/linter verification after `apply_patch` / `edit_file`.
+- `mcpEnabled`: (bool) Allow lazy MCP servers.
+- `mcpIdleTimeoutSeconds`: (int) `10–3600`.
+- `maxConcurrentMcpServers`: (int) `1–10`.
+- `maxVerifyAttempts`: (int) `0–5`.
+
+**Response:**
+- `status`: `"ok"`
+- `coding`: the updated configuration block (same shape as `config.get`).
+
+### `coding.status`
+Returns the effective coding state.
+**Response:**
+- `enabled`, `autoRoute`, `verifyAfterEdit`, `mcpEnabled` (bool)
+- `endpoints`, `endpointsOnline`, `servers`, `serversRunning` (int)
+
+### `coding.endpoints.list`
+Lists all `InferenzEndpunkt` nodes with live health.
+**Response:**
+- `endpoints`: array of
+  `{key, label, providerType, providerId, baseUrl, modelId, ctx, schemaMode, fimMode, costTier, priority, enabled, status: {online, checkedAt, detail}}`.
+
+### `coding.endpoints.probe`
+Probes one endpoint or all endpoints (500 ms connect timeout for local endpoints, 30 s cache).
+**Params:**
+- `key`: (String, optional) Probe only this canonical key; omit to probe all.
+
+**Response:**
+- With `key`: `{key, online, endpoints}`
+- Without `key`: `{online: {<key>: <bool>}, endpoints}`
+
+### `coding.endpoints.update`
+Updates an endpoint node in the ontology. At least one updatable field is required.
+**Params:**
+- `key`: (String, required) Canonical key, e.g. `endpoint:coding_3b`.
+- `providerType`: `"ollama" | "llama_cpp" | "openai_compatible" | "native_provider"`
+- `baseUrl`, `modelId`, `providerId`, `apiKeyRef`: (String)
+- `ctx`: (int)
+- `schemaMode`: `"native_tools" | "json_schema" | "gbnf"`
+- `fimMode`: `"generate" | "infill" | "none"`
+- `enabled`: (bool)
+
+**Response:**
+- `status`: `"ok"`, `endpoint`: the updated payload, `endpoints`: full list.
+- Broadcasts `coding.changed` with `{"action": "endpoint.update"}`.
+
+### `coding.mcp.list`
+Lists configured MCP servers.
+**Response:**
+- `servers`: array of `{key, label, transport, command, args, url, enabled, languages, idleTimeoutSeconds, lookupTools, verifyTools, state}`.
+  `state` is one of `idle | running | cooldown | disabled`.
+
+### `coding.mcp.setEnabled`
+Enables or disables an MCP server (`key`: String, `enabled`: bool). Disabling stops a running server.
+**Response:**
+- `status`: `"ok"`, `servers`: full list.
+- Broadcasts `coding.changed` with `{"action": "mcp.toggle"}`.
+
+### `coding.mcp.stop`
+Stops a running MCP server (`key`: String).
+**Response:**
+- `status`: `"ok"`, `servers`: full list.
+- Broadcasts `coding.changed` with `{"action": "mcp.stop"}`.
+
+---
+
 ## 🛠️ Agent Management
 
 ### `config.addCustomAgent`
@@ -336,7 +451,7 @@ Deletes a custom agent (`id`: String) and its avatar.
 ## 📦 Skills Management
 
 ### `skills.list`
-Lists all installed skills (including `category`, `requiresHitl`, `securityLevel`, `requiredSkills`).
+Lists all installed skills (including `category`, `requiresHitl`, `hitlExempt`, `system1Exempt`, `securityLevel`, `requiredSkills`).
 
 ### `skills.create`
 Creates a new skill from a template (`name`, optional `description`, `type`: `"python"|"node"|"markdown"`, optional `emoji`).
@@ -346,6 +461,9 @@ Installs a skill from base64 ZIP (`zip`), local directory (`path`), or GitHub UR
 
 ### `skills.getMarkdown` / `skills.updateMarkdown`
 Read or modify `SKILL.md` (`slug`, and `content` for update).
+
+### `skills.setPolicy`
+Sets the per-skill HITL / System-1 toggles (`slug`, optional `hitlExempt`, optional `system1Exempt`). `true` disables the respective check for that skill; omitted fields stay unchanged. Persisted as `hitl_exempt` / `system1_exempt` in the skill's `_meta.json` and rejected for `critical`/`finance`/`security` skills.
 
 ### `skills.backup` / `skills.restore`
 Back up or restore the entire skills library.
@@ -534,6 +652,7 @@ The gateway broadcasts real-time events to all authenticated clients:
 - `agent.runs_changed`: Active subagent runs updated `{ "activeCount": 2 }`
 - `workspaces.changed`: Project added, created, selected, removed, or synced `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`
 - `config.changed` / `skills.changed` / `design.changed`: Configuration or asset updates
+- `coding.changed`: Inference endpoint or MCP server changed `{ "action": "endpoint.update"|"mcp.toggle"|"mcp.stop" }`
 - `ontology.changed`: Knowledge Graph nodes, edges, or rules updated
 - `automations.changed`: Automation created, updated, deleted, or run state changed `{ "automationId": "...", "action": "..." }`
 - `automations.run_updated`: Live run progress/completion `{ "automationId": "...", "run": { ... } }`

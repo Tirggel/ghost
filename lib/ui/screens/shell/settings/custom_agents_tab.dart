@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
@@ -405,11 +405,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
     final availableProviders = AppConstants.aiProviders.where((p) {
       final id = p['id']!;
       if (id == _selectedProvider) return true;
-      final isLocal = id == 'ollama' ||
-          id == 'ipex-llm' ||
-          id == 'vllm' ||
-          id == 'litellm' ||
-          id == 'lmstudio';
+      final isLocal = AppConstants.isLocalProvider(id);
       final storageKey = isLocal ? '${id}_base_url' : '${id}_api_key';
 
       final isAlreadySet = vaultKeys.contains(storageKey);
@@ -1154,7 +1150,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
 
   Future<void> _onPickAvatar() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.image,
         withData: true,
       );

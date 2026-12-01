@@ -1,10 +1,22 @@
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:typed_data';
+
 import 'package:easy_localization/easy_localization.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../core/constants.dart';
+import '../../engine/agent/attachments/attachment_kind.dart';
+import '../../engine/agent/attachments/attachment_limits.dart';
 import '../../providers/gateway_provider.dart';
 import '../../providers/stt_provider.dart';
+import '../utils/image_resize.dart';
+import 'app_dialogs.dart';
+import 'app_snackbar.dart';
+
+/// What the attach menu currently picks.
+enum _AttachMode { document, image, audio, video, any }
 
 class ChatInputField extends ConsumerStatefulWidget {
   const ChatInputField({
@@ -13,6 +25,7 @@ class ChatInputField extends ConsumerStatefulWidget {
     required this.onSend,
     required this.onStop,
     required this.isProcessing,
+    required this.sessionId,
     this.onImmediateCommand,
   });
 
@@ -20,14 +33,41 @@ class ChatInputField extends ConsumerStatefulWidget {
   final void Function(String, List<PlatformFile>) onSend;
   final VoidCallback onStop;
   final bool isProcessing;
+
+  /// Chat session whose model capabilities gate the attach menu.
+  final String sessionId;
   final void Function(String command)? onImmediateCommand;
 
   @override
   ConsumerState<ChatInputField> createState() => _ChatInputFieldState();
 }
 
+/// A picked attachment with its decoded bytes and classification.
+class _PendingAttachment {
+  const _PendingAttachment({
+    required this.file,
+    required this.bytes,
+    required this.kind,
+    required this.mimeType,
+  });
+
+  final PlatformFile file;
+  final Uint8List bytes;
+  final AttachmentKind kind;
+  final String mimeType;
+
+  /// True when the resolved model explicitly cannot process this kind.
+  bool blockedFor(ModelCapabilities capabilities) {
+    if (!capabilities.isKnown) return false;
+    return !capabilities.supportsKind(kind);
+  }
+}
+
 class _ChatInputFieldState extends ConsumerState<ChatInputField> {
-  final List<PlatformFile> _attachments = [];
+  final List<_PendingAttachment> _attachments = [];
+  static const AttachmentProjectionLimits _limits =
+      AttachmentProjectionLimits();
+  bool _preparing = false;
   bool _showSlashMenu = false;
   String _slashFilter = '';
 
@@ -224,32 +264,157 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
     });
   }
 
-  Future<void> _pickFiles(ModelCapabilities caps) async {
-    final List<String> allowedExtensions = [];
-    if (caps.supportsPdf) allowedExtensions.add('pdf');
-    if (caps.supportsText) {
-      allowedExtensions.addAll(['txt', 'md', 'dart', 'py', 'js', 'json']);
-    }
+  /// Extensions offered by the "document" picker: everything Ghost can turn
+  /// into prompt text, plus PDF.
+  static List<String> get _documentExtensions {
+    final extensions = <String>{'pdf', ...AttachmentTypes.textExtensions};
+    final list = extensions.toList()..sort();
+    return list;
+  }
 
-    final FileType type =
-        (caps.supportsImage || caps.supportsVideo || caps.supportsAudio)
-        ? FileType.any
-        : FileType.custom;
-
+  Future<Uint8List?> _bytesOf(PlatformFile file) async {
+    if (file.bytes != null) return file.bytes;
+    if (kIsWeb) return null;
     try {
-      final result = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
-        type: type,
-        allowedExtensions: type == FileType.custom ? allowedExtensions : null,
-      );
+      return await file.xFile.readAsBytes();
+    } catch (e) {
+      debugPrint('Could not read attachment bytes: $e');
+      return null;
+    }
+  }
 
-      if (result != null) {
-        setState(() {
-          _attachments.addAll(result.files);
-        });
-      }
+  Future<void> _pickAttachments(
+    _AttachMode mode,
+    ModelCapabilityInfo capabilities,
+  ) async {
+    try {
+      final result = await FilePicker.pickFiles(
+        allowMultiple: true,
+        // Desktop pickers return only a path, so the bytes are read through
+        // PlatformFile.xFile after a size pre-check (see _addPickedFiles). On
+        // web the blob has to be materialized by the picker itself.
+        withData: kIsWeb,
+        type: switch (mode) {
+          _AttachMode.document => FileType.custom,
+          _AttachMode.image => FileType.image,
+          _AttachMode.audio => FileType.audio,
+          _AttachMode.video => FileType.video,
+          _AttachMode.any => FileType.any,
+        },
+        allowedExtensions:
+            mode == _AttachMode.document ? _documentExtensions : null,
+      );
+      if (result == null) return;
+      await _addPickedFiles(result.files, capabilities);
     } catch (e) {
       debugPrint('File picker error: $e');
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          'chat.attachments.pick_failed'.tr(namedArgs: {'error': '$e'}),
+        );
+      }
+    }
+  }
+
+  Future<void> _addPickedFiles(
+    List<PlatformFile> files,
+    ModelCapabilityInfo capabilities,
+  ) async {
+    setState(() => _preparing = true);
+    final added = <_PendingAttachment>[];
+    final rejected = <String>[];
+
+    for (final file in files) {
+      // Never read a huge file into memory just to reject it afterwards.
+      final preliminaryKind = AttachmentTypes.classify(name: file.name);
+      final preliminaryLimit = preliminaryKind == AttachmentKind.image
+          ? _limits.maxImageBytes
+          : _limits.maxBinaryBytes;
+      if (file.size > preliminaryLimit) {
+        rejected.add(
+          '${file.name} (${AttachmentProjectionLimits.formatBytes(file.size)}'
+          ' > ${AttachmentProjectionLimits.formatBytes(preliminaryLimit)})',
+        );
+        continue;
+      }
+      final bytes = await _bytesOf(file);
+      if (bytes == null || bytes.isEmpty) {
+        rejected.add('${file.name} (${'chat.attachments.unreadable'.tr()})');
+        continue;
+      }
+      var preparedBytes = bytes;
+      var kind = AttachmentTypes.classify(
+        name: file.name,
+        bytes: bytes,
+      );
+      var mimeType = AttachmentTypes.resolveMimeType(
+        name: file.name,
+        bytes: bytes,
+      );
+      if (kind == AttachmentKind.image) {
+        // Large raster images are downscaled before they enter the session
+        // history (base64) or the provider request.
+        final prepared = await prepareImageForUpload(preparedBytes, mimeType);
+        preparedBytes = prepared.$1;
+        mimeType = prepared.$2;
+        kind = AttachmentTypes.classify(
+          name: file.name,
+          mimeType: mimeType,
+          bytes: preparedBytes,
+        );
+      }
+      final limit = kind == AttachmentKind.image
+          ? _limits.maxImageBytes
+          : _limits.maxBinaryBytes;
+      if (preparedBytes.length > limit) {
+        rejected.add(
+          '${file.name} (${AttachmentProjectionLimits.formatBytes(preparedBytes.length)}'
+          ' > ${AttachmentProjectionLimits.formatBytes(limit)})',
+        );
+        continue;
+      }
+      added.add(
+        _PendingAttachment(
+          file: PlatformFile(
+            name: file.name,
+            size: preparedBytes.length,
+            bytes: preparedBytes,
+            path: file.path,
+          ),
+          bytes: preparedBytes,
+          kind: kind,
+          mimeType: mimeType,
+        ),
+      );
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _preparing = false;
+      _attachments.addAll(added);
+    });
+
+    if (rejected.isNotEmpty && mounted) {
+      AppSnackBar.showError(
+        context,
+        'chat.attachments.skipped'.tr(namedArgs: {'files': rejected.join('\n')}),
+      );
+    }
+
+    // Known-unsupported modalities may be attached (the user might want to
+    // switch models), but say so immediately instead of at send time.
+    final blocked = added.where((a) => a.blockedFor(capabilities.capabilities));
+    if (blocked.isNotEmpty && mounted) {
+      AppSnackBar.showError(
+        context,
+        'chat.attachments.blocked_hint'.tr(
+          namedArgs: {
+            'files': blocked.map((a) => a.file.name).join(', '),
+            'model': _modelLabel(),
+          },
+        ),
+      );
     }
   }
 
@@ -259,18 +424,210 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
     });
   }
 
-  void _handleSend() {
+  String _modelLabel() {
+    final target = ref.read(sessionTargetProvider(widget.sessionId));
+    return target.model ?? '?';
+  }
+
+  Future<void> _handleSend() async {
     if (widget.controller.text.trim().isEmpty && _attachments.isEmpty) return;
-    widget.onSend(widget.controller.text, List.from(_attachments));
-    setState(() {
-      _attachments.clear();
-    });
+
+    // Wait for the (cached) capability lookup instead of treating a pending
+    // lookup as "unknown" and asking for confirmation on every first send.
+    final capabilityInfo = await ref
+        .read(sessionModelCapabilitiesProvider(widget.sessionId).future);
+    final capabilities = capabilityInfo.capabilities;
+    if (!mounted) return;
+
+    var attachments = List<_PendingAttachment>.from(_attachments);
+
+    final totalBytes =
+        attachments.fold<int>(0, (sum, attachment) => sum + attachment.bytes.length);
+    if (totalBytes > _limits.maxMessageBytes) {
+      AppSnackBar.showError(
+        context,
+        'chat.attachments.total_too_large'.tr(
+          namedArgs: {
+            'limit': AttachmentProjectionLimits.formatBytes(
+              _limits.maxMessageBytes,
+            ),
+          },
+        ),
+      );
+      return;
+    }
+
+    final imageCount = attachments
+        .where((attachment) => attachment.kind == AttachmentKind.image)
+        .length;
+    if (imageCount > _limits.maxImagesPerMessage) {
+      AppSnackBar.showError(
+        context,
+        'chat.attachments.too_many_images'.tr(
+          namedArgs: {'limit': '${_limits.maxImagesPerMessage}'},
+        ),
+      );
+      return;
+    }
+
+    if (!capabilities.isKnown && attachments.isNotEmpty) {
+      final proceed = await AppAlertDialog.showConfirmation(
+        context: context,
+        title: 'chat.attachments.unknown_title'.tr(),
+        content: 'chat.attachments.unknown_body'.tr(
+          namedArgs: {
+            'model': _modelLabel(),
+            'files': attachments.map((a) => '• ${a.file.name}').join('\n'),
+          },
+        ),
+        confirmLabel: 'chat.attachments.send_anyway'.tr(),
+        cancelLabel: 'common.cancel'.tr(),
+      );
+      if (proceed != true) return;
+    }
+
+    final blocked =
+        attachments.where((a) => a.blockedFor(capabilities)).toList();
+    if (blocked.isNotEmpty) {
+      final proceed = await AppAlertDialog.showConfirmation(
+        context: context,
+        title: 'chat.attachments.unsupported_title'.tr(),
+        content: 'chat.attachments.unsupported_body'.tr(
+          namedArgs: {
+            'model': _modelLabel(),
+            'files': blocked.map((a) => '• ${a.file.name}').join('\n'),
+          },
+        ),
+        confirmLabel: 'chat.attachments.remove_and_send'.tr(),
+        cancelLabel: 'common.cancel'.tr(),
+        isDestructive: true,
+      );
+      if (proceed != true) return;
+      attachments = attachments
+          .where((a) => !a.blockedFor(capabilities))
+          .toList();
+    }
+
+    final text = widget.controller.text;
+    if (attachments.isEmpty && text.trim().isEmpty) {
+      setState(() => _attachments.clear());
+      return;
+    }
+
+    final files = attachments
+        .map(
+          (a) => PlatformFile(
+            name: a.file.name,
+            size: a.bytes.length,
+            bytes: a.bytes,
+            path: a.file.path,
+          ),
+        )
+        .toList();
+
+    setState(() => _attachments.clear());
+    widget.onSend(text, files);
+  }
+
+  List<PopupMenuEntry<_AttachMode>> _attachMenuItems(
+    ModelCapabilityInfo capabilityInfo,
+  ) {
+    final capabilities = capabilityInfo.capabilities;
+    final model = _modelLabel();
+
+    PopupMenuItem<_AttachMode> item({
+      required _AttachMode mode,
+      required IconData icon,
+      required String labelKey,
+      required bool supported,
+    }) {
+      final enabled = supported || !capabilities.isKnown;
+      final hintKey = enabled && !supported
+          ? 'chat.attachments.menu_unknown'
+          : (!enabled ? 'chat.attachments.menu_unsupported' : null);
+      return PopupMenuItem<_AttachMode>(
+        value: mode,
+        enabled: enabled,
+        height: hintKey == null ? 44 : 58,
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: enabled ? AppColors.textMain : AppColors.textDim,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    labelKey.tr(),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: enabled ? AppColors.white : AppColors.textDim,
+                    ),
+                  ),
+                  if (hintKey != null)
+                    Text(
+                      hintKey.tr(namedArgs: {'model': model}),
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.textDim,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return [
+      item(
+        mode: _AttachMode.document,
+        icon: Icons.description_outlined,
+        labelKey: 'chat.attachments.menu_document',
+        supported: true,
+      ),
+      item(
+        mode: _AttachMode.image,
+        icon: Icons.image_outlined,
+        labelKey: 'chat.attachments.menu_image',
+        supported: capabilities.supportsImage,
+      ),
+      item(
+        mode: _AttachMode.audio,
+        icon: Icons.audiotrack_outlined,
+        labelKey: 'chat.attachments.menu_audio',
+        supported: capabilities.supportsAudio,
+      ),
+      item(
+        mode: _AttachMode.video,
+        icon: Icons.video_library_outlined,
+        labelKey: 'chat.attachments.menu_video',
+        supported: capabilities.supportsVideo,
+      ),
+      const PopupMenuDivider(),
+      item(
+        mode: _AttachMode.any,
+        icon: Icons.attach_file_rounded,
+        labelKey: 'chat.attachments.menu_any',
+        supported: true,
+      ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final capsAsync = ref.watch(currentModelCapabilitiesProvider);
-    final caps = capsAsync.value ?? ModelCapabilities.textOnly();
+    final capsAsync = ref.watch(sessionModelCapabilitiesProvider(widget.sessionId));
+    final capabilityInfo =
+        capsAsync.value ?? ModelCapabilityInfo.unknown('capabilities loading');
+    final capabilities = capabilityInfo.capabilities;
+    final modelLabel =
+        ref.watch(sessionTargetProvider(widget.sessionId)).model ?? '?';
     final sttState = ref.watch(sttProvider);
 
     final filteredCommands = _slashCommands.where((cmd) {
@@ -286,44 +643,73 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
         children: [
           if (_attachments.isNotEmpty)
             Container(
-              height: 60,
+              height: 72,
               padding: const EdgeInsets.only(bottom: 8),
               child: ListView.builder(
                 scrollDirection: Axis.horizontal,
                 itemCount: _attachments.length,
                 itemBuilder: (context, index) {
-                  final file = _attachments[index];
+                  final attachment = _attachments[index];
+                  final blocked = attachment.blockedFor(capabilities);
                   return Container(
                     margin: const EdgeInsets.only(right: 8),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
-                      vertical: 4,
+                      vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.border),
+                      border: Border.all(
+                        color: blocked
+                            ? AppConstants.iconColorError
+                            : AppColors.border,
+                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          _getFileIcon(file.extension),
-                          size: 16,
-                          color: AppColors.textDim,
-                        ),
-                        const SizedBox(width: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(
-                            file.name,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.white,
+                        _AttachmentThumb(attachment: attachment),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 140),
+                              child: Text(
+                                attachment.file.name,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.white,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                            Text(
+                              AttachmentProjectionLimits.formatBytes(
+                                attachment.bytes.length,
+                              ),
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: AppColors.textDim,
+                              ),
+                            ),
+                          ],
                         ),
+                        if (blocked) ...[
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: 'chat.attachments.blocked_chip'.tr(
+                              namedArgs: {'model': modelLabel},
+                            ),
+                            child: const Icon(
+                              Icons.warning_amber_rounded,
+                              size: 16,
+                              color: AppConstants.iconColorError,
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: 4),
                         InkWell(
                           onTap: () => _removeAttachment(index),
@@ -476,14 +862,29 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
             ),
             child: Row(
               children: [
-                IconButton(
-                  onPressed: () => _pickFiles(caps),
-                  icon: const Icon(
-                    Icons.add_circle_outline_rounded,
-                    color: AppColors.textDim,
+                if (_preparing)
+                  const Padding(
+                    padding: EdgeInsets.all(12.0),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppConstants.iconColorPrimary,
+                      ),
+                    ),
+                  )
+                else
+                  PopupMenuButton<_AttachMode>(
+                    tooltip: 'chat.attach_files'.tr(),
+                    icon: const Icon(
+                      Icons.add_circle_outline_rounded,
+                      color: AppColors.textDim,
+                    ),
+                    onSelected: (mode) =>
+                        _pickAttachments(mode, capabilityInfo),
+                    itemBuilder: (context) => _attachMenuItems(capabilityInfo),
                   ),
-                  tooltip: 'chat.attach_files'.tr(),
-                ),
                 Expanded(
                   child: TextField(
                     controller: widget.controller,
@@ -577,28 +978,53 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
       ),
     );
   }
+}
 
-  IconData _getFileIcon(String? extension) {
-    if (extension == null) return Icons.insert_drive_file_outlined;
-    switch (extension.toLowerCase()) {
-      case 'pdf':
-        return Icons.picture_as_pdf_outlined;
-      case 'jpg':
-      case 'jpeg':
-      case 'png':
-      case 'gif':
-      case 'webp':
-        return Icons.image_outlined;
-      case 'mp4':
-      case 'mov':
-      case 'avi':
-        return Icons.video_library_outlined;
-      case 'mp3':
-      case 'wav':
-      case 'm4a':
-        return Icons.audiotrack_outlined;
-      default:
-        return Icons.insert_drive_file_outlined;
+/// Small preview of a pending attachment: image thumbnail or kind icon.
+class _AttachmentThumb extends StatelessWidget {
+  const _AttachmentThumb({required this.attachment});
+
+  final _PendingAttachment attachment;
+
+  @override
+  Widget build(BuildContext context) {
+    if (attachment.kind == AttachmentKind.image) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Image.memory(
+          attachment.bytes,
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => Icon(
+            _iconForKind(attachment.kind),
+            size: 18,
+            color: AppColors.textDim,
+          ),
+        ),
+      );
     }
+    return Icon(
+      _iconForKind(attachment.kind),
+      size: 18,
+      color: AppColors.textDim,
+    );
+  }
+}
+
+IconData _iconForKind(AttachmentKind kind) {
+  switch (kind) {
+    case AttachmentKind.image:
+      return Icons.image_outlined;
+    case AttachmentKind.audio:
+      return Icons.audiotrack_outlined;
+    case AttachmentKind.video:
+      return Icons.video_library_outlined;
+    case AttachmentKind.pdf:
+      return Icons.picture_as_pdf_outlined;
+    case AttachmentKind.text:
+      return Icons.description_outlined;
+    case AttachmentKind.other:
+      return Icons.insert_drive_file_outlined;
   }
 }

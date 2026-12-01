@@ -9,6 +9,7 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/skill.dart';
+import '../models/skill_policy.dart';
 import '../tools/exec.dart';
 
 final _log = Logger('Ghost.SkillManager');
@@ -202,6 +203,12 @@ class SkillManager {
     final explicitHitl = _parseOptionalBool(
       metaData?['requires_hitl'] ?? metaData?['requiresHitl'],
     );
+    final hitlExempt = SkillPolicy.parseFlag(
+      metaData?[SkillPolicyKeys.hitlExempt] ?? metaData?['hitlExempt'],
+    );
+    final system1Exempt = SkillPolicy.parseFlag(
+      metaData?[SkillPolicyKeys.system1Exempt] ?? metaData?['system1Exempt'],
+    );
     final requiredSkills = _parseStringList(
       metaData?['requires_skills'] ?? metaData?['requiredSkills'],
     );
@@ -232,6 +239,8 @@ class SkillManager {
       emoji: metaData?['emoji'] as String?,
       category: category,
       requiresHitl: requiresHitl,
+      hitlExempt: hitlExempt,
+      system1Exempt: system1Exempt,
       securityLevel: securityLevel,
       requiredSkills: requiredSkills,
       hasPython: hasPython,
@@ -834,6 +843,78 @@ class SkillManager {
     }
     await skillFile.writeAsString(content);
     _emitSkillsChanged();
+  }
+
+  /// Updates the per-skill HITL / System-1 governance toggles.
+  ///
+  /// The flags are persisted in the skill's own `_meta.json` so they survive
+  /// restarts, backups and re-syncs of the ontology graph. Locked skills
+  /// (critical / finance / security) cannot opt out of either gate.
+  Future<Skill> updateSkillPolicy(
+    String slug, {
+    bool? hitlExempt,
+    bool? system1Exempt,
+  }) async {
+    if (hitlExempt == null && system1Exempt == null) {
+      throw ArgumentError('No skill policy change requested.');
+    }
+
+    final skillDir = Directory(p.join(skillsDir, slug));
+    if (!await skillDir.exists()) {
+      throw Exception('Skill "$slug" not found.');
+    }
+
+    final installed = await loadSkills();
+    Skill? current;
+    for (final skill in installed) {
+      if (skill.slug == slug) {
+        current = skill;
+        break;
+      }
+    }
+    if (current == null) {
+      throw Exception('Skill "$slug" could not be read.');
+    }
+    if (current.governanceLocked &&
+        (hitlExempt == true || system1Exempt == true)) {
+      throw Exception(
+        'Skill "$slug" is a ${current.securityLevel}/${current.category} '
+        'skill — HITL and System-1 checks cannot be disabled for it.',
+      );
+    }
+
+    final metaFile = File(p.join(skillDir.path, '_meta.json'));
+    final Map<String, dynamic> metaData = <String, dynamic>{};
+    if (await metaFile.exists()) {
+      final raw = await metaFile.readAsString();
+      if (raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map) {
+          throw Exception(
+            'Cannot update skill "$slug": _meta.json does not contain an object.',
+          );
+        }
+        metaData.addAll(Map<String, dynamic>.from(decoded));
+      }
+    }
+
+    if (hitlExempt != null) {
+      metaData[SkillPolicyKeys.hitlExempt] = hitlExempt;
+    }
+    if (system1Exempt != null) {
+      metaData[SkillPolicyKeys.system1Exempt] = system1Exempt;
+    }
+
+    await metaFile.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(metaData),
+    );
+    _emitSkillsChanged();
+
+    final reloaded = await loadSkills();
+    for (final skill in reloaded) {
+      if (skill.slug == slug) return skill;
+    }
+    throw Exception('Skill "$slug" could not be reloaded after the update.');
   }
 
   /// Creates a new skill from a template.

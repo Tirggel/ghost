@@ -28,13 +28,13 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.1'
           channel: 'stable'
           cache: true
 
       - name: Install ObjectBox Native Library (Linux)
         run: |
-          bash docs/installation/scripts/download.sh --install 5.3.2 Linux x86_64
+          bash docs/installation/scripts/download.sh --install 6.0.0-rc Linux x86_64
 
       - name: Install Dart/Flutter Dependencies
         run: flutter pub get
@@ -88,14 +88,14 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.1'
           channel: 'stable'
           cache: true
 
       - name: Download ObjectBox Native Library (Windows)
         shell: pwsh
         run: |
-          $version = "5.3.2"
+          $version = "6.0.0-rc"
           $url = "https://github.com/objectbox/objectbox-c/releases/download/v$version/objectbox-windows-x64.zip"
           New-Item -ItemType Directory -Force -Path "download/objectbox" | Out-Null
           Invoke-WebRequest -Uri $url -OutFile "download/objectbox.zip"
@@ -144,14 +144,14 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.1'
           channel: 'stable'
           cache: true
 
       - name: Download ObjectBox Native Library (macOS)
         run: |
           mkdir -p download/objectbox
-          curl -L --fail -o download/objectbox.zip "https://github.com/objectbox/objectbox-c/releases/download/v5.3.2/objectbox-macos-universal.zip"
+          curl -L --fail -o download/objectbox.zip "https://github.com/objectbox/objectbox-c/releases/download/v6.0.0-rc/objectbox-macos-universal.zip"
           unzip -o download/objectbox.zip -d download/objectbox
           sudo mkdir -p /usr/local/lib
           sudo cp download/objectbox/lib/libobjectbox.dylib /usr/local/lib/

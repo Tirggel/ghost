@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../providers/shell_provider.dart';
 import '../../../widgets/app_styles.dart';
@@ -7,6 +7,7 @@ import 'design_systems_tab.dart';
 import 'memory_tab.dart';
 import 'browser_tab.dart';
 import 'filesystem_tab.dart';
+import 'coding_tab.dart';
 
 class ToolboxTab extends ConsumerStatefulWidget {
 
@@ -31,6 +32,7 @@ class _ToolboxTabState extends ConsumerState<ToolboxTab> {
     'settings.memory.tab',
     'settings.browser.tab',
     'settings.workspace.tab',
+    'settings.coding.tab',
   ];
 
   @override
@@ -67,6 +69,11 @@ class _ToolboxTabState extends ConsumerState<ToolboxTab> {
           FilesystemTab(
             topPadding: 0,
             onBack: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 3),
+            onNext: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 5),
+          ),
+          CodingTab(
+            topPadding: 0,
+            onBack: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 4),
             onNext: widget.onNext,
           ),
         ],

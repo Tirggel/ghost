@@ -69,6 +69,7 @@ export 'engine/tools/browser.dart';
 export 'engine/tools/memory.dart';
 export 'engine/tools/ontology.dart';
 export 'engine/tools/skills.dart';
+export 'engine/tools/coding.dart';
 export 'engine/tools/agents.dart';
 export 'engine/tools/automations.dart';
 export 'engine/tools/vault.dart';
@@ -102,6 +103,7 @@ export 'engine/gateway/kanban_router.dart';
 export 'engine/gateway/swarm_router.dart';
 export 'engine/gateway/email_router.dart';
 export 'engine/gateway/workspace_router.dart';
+export 'engine/gateway/coding_router.dart';
 
 // Email Integration
 export 'engine/email/email_models.dart';

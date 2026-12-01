@@ -12,7 +12,7 @@
 > *   **Konten & Daten**: Nutzen Sie Ghost ausschließlich mit **Test-Accounts** für verbundene Dienste (APIs, Google Workspace, etc.). Verwenden Sie niemals Ihre echten Primär- oder Produktions-Accounts.
 > *   **Haftungsausschluss**: Die Nutzung erfolgt auf eigene Gefahr in einer **sicheren, isolierten Umgebung**. Es wird keine Haftung für Schäden, Datenverlust oder unerwartete Aktionen der KI übernommen.
 
-<a href="https://aquawitchcode.dev/">Entwickler-Website</a> &nbsp; &bull; &nbsp; <a href="README.md">English</a>
+**Version 0.5.0 (Alpha)** &nbsp; &bull; &nbsp; <a href="https://aquawitchcode.dev/">Entwickler-Website</a> &nbsp; &bull; &nbsp; <a href="README.md">English</a>
 
 **Ghost** ist ein schlanker, selbst-gehosteter persönlicher KI-Assistent, der mit den von Google entwickelten Technologien [Dart](https://github.com/dart-lang) und [Flutter](https://github.com/flutter) realisiert wurde.
 
@@ -21,6 +21,7 @@
 Ghost bietet eine moderne, integrierte Architektur:
 - **Integrierte Engine**: Ein hochperformantes Backend, das KI-Agenten, Speicher und Werkzeuge verwaltet—direkt in die Anwendung integriert.
 - **Multi-Workspace / Code-Projekte**: Lokale Projektordner hinzufügen oder neue anlegen (inkl. optionalem `git init`), Live-Git-Branches prüfen, Workspaces pro Chat ohne Beeinflussung paralleler Sessions wechseln, Workspace-RAG je Projekt isolieren und über eine Symlink-gehärtete Dateisystem-Sandbox absichern.
+- **Coding-System (lokale CPU-Modelle & MCP)**: Ontologie-geroutete Inferenz-Endpunkte für Ollama, llama.cpp und OpenAI-kompatible Server, sprachbewusstes MCP-Tooling und verifizierte `SEARCH/REPLACE`-Patches für autonomes Coding auf lokaler Hardware.
 - **Sleek UI**: Eine minimalistische, leistungsstarke Benutzeroberfläche für Desktop (Linux, macOS, Windows) und Web.
 - **Agenten & Skills**: Erweiterbare KI-Fähigkeiten über ein modulares, Markdown-basiertes System mit **Opt-Out Progressive Skill Loading** (`disabledSkills` & On-Demand-Laden via `ghost_load_skill`).
 - **Kanban, Swarm & Task-Orchestrierung**: Integriertes Multi-Agenten-Kanban-System für automatisiertes Aufgabenmanagement, Abhängigkeitsverfolgung (`dependsOnIds`), autonome `/goal`-, `/plan`-, `/fix`-, `/boost`- & `/teamwork`-Workflows, ein Live-**Swarm Board** (`/swarm`, `/swarm board`) sowie **ontologiegestütztes Multi-Agent-Routing & Delegation** (`HAT_KOMPETENZ`, `ghost_delegate_task`).
@@ -80,7 +81,8 @@ Ghost verfügt über einen dedizierten **Zurücksetzen / Wartungs-Tab** (**Einst
 - **Design Systems**: Verwalte, exportiere und stelle visuelle Themes unabhängig wieder her.
 
 ### 📚 Weiterführende Dokumentation
-- **[Ontologie & Knowledge-Graph-Anleitung](docs/ONTOLOGY_DE.md)**: T-Box/A-Box-Schema, 17 Standard-Prädikate, interaktiver Graph-Explorer, SFT-JSONL-Export/-Import und System-1 Memory-Poisoning-Schutz.
+- **[Ontologie & Knowledge-Graph-Anleitung](docs/ONTOLOGY_DE.md)**: T-Box/A-Box-Schema, 30 Standard-Prädikate, interaktiver Graph-Explorer, SFT-JSONL-Export/-Import und System-1 Memory-Poisoning-Schutz.
+- **[Coding-System-Anleitung](docs/CODING_SYSTEM_DE.md)**: Lokale Coding-Modelle (Ollama, llama.cpp), Ontologie-Routing, `Auto (Ontologie)`, lazy MCP-Server, verifiziertes `apply_patch` und der Tab „Coding & MCP“.
 - **[Automations & Geplante Workflows](docs/AUTOMATIONS_DE.md)**: Eigener Automations-Arbeitsbereich, `+ Create with Prompt`-Assistent, `manage_automations`-Tool, 6 Zeitplan-Modi, `Auto (Ontologie)`-Routing und Lauf-Transkripte.
 - **[System-1 Entscheidungs-Middleware](docs/SYSTEM1_MIDDLEWARE_DE.md)**: Detaillierte Architektur, Datensatzgenerierung, Training in Colab und Sub-15ms lokale ModernBERT-INT8-Entscheidungs-Engine.
 - **[Google Workspace Setup](docs/GOOGLE_WORKSPACE_SETUP_DE.md)**: Anleitung zur Konfiguration von Gmail, Kalender und Drive.
@@ -101,11 +103,18 @@ Ghost verfügt über einen dedizierten **Zurücksetzen / Wartungs-Tab** (**Einst
 
 ## 🌟 Funktionen
 
-- **Multi-Modell-Unterstützung**: Nutze Anthropic (Claude), OpenAI (GPT), Google (Gemini), DeepSeek, Mistral, Groq, Together AI, Perplexity, X.AI (Grok) oder lokale Modelle via **LM Studio**, Ollama und OpenRouter.
+- **Multi-Modell-Unterstützung**: Nutze Anthropic (Claude), OpenAI (GPT), Google (Gemini), DeepSeek, Mistral, Groq, Together AI, Perplexity, X.AI (Grok), Qwen, Moonshot, MiniMax, NVIDIA, Z.AI, Hugging Face oder Vercel AI Gateway — dazu OpenRouter und lokale Runtimes wie **LM Studio**, Ollama, llama.cpp, vLLM, LiteLLM und IPEX-LLM.
     - **Google Gemini 2.5 & 3**: Umfassende Unterstützung für Gemini 1.5, 2.0, 2.5 (`gemini-2.5-flash`) und Gemini 3 Modelle. Beinhaltet natives Multi-Turn Function Calling mit Erhaltung kryptografischer Thought-Signatures (`thought_signature`), automatischer Fallback-Absicherung (`skip_thought_signature_validator`) und sauberer Trennung interner Denk-Token (`reasoningContent`) von der sichtbaren Textausgabe.
+    - **Multimodale Anhänge mit echter Fähigkeitserkennung**: Bilder, Audio, Video, PDFs, Text- und Code-Dateien im Chat anhängen. Ghost erkennt, was das gewählte Modell wirklich verarbeiten kann – Provider-Metadaten (OpenRouter, Ollama, LM Studio, llama.cpp), eine gepflegte Familientabelle oder ein expliziter Nutzer-Override – und zeigt die Quelle an. Dokumente werden als Text eingebettet und funktionieren so mit jedem Modell; nicht unterstützte Modalitäten werden erklärt statt still verworfen.
     - **Streaming & Reasoning-Modelle**: Echtzeit-SSE-Streaming mit intelligenter Drosselung/Pufferung, paralleler Tool-Call-Akkumulation und dedizierter Unterstützung für Denk-Modelle (z. B. DeepSeek Reasoner, OpenAI o1/o3-mini).
     - **Tool-Call-Verlaufshygiene**: Automatisierte Bereinigung von Multi-Turn-Nachrichten für Anthropic-, Gemini- und OpenAI-Provider. Tool-Calls des Assistenten werden nur dann an die API übermittelt, wenn direkt eine zugehörige Tool-Response folgt. Dies verhindert Validierungsfehler beim Laden persistierter Verläufe.
-    - **Lokale KI-Souveränität**: Vollständige Offline-Privatsphäre mit LM Studio, Ollama und vLLM.
+    - **Lokale KI-Souveränität**: Vollständige Offline-Privatsphäre mit LM Studio, Ollama, vLLM und llama.cpp.
+- **Coding-System (lokale CPU-Modelle, Ontologie-Routing & MCP)**:
+    - **Ontologie-geroutete Endpunkte**: `InferenzEndpunkt`-Knoten für Ollama, llama.cpp, OpenAI-kompatible Server und native Provider – mit Kontextgröße, Schema-Modus (`native_tools`, `json_schema`, `gbnf`), FIM-Modus, Priorität und Kostenzone.
+    - **Aufgabenbewusstes Routing (`Auto (Ontologie)`)**: Wählt den passenden lokalen Coding-Agenten anhand der Workspace-Sprachen, einer System-1-Intent-Prüfung und der Ontologie-Kanten; Multi-File-Architekturaufgaben werden auf den Online-Fallback eskaliert, wenn kein lokales Modell qualifiziert ist.
+    - **Lazy Sprach-MCP-Server**: stdio- und Streamable-HTTP-Server starten on demand, sehen ausschließlich den aktiven Workspace als `roots`, erhalten nur deklarierte Vault-Keys, und jeder Aufruf läuft durch HITL und System-1-Risikobewertung.
+    - **Verifiziertes Patchen & Coding-Tools**: `apply_patch` mit atomaren `SEARCH/REPLACE`-Blöcken, Analyzer-/Linter-Verifikation (`coding.maxVerifyAttempts`), `ghost_coding_route`, `ghost_lookup_docs` und `mcp_call`.
+    - **Vollständig konfigurierbar**: Master-Schalter, Routing, Verifikation, MCP-Lifecycle und Nebenläufigkeitsgrenzen unter **Einstellungen → Toolbox → Coding & MCP**; `coding.enabled: false` stellt das Verhalten vor dem Coding-System exakt wieder her.
 - **Multi-Agenten-Kanban-System**:
     - **Task-Orchestrierung**: Phase 3 der Aufgaben-Orchestrierung mit automatisierten Statusübergängen.
     - **Abhängigkeiten**: Aufgaben können von anderen Aufgaben abhängen (`dependsOnIds`), was komplexe Projekt-Workflows ermöglicht.
@@ -226,7 +235,7 @@ Ghost verfügt über einen dedizierten **Zurücksetzen / Wartungs-Tab** (**Einst
     - **Chat-, Kanban-, Swarm-Board-, Automations- & E-Mail-Navigation**: Schneller Zugriff auf Konversationen, Kanban-Tasks, Live-Swarm-Boards (`Alt + S` Vollbild), geplante Automations und E-Mails direkt über die Seitenleiste.
     - **Code / Projekte (Multi-Workspace-Manager)**: Einklappbarer Seitenleisten-Bereich unterhalb von *Automations*, um lokale Projektordner hinzuzufügen, neue Projekte anzulegen (inkl. optionalem `git init`), Live-Git-Branches anzuzeigen, den aktiven Workspace über ein interaktives Chat-Header-Badge umzuschalten, Chats pro Projekt zu filtern und Einträge aus Ghost zu entfernen, ohne lokale Dateien zu löschen.
     - **Code-Darstellung**: Hebt Code-Blöcke hervor und formatiert sie für eine bessere Lesbarkeit.
-    - **Einstellungszentrale**: Verwalte alle Konfigurationen zentral über eigene Reiter für **Profil**, **Agenten-Profile** (`Haupt-Agent`, `Eigene Agents`), **API-Verwaltung**, **Integrationen**, **Kanäle**, **Zahlungen**, **Toolbox** (`Skills`, `Design Systems`, `Speicher` & Ontologie, `Browser`, `Dateisystem`), **Sicherheit**, **Gateway** und **Zurücksetzen**.
+    - **Einstellungszentrale**: Verwalte alle Konfigurationen zentral über eigene Reiter für **Profil**, **Agenten-Profile** (`Haupt-Agent`, `Eigene Agents`), **API-Verwaltung**, **Integrationen**, **Kanäle**, **Zahlungen**, **Toolbox** (`Skills`, `Design Systems`, `Speicher` & Ontologie, `Browser`, `Dateisystem`, `Coding & MCP`), **Sicherheit**, **Gateway** und **Zurücksetzen**.
 - **System-Stabilität & Wartung**:
     - **Gateway-Status & Live-Logs**: Echtzeit-Überwachung der Gateway-Leistung, verbundener Clients und Systemprotokolle direkt in der App.
     - **Sicherer Shutdown**: Robuster Hintergrund-Shutdown-Prozess, der sicherstellt, dass alle Datenbanken sauber geschlossen werden, bevor das System beendet oder zurückgesetzt wird.

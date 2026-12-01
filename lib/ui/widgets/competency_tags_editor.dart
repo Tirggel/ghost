@@ -1,7 +1,7 @@
 // Ghost — Monolith Competency Tags Editor widget.
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants.dart';
 import '../../engine/agent/ontology/agent_domain_taxonomy.dart';

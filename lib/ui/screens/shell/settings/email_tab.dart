@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 
@@ -383,16 +383,16 @@ class _EmailTabState extends ConsumerState<EmailTab> {
           const SizedBox(height: 16),
 
           // Core configuration fields
-          _buildTextField(label: 'settings.email.label_name'.tr(), hint: 'settings.email.hint_name'.tr(), controller: _nameController),
-          _buildTextField(label: 'settings.email.label_address'.tr(), hint: 'settings.email.hint_address'.tr(), controller: _emailController),
+          _buildTextField(label: 'settings.email.label_name', hint: 'settings.email.hint_name'.tr(), controller: _nameController),
+          _buildTextField(label: 'settings.email.label_address', hint: 'settings.email.hint_address'.tr(), controller: _emailController),
 
           const SizedBox(height: 16),
           Text('settings.email.imap_server'.tr(), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.0)),
           const SizedBox(height: 8),
-          _buildTextField(label: 'settings.email.host'.tr(), hint: 'imap.domain.com', controller: _imapHostController),
+          _buildTextField(label: 'settings.email.host', hint: 'imap.domain.com', controller: _imapHostController),
           Row(
             children: [
-              Expanded(child: _buildTextField(label: 'settings.email.port'.tr(), hint: '993', controller: _imapPortController)),
+              Expanded(child: _buildTextField(label: 'settings.email.port', hint: '993', controller: _imapPortController)),
               const SizedBox(width: 16),
               Padding(
                 padding: const EdgeInsets.only(top: 24),
@@ -410,7 +410,7 @@ class _EmailTabState extends ConsumerState<EmailTab> {
             ],
           ),
           _buildTextField(
-            label: 'settings.email.password'.tr(),
+            label: 'settings.email.password',
             hint: _isNew ? 'settings.email.password'.tr() : 'settings.email.password_hint_edit'.tr(),
             controller: _imapPasswordController,
             obscureText: true,
@@ -419,10 +419,10 @@ class _EmailTabState extends ConsumerState<EmailTab> {
           const SizedBox(height: 16),
           Text('settings.email.smtp_server'.tr(), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.0)),
           const SizedBox(height: 8),
-          _buildTextField(label: 'settings.email.host'.tr(), hint: 'smtp.domain.com', controller: _smtpHostController),
+          _buildTextField(label: 'settings.email.host', hint: 'smtp.domain.com', controller: _smtpHostController),
           Row(
             children: [
-              Expanded(child: _buildTextField(label: 'settings.email.port'.tr(), hint: '465', controller: _smtpPortController)),
+              Expanded(child: _buildTextField(label: 'settings.email.port', hint: '465', controller: _smtpPortController)),
               const SizedBox(width: 16),
               Padding(
                 padding: const EdgeInsets.only(top: 24),
@@ -440,7 +440,7 @@ class _EmailTabState extends ConsumerState<EmailTab> {
             ],
           ),
           _buildTextField(
-            label: 'settings.email.smtp_password'.tr(),
+            label: 'settings.email.smtp_password',
             hint: 'settings.email.smtp_password_hint'.tr(),
             controller: _smtpPasswordController,
             obscureText: true,
@@ -458,7 +458,7 @@ class _EmailTabState extends ConsumerState<EmailTab> {
 
           const SizedBox(height: 16),
           _buildTextField(
-            label: 'settings.email.writing_style'.tr(),
+            label: 'settings.email.writing_style',
             hint: 'settings.email.writing_style_hint'.tr(),
             controller: _writingStyleController,
             maxLines: 2,

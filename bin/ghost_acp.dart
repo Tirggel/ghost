@@ -116,6 +116,7 @@ Future<void> main(List<String> arguments) async {
   // Register Memory, Ontology, Progressive-Disclosure Skill & Financial tools
   MemoryTools.registerAll(toolRegistry, agentManager.memorySystem);
   OntologyTools.registerAll(toolRegistry, agentManager.ontologyStoreService);
+  CodingTools.registerAll(toolRegistry, agentManager.codingRuntime);
   SkillsTools.registerAll(
     toolRegistry,
     agentManager.skillManager,
@@ -216,7 +217,7 @@ Future<void> main(List<String> arguments) async {
 
   if (options.runAsWebSocket) {
     final activeClients = <AcpWebSocketClient>{};
-    final wsHandler = webSocketHandler((webSocket) {
+    final wsHandler = webSocketHandler((webSocket, protocol) {
       final client = AcpWebSocketClient(
         server: acpServer,
         channel: webSocket,

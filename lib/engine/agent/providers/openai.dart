@@ -8,6 +8,7 @@ import 'package:logging/logging.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
 import '../../infra/errors.dart';
+import 'model_capability_resolver.dart';
 
 final _log = Logger('Ghost.LLMProvider');
 
@@ -53,16 +54,16 @@ class OpenAIProvider implements AIModelProvider {
   String get displayName => _displayName ?? 'OpenAI GPT';
 
   @override
-  ModelCapabilities get capabilities {
-    final lower = model.toLowerCase();
+  ModelCapabilities get capabilities =>
+      ModelCapabilityResolver.curated(providerId, modelId) ??
+      ModelCapabilities.textOnly();
 
-    // GPT-4o and GPT-4o-mini support vision
-    if (lower.contains('gpt-4o') || lower.contains('gpt-4-turbo')) {
-      return const ModelCapabilities(supportsText: true, supportsImage: true);
-    }
-
-    return ModelCapabilities.textOnly();
-  }
+  /// OpenAI-compatible providers encode `image/*` parts; PDF/audio/video are not
+  /// transmitted yet, so a model that supports them natively falls back to
+  /// text/notice instead of losing the attachment silently.
+  @override
+  Set<AttachmentKind> get supportedAttachmentKinds =>
+      const {AttachmentKind.image};
 
   @override
   Future<AIResponse> chat({
@@ -309,7 +310,7 @@ class OpenAIProvider implements AIModelProvider {
                 final toolCallDeltas = delta['tool_calls'] as List<dynamic>?;
                 if (toolCallDeltas != null) {
                   for (final tc in toolCallDeltas) {
-                    final map = (tc is Map) ? (tc as Map) : <dynamic, dynamic>{};
+                    final map = (tc is Map) ? tc : <dynamic, dynamic>{};
                     final idx = (map['index'] as num?)?.toInt() ?? 0;
                     final existing = accumulatedToolCalls.putIfAbsent(
                       idx,
@@ -430,7 +431,7 @@ class OpenAIProvider implements AIModelProvider {
     if (message.containsKey('tool_calls') && message['tool_calls'] != null) {
       final calls = message['tool_calls'] as List<dynamic>;
       for (final call in calls) {
-        final callMap = (call is Map) ? (call as Map) : <dynamic, dynamic>{};
+        final callMap = (call is Map) ? call : <dynamic, dynamic>{};
         final fn = (callMap['function'] is Map) ? (callMap['function'] as Map) : null;
         if (fn == null) continue;
 

@@ -8,7 +8,7 @@
 import 'package:easy_localization/easy_localization.dart';
 export 'app_unified_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants.dart';
 import 'settings_sub_nav_bar.dart';
@@ -71,6 +71,8 @@ class AppInputDecoration {
 // ---------------------------------------------------------------------------
 
 /// Small label rendered above form fields — matches the wizard's _label() style.
+///
+/// [text] must be an easy_localization key, not an already translated string.
 class AppFormLabel extends StatelessWidget {
   const AppFormLabel(this.text, {super.key});
 
@@ -102,8 +104,8 @@ class AppFormLabel extends StatelessWidget {
 /// ```dart
 /// AppFormField.text(
 ///   controller: _nameController,
-///   label: 'Name',
-///   hint: 'Enter your name',
+///   label: 'settings.user.name_label',
+///   hint: 'settings.user.name_hint',
 /// )
 /// ```
 class AppFormField extends StatelessWidget {
@@ -117,12 +119,19 @@ class AppFormField extends StatelessWidget {
     this.onSubmitted,
     this.prefixIcon,
     this.suffixIcon,
+    this.translateHint = true,
     super.key,
   });
 
   final TextEditingController controller;
   final String label;
   final String hint;
+
+  /// Whether [hint] is an easy_localization key.
+  ///
+  /// Example values such as `2`, `120` or `qwen2.5-coder:3b` are literal
+  /// hints, not translation keys; set this to `false` for those.
+  final bool translateHint;
   final int maxLines;
   final bool obscureText;
   final ValueChanged<String>? onChanged;
@@ -141,6 +150,7 @@ class AppFormField extends StatelessWidget {
     ValueChanged<String>? onSubmitted,
     Widget? prefixIcon,
     Widget? suffixIcon,
+    bool translateHint = true,
     Key? key,
   }) {
     return AppFormField(
@@ -153,6 +163,7 @@ class AppFormField extends StatelessWidget {
       onSubmitted: onSubmitted,
       prefixIcon: prefixIcon,
       suffixIcon: suffixIcon,
+      translateHint: translateHint,
       key: key,
     );
   }
@@ -182,7 +193,7 @@ class AppFormField extends StatelessWidget {
               onChanged: onChanged,
               onSubmitted: onSubmitted,
               decoration: AppInputDecoration.compact(
-                hint: hint.tr(),
+                hint: translateHint ? hint.tr() : hint,
                 prefixIcon: prefixIcon,
                 suffixIcon: suffixIcon,
               ),

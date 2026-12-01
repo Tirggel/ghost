@@ -1,5 +1,9 @@
 import '../constants.dart';
 
+// Single source of truth for model modalities: the engine vocabulary. The UI
+// must not keep its own copy (the two used to drift apart).
+export '../../engine/models/model_capabilities.dart';
+
 class UserConfig {
 
   UserConfig({
@@ -278,42 +282,6 @@ class CustomAgentConfig {
   }
 }
 
-class ModelCapabilities {
-
-  const ModelCapabilities({
-    this.supportsText = true,
-    this.supportsImage = false,
-    this.supportsVideo = false,
-    this.supportsAudio = false,
-    this.supportsPdf = false,
-  });
-
-  factory ModelCapabilities.textOnly() => const ModelCapabilities();
-
-  factory ModelCapabilities.fromJson(Map<String, dynamic> json) {
-    return ModelCapabilities(
-      supportsText: json['text'] as bool? ?? true,
-      supportsImage: json['image'] as bool? ?? false,
-      supportsVideo: json['video'] as bool? ?? false,
-      supportsAudio: json['audio'] as bool? ?? false,
-      supportsPdf: json['pdf'] as bool? ?? false,
-    );
-  }
-  final bool supportsText;
-  final bool supportsImage;
-  final bool supportsVideo;
-  final bool supportsAudio;
-  final bool supportsPdf;
-
-  Map<String, dynamic> toJson() => {
-        'text': supportsText,
-        'image': supportsImage,
-        'video': supportsVideo,
-        'audio': supportsAudio,
-        'pdf': supportsPdf,
-      };
-}
-
 class MemoryConfig {
 
   MemoryConfig({
@@ -376,6 +344,55 @@ class MemoryConfig {
       'bm25Weight': bm25Weight,
     };
   }
+}
+
+class CodingConfig {
+  const CodingConfig({
+    this.enabled = true,
+    this.autoRoute = true,
+    this.verifyAfterEdit = true,
+    this.mcpEnabled = true,
+    this.mcpIdleTimeoutSeconds = 120,
+    this.maxConcurrentMcpServers = 3,
+    this.maxVerifyAttempts = 2,
+  });
+
+  factory CodingConfig.fromJson(Map<String, dynamic> json) {
+    int clampInt(dynamic v, int fallback, int min, int max) {
+      final parsed = v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? fallback;
+      return parsed.clamp(min, max);
+    }
+
+    return CodingConfig(
+      enabled: json['enabled'] as bool? ?? true,
+      autoRoute: json['autoRoute'] as bool? ?? true,
+      verifyAfterEdit: json['verifyAfterEdit'] as bool? ?? true,
+      mcpEnabled: json['mcpEnabled'] as bool? ?? true,
+      mcpIdleTimeoutSeconds:
+          clampInt(json['mcpIdleTimeoutSeconds'], 120, 10, 3600),
+      maxConcurrentMcpServers:
+          clampInt(json['maxConcurrentMcpServers'], 3, 1, 10),
+      maxVerifyAttempts: clampInt(json['maxVerifyAttempts'], 2, 0, 5),
+    );
+  }
+
+  final bool enabled;
+  final bool autoRoute;
+  final bool verifyAfterEdit;
+  final bool mcpEnabled;
+  final int mcpIdleTimeoutSeconds;
+  final int maxConcurrentMcpServers;
+  final int maxVerifyAttempts;
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'autoRoute': autoRoute,
+        'verifyAfterEdit': verifyAfterEdit,
+        'mcpEnabled': mcpEnabled,
+        'mcpIdleTimeoutSeconds': mcpIdleTimeoutSeconds,
+        'maxConcurrentMcpServers': maxConcurrentMcpServers,
+        'maxVerifyAttempts': maxVerifyAttempts,
+      };
 }
 
 class ToolsConfig {
@@ -621,6 +638,7 @@ class AppConfig {
     required this.tools,
     required this.security,
     required this.billing,
+    this.coding = const CodingConfig(),
     this.workspaces = const WorkspacesConfig(),
     this.vault = const {},
     this.channels = const {},
@@ -640,6 +658,7 @@ class AppConfig {
       memory: MemoryConfig.fromJson(json['memory'] as Map<String, dynamic>? ?? {}),
       tools: ToolsConfig.fromJson(json['tools'] as Map<String, dynamic>? ?? {}),
       security: SecurityConfig.fromJson(json['security'] as Map<String, dynamic>? ?? {}),
+      coding: CodingConfig.fromJson(json['coding'] as Map<String, dynamic>? ?? {}),
       billing: BillingConfig.fromJson(json['billing'] as Map<String, dynamic>? ?? {}),
       workspaces: WorkspacesConfig.fromJson(
         json['workspaces'] as Map<String, dynamic>? ?? {},
@@ -666,6 +685,7 @@ class AppConfig {
       tools: ToolsConfig(),
       security: SecurityConfig(),
       billing: BillingConfig(),
+      coding: CodingConfig(),
     );
   }
   final UserConfig user;
@@ -675,6 +695,7 @@ class AppConfig {
   final ToolsConfig tools;
   final SecurityConfig security;
   final BillingConfig billing;
+  final CodingConfig coding;
   final WorkspacesConfig workspaces;
   final Map<String, dynamic> vault;
   final Map<String, dynamic> channels;

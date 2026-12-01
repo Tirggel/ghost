@@ -91,3 +91,11 @@ Then reload the VS Code window (`Ctrl+Shift+P` → **"Developer: Reload Window"*
 | `ghost.antigravity.autopilotMode` | `"reviewMode"` | Autopilot safety mode (`reviewMode` or `autoAccept`). |
 | `ghost.antigravity.syncKanban` | `true` | Sync Antigravity tasks with Ghost Kanban board. |
 | `ghost.antigravity.syncWorkspace` | `true` | Sync file edits and saves live with Ghost state. |
+
+---
+
+## 🛠️ Development & Debugging
+
+1. Open the `vscode-extension` folder in a separate VS Code window.
+2. Press **`F5`** ("Run Extension").
+3. A new development window opens with the extension enabled.

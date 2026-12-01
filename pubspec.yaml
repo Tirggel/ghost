@@ -2,37 +2,38 @@ name: ghost
 description: >
   Ghost — Personal AI Assistant.
   Secure, modular, testable.
-version: 0.4.0
+version: 0.5.0
 publish_to: none
 
 environment:
-  sdk: '^3.8.0'
+  # nativeapi/nativeapi_flutter (via window_manager 0.7) require Dart 3.14.
+  sdk: '^3.14.0'
 
 dependencies:
   # UI & Flutter
   flutter:
     sdk: flutter
+  material_ui: ^1.12.0
   flutter_riverpod: ^3.2.1
   flutter_markdown_plus: ^1.0.7
   emoji_picker_flutter: ^4.4.0
-  file_picker: ^10.3.10
+  file_picker: ^11.0.3
   file_selector: ^1.1.0
   flutter_timezone: ^5.0.1
-  google_fonts: ^8.0.2
+  google_fonts: ^9.0.0
   url_launcher: ^6.3.1
   intl: ^0.20.2
   shared_preferences: ^2.5.4
   easy_localization: ^3.0.7
   easy_logger: ^0.0.2
   path_provider: ^2.1.5
-  flutter_code_editor: ^0.3.5
   highlight: ^0.7.0
   flutter_highlight: ^0.7.0
-  sherpa_onnx: ^1.12.36
-  record: ^6.2.0
-  flutter_secure_storage: ^9.2.4
-  objectbox_flutter_libs: ^5.3.1
-  window_manager: ^0.4.3
+  sherpa_onnx: ^2.0.3
+  record: ^7.2.0
+  flutter_secure_storage: ^10.3.4
+  objectbox_flutter_libs: ^6.0.0-rc.1
+  window_manager: ^0.7.1
   reown_appkit: ^1.8.3
 
   # Logic & Backend
@@ -42,7 +43,7 @@ dependencies:
   crypto: ^3.0.6
   ddgs: ^0.3.2
   google_generative_ai: ^0.4.7
-  googleapis: ^16.0.0
+  googleapis: ^19.0.0
   googleapis_auth: ^2.0.0
   hive_ce: ^2.19.3
   http: ^1.6.0
@@ -51,17 +52,18 @@ dependencies:
   nyxx: ^6.8.1
   path: ^1.9.1
   pointycastle: ^4.0.0
-  objectbox: ^5.3.1
+  objectbox: ^6.0.0-rc.1
   puppeteer: ^3.16.0
   shelf: ^1.4.2
   shelf_router: ^1.1.4
-  shelf_web_socket: ^2.0.1
+  shelf_web_socket: ^3.0.0
   teledart: ^0.6.1
   uuid: ^4.5.3
   watcher: ^1.1.1
   web_socket_channel: ^3.0.3
   markdown: any
-  enough_mail: ^2.1.7
+  mcp_dart: ^2.1.0
+  enough_mail: ^3.0.0
   syncfusion_flutter_pdf: ^33.2.13
 
 dev_dependencies:

@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
 import 'dart:typed_data';
@@ -19,6 +18,8 @@ import '../infra/errors.dart';
 import '../agent/manager.dart';
 import '../agent/ontology/ontology_store_service.dart';
 import '../agent/providers/factory.dart';
+import '../agent/providers/local_provider_detection.dart';
+import '../agent/providers/model_capability_resolver.dart';
 import '../automations/automation_manager.dart';
 import '../config/config.dart';
 import '../channels/manager.dart';
@@ -58,6 +59,17 @@ class ConfigRouter {
     'memory',
     'ontology',
   ];
+
+  /// Providers that are addressed by a base URL instead of an API key.
+  /// Kept in sync with `AppConstants.isLocalProvider` in the UI.
+  static const Set<String> localProviderIds = {
+    'ollama',
+    'ipex-llm',
+    'vllm',
+    'litellm',
+    'lmstudio',
+    'llama_cpp',
+  };
 
   /// Register config-related RPC methods.
   void register() {
@@ -116,6 +128,7 @@ class ConfigRouter {
         'channels': channels.toJson(),
         'tools': tools.toJson(),
         'security': security.toJson(),
+        'coding': config.coding.toJson(),
         'workspaces': {
           'activeWorkspaceId': activeWorkspace.id,
           'defaultWorkspacePath':
@@ -209,6 +222,7 @@ class ConfigRouter {
           'vllm_base_url',
           'litellm_base_url',
           'lmstudio_base_url',
+          'llama_cpp_base_url',
         };
         final providerKeys = keys.where((k) => llmKeys.contains(k)).toList();
 
@@ -304,12 +318,7 @@ class ConfigRouter {
       }
 
       try {
-        final isLocal =
-            service == 'ollama' ||
-            service == 'ipex-llm' ||
-            service == 'vllm' ||
-            service == 'litellm' ||
-            service == 'lmstudio';
+        final isLocal = localProviderIds.contains(service);
 
         String? baseUrlToTest;
         String apiKeyToTest = key;
@@ -319,8 +328,7 @@ class ConfigRouter {
             baseUrlToTest = key;
             apiKeyToTest = service;
           } else if (key.isEmpty) {
-            final storageKey = _getStorageKey(service);
-            baseUrlToTest = await storage.get(storageKey);
+            baseUrlToTest = await _resolveLocalBaseUrl(service);
             apiKeyToTest = service;
           }
         }
@@ -409,20 +417,14 @@ class ConfigRouter {
       try {
         // If apiKey/baseUrl is empty, try to get it from storage
         String? baseUrl;
-        final isLocal =
-            provider == 'ollama' ||
-            provider == 'ipex-llm' ||
-            provider == 'vllm' ||
-            provider == 'litellm' ||
-            provider == 'lmstudio';
+        final isLocal = localProviderIds.contains(provider);
 
         if (isLocal) {
           if (apiKey != null && apiKey.startsWith('http')) {
             baseUrl = apiKey;
             apiKey = provider;
           } else if (apiKey == null || apiKey.isEmpty) {
-            final storageKey = _getStorageKey(provider);
-            baseUrl = await storage.get(storageKey);
+            baseUrl = await _resolveLocalBaseUrl(provider);
             apiKey = provider;
           }
         } else if (apiKey == null || apiKey.isEmpty) {
@@ -460,23 +462,19 @@ class ConfigRouter {
 
       try {
         String? baseUrl;
-        final isLocal =
-            provider == 'ollama' ||
-            provider == 'ipex-llm' ||
-            provider == 'vllm' ||
-            provider == 'litellm' ||
-            provider == 'lmstudio';
+        final isLocal = localProviderIds.contains(provider);
 
-        if (apiKey == null || apiKey.isEmpty) {
-          final storageKey = _getStorageKey(provider);
-          apiKey = await storage.get(storageKey);
-          if (isLocal) {
+        if (isLocal) {
+          if (apiKey != null && apiKey.startsWith('http')) {
             baseUrl = apiKey;
             apiKey = provider;
+          } else {
+            baseUrl = await _resolveLocalBaseUrl(provider);
+            apiKey = provider;
           }
-        } else if (isLocal && apiKey.startsWith('http')) {
-          baseUrl = apiKey;
-          apiKey = provider;
+        } else if (apiKey == null || apiKey.isEmpty) {
+          final storageKey = _getStorageKey(provider);
+          apiKey = await storage.get(storageKey);
         }
 
         if (apiKey == null || apiKey.isEmpty) {
@@ -502,18 +500,67 @@ class ConfigRouter {
     ) async {
       final provider = params?['provider'] as String?;
       final model = params?['model'] as String?;
+      final forceRefresh = params?['forceRefresh'] as bool? ?? false;
 
       if (provider == null || model == null) {
         throw ProtocolError('Missing required parameters: provider, model');
       }
 
       try {
-        final caps = await ProviderFactory.getModelCapabilities(
+        final info = await ProviderFactory.getModelCapabilities(
           model: model,
           provider: provider,
           storage: storage,
+          forceRefresh: forceRefresh,
         );
-        return {'status': 'ok', 'capabilities': caps.toJson()};
+        return {
+          'status': 'ok',
+          'capabilities': info.capabilities.toJson(),
+          'source': info.source.name,
+          'known': info.capabilities.isKnown,
+          if (info.detail != null) 'detail': info.detail,
+        };
+      } catch (e) {
+        return {'status': 'error', 'message': e.toString()};
+      }
+    });
+
+    // 4d. User overrides for model capabilities
+    gateway.rpcRegistry.register('config.getModelCapabilitiesOverrides', (
+      params,
+      context,
+    ) async {
+      final overrides =
+          await ModelCapabilityResolver.instance.readOverrides(storage);
+      return {'status': 'ok', 'overrides': overrides};
+    });
+
+    gateway.rpcRegistry.register('config.setModelCapabilitiesOverride', (
+      params,
+      context,
+    ) async {
+      final provider = params?['provider'] as String?;
+      final model = params?['model'] as String?;
+
+      if (provider == null || model == null || provider.isEmpty || model.isEmpty) {
+        throw ProtocolError('Missing required parameters: provider, model');
+      }
+
+      final rawCapabilities = params?['capabilities'];
+      if (rawCapabilities != null && rawCapabilities is! Map) {
+        throw ProtocolError('capabilities must be an object or null');
+      }
+
+      try {
+        await ModelCapabilityResolver.instance.writeOverride(
+          storage,
+          provider: provider,
+          model: model,
+          capabilities: rawCapabilities == null
+              ? null
+              : Map<String, dynamic>.from(rawCapabilities as Map),
+        );
+        return {'status': 'ok'};
       } catch (e) {
         return {'status': 'error', 'message': e.toString()};
       }
@@ -1154,6 +1201,32 @@ class ConfigRouter {
       return {'status': 'ok', 'slug': slug};
     });
 
+    // Per-skill HITL / System-1 toggles from the Toolbox → Skills tab.
+    gateway.rpcRegistry.register('skills.setPolicy', (params, context) async {
+      final slug = params?['slug'] as String?;
+      final hitlExempt = params?['hitlExempt'] as bool?;
+      final system1Exempt = params?['system1Exempt'] as bool?;
+      if (slug == null || slug.trim().isEmpty) {
+        throw ProtocolError('Missing slug');
+      }
+      if (hitlExempt == null && system1Exempt == null) {
+        throw ProtocolError('Missing hitlExempt or system1Exempt');
+      }
+
+      try {
+        final skill = await agentManager.skillManager.updateSkillPolicy(
+          slug,
+          hitlExempt: hitlExempt,
+          system1Exempt: system1Exempt,
+        );
+        await agentManager.syncOntologySkillsAndPermissions();
+        gateway.broadcast('skills.changed');
+        return {'status': 'ok', 'skill': skill.toJson()};
+      } catch (e) {
+        throw ProtocolError('Could not update skill policy: $e');
+      }
+    });
+
     gateway.rpcRegistry.register('skills.backup', (params, context) async {
       final data = await agentManager.skillManager.backupSkills();
       return {'status': 'ok', 'data': data};
@@ -1253,6 +1326,35 @@ class ConfigRouter {
       await _syncAgentManagerConfig();
 
       return {'status': 'ok'};
+    });
+
+    // 18b. Update coding subsystem config
+    gateway.rpcRegistry.register('config.updateCoding', (params, context) async {
+      if (params == null) throw ProtocolError('Missing params');
+
+      final config = await loadConfig(configPath);
+      final current = config.coding;
+
+      final updated = current.copyWith(
+        enabled: params['enabled'] as bool?,
+        autoRoute: params['autoRoute'] as bool?,
+        verifyAfterEdit: params['verifyAfterEdit'] as bool?,
+        mcpEnabled: params['mcpEnabled'] as bool?,
+        mcpIdleTimeoutSeconds: params['mcpIdleTimeoutSeconds'] is num
+            ? (params['mcpIdleTimeoutSeconds'] as num).toInt()
+            : null,
+        maxConcurrentMcpServers: params['maxConcurrentMcpServers'] is num
+            ? (params['maxConcurrentMcpServers'] as num).toInt()
+            : null,
+        maxVerifyAttempts: params['maxVerifyAttempts'] is num
+            ? (params['maxVerifyAttempts'] as num).toInt()
+            : null,
+      );
+
+      await saveConfig(config.copyWith(coding: updated), configPath);
+      await _syncAgentManagerConfig();
+
+      return {'status': 'ok', 'coding': updated.toJson()};
     });
 
     // 19. Update security config
@@ -2032,33 +2134,24 @@ class ConfigRouter {
     });
   }
 
-  Future<List<Map<String, String>>> _detectLocalProviders() async {
-    final results = <Map<String, String>>[];
-    final client = http.Client();
+  Future<List<Map<String, String>>> _detectLocalProviders() =>
+      LocalProviderDetection.discover();
 
-    final checks = {
-      'ollama': 'http://localhost:11434/v1',
-      'ipex-llm': 'http://localhost:11435/v1',
-      'vllm': 'http://localhost:8000/v1',
-      'litellm': 'http://localhost:4000/v1',
-      'lmstudio': 'http://localhost:1234/v1',
-    };
+  /// Base URL of a local provider: the saved URL wins, then the last detected
+  /// URL. If neither is known (e.g. the server was started after boot) one
+  /// fresh discovery run is attempted, so the model picker works right away.
+  Future<String?> _resolveLocalBaseUrl(String provider) async {
+    final stored = (await storage.get(_getStorageKey(provider)) ?? '').trim();
+    if (stored.isNotEmpty) return stored;
 
-    for (final entry in checks.entries) {
-      try {
-        final url = entry.value;
-        final response = await client
-            .get(Uri.parse('$url/models'))
-            .timeout(const Duration(milliseconds: 500));
-        if (response.statusCode == 200) {
-          results.add({'id': entry.key, 'url': url});
-        }
-      } catch (_) {
-        // Skip if not reachable
-      }
+    final cached = LocalProviderCache.urlFor(provider);
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    final detected = await _detectLocalProviders();
+    for (final entry in detected) {
+      if (entry['id'] == provider) return entry['url'];
     }
-    client.close();
-    return results;
+    return null;
   }
 
   String _getStorageKey(String service) {
@@ -2101,11 +2194,7 @@ class ConfigRouter {
         service.endsWith('_refresh_token')) {
       return service;
     }
-    if (service == 'ollama' ||
-        service == 'ipex-llm' ||
-        service == 'vllm' ||
-        service == 'litellm' ||
-        service == 'lmstudio') {
+    if (localProviderIds.contains(service)) {
       return '${service}_base_url';
     }
     return '${service}_api_key';

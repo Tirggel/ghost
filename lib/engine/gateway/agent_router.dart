@@ -61,8 +61,21 @@ class AgentRouter {
         final String peerId =
             (params?['peerId'] as String?) ?? (context.clientId ?? 'unknown');
         final groupId = params?['groupId'] as String?;
-        final model = params?['model'] as String?;
-        final provider = params?['provider'] as String?;
+        final rawModel = params?['model'] as String?;
+        final rawProvider = params?['provider'] as String?;
+        // "auto"/empty means: let Ghost decide (Auto (Ontology) / default).
+        final model = (rawModel == null ||
+                rawModel.trim().isEmpty ||
+                rawModel.trim().toLowerCase() == 'auto')
+            ? null
+            : rawModel;
+        final provider = (rawProvider == null || rawProvider.trim().isEmpty)
+            ? null
+            : rawProvider;
+        // Provider/model echoed by the UI are NOT an explicit override; only an
+        // explicit flag (or `agent.setSessionModel`) pins the model and thus
+        // disables `Auto (Ontology)` coding routing for this session.
+        final overrideModel = params?['overrideModel'] as bool? ?? false;
         final targetAgentId = params?['agentId'] as String?;
         final workspaceId = params?['workspaceId'] as String?;
         final workspaceDir = params?['workspaceDir'] as String?;
@@ -91,11 +104,18 @@ class AgentRouter {
         if (targetAgentId != null) {
           session.agentId = targetAgentId;
         }
-        if (model != null) {
-          session.model = model;
-        }
-        if (provider != null) {
-          session.provider = provider;
+        // Only an explicit override pins the session. The UI also echoes the
+        // currently effective values on every message; persisting those would
+        // freeze the agent default (e.g. Ollama) into the session and make
+        // later agent/provider changes ineffective.
+        if (overrideModel) {
+          if (model != null) {
+            session.model = model;
+          }
+          if (provider != null) {
+            session.provider = provider;
+          }
+          session.modelExplicit = true;
         }
         final resolvedWsMeta = _resolveWorkspaceMetadata(workspaceId);
         if (resolvedWsMeta != null) {
@@ -330,20 +350,31 @@ class AgentRouter {
       if (sessionId == null || model == null) {
         throw ProtocolError('Missing required parameter: sessionId or model');
       }
-      final session = sessionManager.getSession(sessionId);
-      if (session != null) {
-        session.model = model;
-        session.provider = provider;
-        await sessionManager.addMessage(
-          sessionId: sessionId,
-          role: 'system',
-          content: 'session_config_update',
-          metadata: {
-            'model': model,
-            'provider': ?provider,
-          },
-        );
-      }
+      // A brand-new chat pins its model before the first message exists, so
+      // the session is created here instead of silently dropping the pin.
+      final session = sessionManager.getSession(sessionId) ??
+          sessionManager.createSession(
+            id: sessionId,
+            channelType: 'gateway',
+            peerId: context.clientId ?? 'ui',
+          );
+      final clearing = model.trim().isEmpty || model.trim() == 'auto';
+      session.model = clearing ? null : model;
+      session.provider = clearing ? null : provider;
+      // A user choice pins the model; clearing restores Auto (Ontology).
+      session.modelExplicit = !clearing;
+      await sessionManager.addMessage(
+        sessionId: sessionId,
+        role: 'system',
+        content: 'session_config_update',
+        metadata: {
+          'model': model,
+          'provider': ?provider,
+          // Restored on the next app start by the session hydration, so a
+          // pinned model keeps `Auto (Ontology)` routing disabled.
+          'modelExplicit': session.modelExplicit,
+        },
+      );
       return {'status': 'ok', 'sessionId': sessionId, 'model': model};
     });
 
@@ -947,6 +978,7 @@ class AgentRouter {
             attachments: attachments,
             model: session?.model,
             providerHint: session?.provider,
+            allowCodingRoute: false,
             workspaceDirOverride: turnWorkspaceDir,
             onPartialResponse: (chunk) {
               gateway.broadcast('agent.stream', {
@@ -1014,6 +1046,7 @@ class AgentRouter {
         attachments: attachments,
         model: session?.model,
         providerHint: session?.provider,
+        allowCodingRoute: !(session?.modelExplicit ?? false),
         workspaceDirOverride: turnWorkspaceDir,
         metadata: extraMetadata,
         onPartialResponse: (chunk) {
@@ -1181,7 +1214,12 @@ class AgentRouter {
         'Rejected untrusted workspaceDir override "$candidate"; using active workspace.',
       );
     }
-    return null;
+    // No explicit workspace on the message/session: default to the active
+    // project workspace (not ~/.ghost/workspace), so local coding tools operate
+    // inside the project the user is looking at.
+    final activePath = wm.resolveActiveWorkspacePath(cfg);
+    _log.info('No workspace override; using active workspace: $activePath');
+    return activePath;
   }
 
   void _scheduleAutoTitle(Session? session, Agent agent) {

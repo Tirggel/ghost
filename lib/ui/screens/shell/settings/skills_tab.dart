@@ -1,19 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter_code_editor/flutter_code_editor.dart';
-import 'package:highlight/languages/markdown.dart' as highlight_md;
-import 'package:flutter_highlight/themes/dracula.dart';
 import '../../../../core/constants.dart';
 import '../../../../providers/gateway_provider.dart';
 import '../../../widgets/app_styles.dart';
 import '../../../widgets/skills_selector_widget.dart';
 import '../../../widgets/app_dialogs.dart';
 import '../../../widgets/app_snackbar.dart';
+import '../../../widgets/code_view.dart';
 
 class SkillsTab extends ConsumerStatefulWidget {
   const SkillsTab({super.key, this.onBack, this.onNext, this.topPadding});
@@ -77,7 +75,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
   Future<void> _installSkill() async {
     FilePickerResult? result;
     try {
-      result = await FilePicker.platform.pickFiles(
+      result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['zip'],
         withData: true,
@@ -111,7 +109,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
       final data = await ref.read(configProvider.notifier).backupSkills();
       if (data == null) return;
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await FilePicker.saveFile(
         dialogTitle: 'settings.skills.save_dialog'.tr(),
         fileName: 'ghost_skills.json',
       );
@@ -126,7 +124,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
 
   Future<void> _restoreSkills() async {
     await handleSave(() async {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
@@ -206,6 +204,13 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
         SkillsSelector(
           isManagement: true,
           title: '', // No internal header
+          onPolicyChanged: (slug, {bool? hitlExempt, bool? system1Exempt}) async {
+            await ref.read(configProvider.notifier).setSkillPolicy(
+                  slug,
+                  hitlExempt: hitlExempt,
+                  system1Exempt: system1Exempt,
+                );
+          },
 
           onTap: (slug) {
             final skills = skillsAsync.value ?? [];
@@ -305,7 +310,7 @@ class _SkillEditDialog extends ConsumerStatefulWidget {
 }
 
 class _SkillEditDialogState extends ConsumerState<_SkillEditDialog> {
-  final _codeController = CodeController(language: highlight_md.markdown);
+  final _codeController = TextEditingController();
   bool _isLoading = true;
   bool _isSaving = false;
 
@@ -313,6 +318,12 @@ class _SkillEditDialogState extends ConsumerState<_SkillEditDialog> {
   void initState() {
     super.initState();
     _loadContent();
+  }
+
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadContent() async {
@@ -336,10 +347,7 @@ class _SkillEditDialogState extends ConsumerState<_SkillEditDialog> {
         height: 600,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : CodeTheme(
-                data: CodeThemeData(styles: {...draculaTheme}),
-                child: CodeField(controller: _codeController, expands: true),
-              ),
+            : GhostCodeEditor(controller: _codeController, expands: true),
       ),
       actions: [
         TextButton(

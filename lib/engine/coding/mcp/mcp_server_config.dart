@@ -1,0 +1,201 @@
+// Ghost — MCP server definition parsed from `McpServer` ontology nodes.
+//
+// Servers are never hard-coded: the ontology decides which language tooling is
+// available, and this class turns the node metadata into a validated config.
+
+import '../../agent/ontology/ontology_models.dart';
+import '../coding_constants.dart';
+
+/// MCP transport kinds supported by the lazy client manager.
+enum McpTransport {
+  /// Child process speaking newline-delimited JSON-RPC on stdin/stdout.
+  stdio,
+
+  /// Streamable HTTP(S) endpoint.
+  http,
+}
+
+/// Parsed `McpServer` definition.
+class McpServerConfig {
+  const McpServerConfig({
+    required this.canonicalKey,
+    required this.label,
+    required this.transport,
+    this.command = '',
+    this.args = const [],
+    this.cwd,
+    this.url = '',
+    this.envKeys = const [],
+    this.languages = const {},
+    this.lookupTools = const [],
+    this.verifyTools = const [],
+    this.readOnlyTools = const [],
+    this.allowedTools = const [],
+    this.idleTimeoutSeconds = 120,
+    this.startupTimeoutMs = 20000,
+    this.callTimeoutMs = 60000,
+    this.maxTools = 40,
+    this.enabled = true,
+  });
+
+  factory McpServerConfig.fromNode(OntologyNode node) {
+    final meta = node.metadata;
+    final transport = _parseTransport(meta['transport'], meta['url']);
+    final command = (meta['command'] as String?)?.trim() ?? '';
+    final url = (meta['url'] as String?)?.trim() ?? '';
+
+    if (transport == McpTransport.stdio && command.isEmpty) {
+      throw FormatException(
+        'McpServer "${node.canonicalKey}" (stdio) has no metadata.command.',
+      );
+    }
+    if (transport == McpTransport.http && url.isEmpty) {
+      throw FormatException(
+        'McpServer "${node.canonicalKey}" (http) has no metadata.url.',
+      );
+    }
+
+    final cwd = (meta['cwd'] as String?)?.trim();
+
+    return McpServerConfig(
+      canonicalKey: node.canonicalKey,
+      label: node.label,
+      transport: transport,
+      command: command,
+      args: _asStringList(meta['args']),
+      cwd: cwd == null || cwd.isEmpty ? null : cwd,
+      url: url,
+      envKeys: _asStringList(meta['envKeys']),
+      languages: _asStringList(meta['languages'])
+          .map((l) => l.trim().toLowerCase())
+          .where((l) => l.isNotEmpty)
+          .toSet(),
+      lookupTools: _asStringList(meta['lookupTools']),
+      verifyTools: _asStringList(meta['verifyTools']),
+      readOnlyTools: _asStringList(meta['readOnlyTools']),
+      allowedTools: _asStringList(meta['allowedTools']),
+      idleTimeoutSeconds:
+          _asInt(meta['idleTimeoutSeconds'], 120, min: 10, max: 3600),
+      startupTimeoutMs:
+          _asInt(meta['startupTimeoutMs'], 20000, min: 1000, max: 120000),
+      callTimeoutMs:
+          _asInt(meta['callTimeoutMs'], 60000, min: 1000, max: 900000),
+      maxTools: _asInt(meta['maxTools'], 40, min: 1, max: 200),
+      enabled: meta['enabled'] as bool? ?? true,
+    );
+  }
+
+  final String canonicalKey;
+  final String label;
+  final McpTransport transport;
+
+  /// Executable for [McpTransport.stdio].
+  final String command;
+  final List<String> args;
+
+  /// Working directory: `workspace` (active project), an absolute path, or null.
+  final String? cwd;
+
+  /// Streamable HTTP endpoint for [McpTransport.http].
+  final String url;
+
+  /// Vault keys that are forwarded as environment variables to the child
+  /// process. Nothing else from the vault leaks into MCP servers.
+  final List<String> envKeys;
+
+  final Set<String> languages;
+  final List<String> lookupTools;
+  final List<String> verifyTools;
+  final List<String> readOnlyTools;
+  final List<String> allowedTools;
+
+  final int idleTimeoutSeconds;
+  final int startupTimeoutMs;
+  final int callTimeoutMs;
+  final int maxTools;
+  final bool enabled;
+
+  bool get isStdio => transport == McpTransport.stdio;
+
+  bool supportsLanguage(String language) {
+    if (languages.isEmpty) return true;
+    final family = CodingLanguage.family(language);
+    return languages.contains(language) || languages.contains(family);
+  }
+
+  /// Lookup/verify tools are read-only by definition.
+  bool isToolReadOnly(String tool) =>
+      readOnlyTools.contains(tool) ||
+      lookupTools.contains(tool) ||
+      verifyTools.contains(tool);
+
+  /// Empty [allowedTools] means: no restriction for injected tools (HITL still
+  /// applies). The generic `mcp_call` tool additionally requires
+  /// [isToolReadOnly] unless a tool is explicitly allowlisted.
+  bool isToolAllowed(String tool) {
+    if (allowedTools.isEmpty) return isToolReadOnly(tool);
+    return allowedTools.contains(tool);
+  }
+
+  Map<String, dynamic> toMetadataJson() => {
+        'transport': transport.name,
+        if (command.isNotEmpty) 'command': command,
+        if (args.isNotEmpty) 'args': args,
+        if (cwd != null) 'cwd': cwd,
+        if (url.isNotEmpty) 'url': url,
+        if (envKeys.isNotEmpty) 'envKeys': envKeys,
+        'languages': languages.toList(),
+        if (lookupTools.isNotEmpty) 'lookupTools': lookupTools,
+        if (verifyTools.isNotEmpty) 'verifyTools': verifyTools,
+        if (readOnlyTools.isNotEmpty) 'readOnlyTools': readOnlyTools,
+        if (allowedTools.isNotEmpty) 'allowedTools': allowedTools,
+        'idleTimeoutSeconds': idleTimeoutSeconds,
+        'startupTimeoutMs': startupTimeoutMs,
+        'callTimeoutMs': callTimeoutMs,
+        'maxTools': maxTools,
+        'enabled': enabled,
+      };
+
+  String describe() {
+    final where = isStdio ? '$command ${args.join(' ')}'.trim() : url;
+    return '$label ($where)';
+  }
+
+  static McpTransport _parseTransport(Object? raw, Object? url) {
+    final value = raw?.toString().trim().toLowerCase() ?? '';
+    if (value == 'http' || value == 'streamable_http' || value == 'streamable-http') {
+      return McpTransport.http;
+    }
+    if (value == 'stdio') return McpTransport.stdio;
+    return (url?.toString().trim().isNotEmpty ?? false)
+        ? McpTransport.http
+        : McpTransport.stdio;
+  }
+
+  static List<String> _asStringList(Object? raw) {
+    if (raw is List) {
+      return raw
+          .map((e) => e?.toString().trim() ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      return raw
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    return const [];
+  }
+
+  static int _asInt(Object? raw, int fallback, {int? min, int? max}) {
+    final value = raw is num
+        ? raw.toInt()
+        : int.tryParse(raw?.toString() ?? '') ?? fallback;
+    var result = value;
+    if (min != null && result < min) result = min;
+    if (max != null && result > max) result = max;
+    return result;
+  }
+}

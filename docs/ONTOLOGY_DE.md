@@ -22,7 +22,7 @@ Der Knowledge Graph basiert auf ObjectBox (`$stateDir/objectbox_ontology` bzw. e
 
 ## 📋 Integrierte T-Box-Prädikate
 
-Beim Start legt Ghost 17 Standard-Relationen an:
+Beim Start legt Ghost **30 Standard-Relationen** an:
 
 ### Persönliches & Weltwissen (12 Prädikate)
 
@@ -41,15 +41,49 @@ Beim Start legt Ghost 17 Standard-Relationen an:
 | `SPRICHT` | `Person` → `Language` | ❌ | ❌ | Gesprochene Sprachen |
 | `KENNT` | `Person` → `Person` | ❌ | ❌ | Bekannte Personen / Kontakte |
 
+### Kontakt- & Familienwissen (9 Prädikate)
+
+| Prädikat | Domain → Range | Funktional | Transitive | Bedeutung |
+|---|---|---|---|---|
+| `HAT_ADRESSE` | `Person` → `Place` | ✅ | ❌ | Postanschrift |
+| `HAT_TELEFON` | `Person` → `Contact` | ✅ | ❌ | Telefonnummer |
+| `HAT_EMAIL` | `Person` → `Contact` | ✅ | ❌ | E-Mail-Adresse |
+| `HAT_GEBURTSTAG` | `Person` → `Date` | ✅ | ❌ | Geburtstag |
+| `IST_KIND_VON` | `Person` → `Person` | ❌ | ❌ | Elternbeziehung |
+| `IST_SOHN_VON` | `Person` → `Person` | ❌ | ❌ | Sohn von |
+| `IST_TOCHTER_VON` | `Person` → `Person` | ❌ | ❌ | Tochter von |
+| `IST_ELTERNTEIL_VON` | `Person` → `Person` | ❌ | ❌ | Elternteil von |
+| `IST_PARTNER_VON` | `Person` → `Person` | ❌ | ❌ | Partnerschaft |
+
 ### Governance, Skills & Multi-Agent-Routing (5 Prädikate)
 
 | Prädikat | Domain → Range | Funktional | Transitive | Bedeutung |
 |---|---|---|---|---|
 | `DARF_NUTZEN` | `Agent` → `Skill` | ❌ | ❌ | Opt-Out-Skill-Berechtigung aus `disabledSkills` |
-| `HAT_KOMPETENZ` | `Agent` → `Domain` | ❌ | ❌ | Abgeleitete Agenten-Kompetenz für `TaskOrchestrator`-Routing |
+| `HAT_KOMPETENZ` | `Agent` → `Domain` | ❌ | ❌ | Abgeleitete Agenten-Kompetenz für `TaskOrchestrator`-Routing (auch `CodingAgent` → `CodingFaehigkeit`) |
 | `GEHOERT_ZU_DOMAIN` | `Skill` → `Domain` | ✅ | ❌ | Ordnet jede Skill-Kategorie einer kanonischen Routing-Domäne zu |
 | `BENOETIGT_SKILL` | `Skill` → `Skill` | ❌ | ✅ | Transitive Skill-Abhängigkeiten für `ghost_load_skill` |
 | `ERFORDERT_HITL` | `Skill` → `SecurityPolicy` | ✅ | ❌ | Erzwingt Human-In-The-Loop-Freigaben für High/Critical-Skills |
+
+### Coding-Infrastruktur (4 Prädikate)
+
+| Prädikat | Domain → Range | Funktional | Transitive | Bedeutung |
+|---|---|---|---|---|
+| `NUTZT_ENDPUNKT` | `CodingAgent` → `InferenzEndpunkt` | ❌ | ❌ | Routing-Kandidat für Coding-Aufgaben |
+| `UNTERSTUETZT_SPRACHE` | `McpServer` → `ProgrammingLanguage` | ❌ | ❌ | Sprachfilter für die MCP-Anbindung |
+| `BIETET_FAEHIGKEIT` | `McpServer` → `McpFaehigkeit` | ❌ | ❌ | Vom Server bereitgestellte Tools |
+| `NUTZT_MCP` | `CodingAgent` → `McpServer` | ❌ | ❌ | Lazy MCP-Server an einen Coding-Agenten binden |
+
+Die Coding-Infrastruktur liegt in generischen `OntologyNode`s (keine neuen
+ObjectBox-Entity-Klassen) mit den Entity-Typen `CodingAgent`,
+`InferenzEndpunkt`, `CodingFaehigkeit`, `McpServer`, `McpFaehigkeit` und
+`ProgrammingLanguage`. Alle diese Typen und die vier Coding-Prädikate sind
+Governance-geschützt: Die Fakten-Extraktion aus Gesprächen darf sie weder
+anlegen noch umverdrahten. Nur `CodingOntologySeeder` und die
+Coding-Einstellungen/-RPCs schreiben sie. Sie bleiben vollständig in
+`ontology_backup.json` enthalten, und `CodingOntologySeeder.ensureSeeded()`
+repariert fehlende Knoten nach einem Restore. Siehe
+**[Coding-System-Anleitung](CODING_SYSTEM_DE.md)**.
 
 ---
 
@@ -61,7 +95,7 @@ Implementiert durch [`OntologyExtractor`](../lib/engine/agent/ontology/ontology_
 Vor jedem regulären Turn (`rawPromptText.length >= 4`, max. 2 Sekunden Timeout):
 - Fragt `user:primary`, den konfigurierten Benutzernamen (`userConfig.name`) sowie bis zu 5 im Prompt erkannte Graph-Entitäten (`findMatchingNodesInText`) ab.
 - Traversiert bis zu `maxDepth: 2` (`maxFacts: 15`).
-- Filtert interne Governance-Prädikate (`DARF_NUTZEN`, `HAT_KOMPETENZ`, `GEHOERT_ZU_DOMAIN`, `BENOETIGT_SKILL`, `ERFORDERT_HITL`) heraus.
+- Filtert interne Governance-Prädikate (`DARF_NUTZEN`, `HAT_KOMPETENZ`, `GEHOERT_ZU_DOMAIN`, `BENOETIGT_SKILL`, `ERFORDERT_HITL`, `NUTZT_ENDPUNKT`, `UNTERSTUETZT_SPRACHE`, `BIETET_FAEHIGKEIT`, `NUTZT_MCP`) heraus.
 - Injiziert kompakte Tripel unter `[KNOWLEDGE GRAPH (VERIFIED STRUCTURED FACTS)]` in den System-Prompt.
 
 ### 2. Asynchrone Post-Turn-Extraktion & Memory-Poisoning-Schutz

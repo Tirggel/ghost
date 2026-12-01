@@ -198,6 +198,35 @@ const List<Map<String, dynamic>> _defaultRelations = [
     'isFunctional': true,
     'isTransitive': false,
   },
+  // --- Coding infrastructure (see GEMINI.md §10) ---
+  {
+    'predicate': 'NUTZT_ENDPUNKT',
+    'domainType': 'CodingAgent',
+    'rangeType': 'InferenzEndpunkt',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'UNTERSTUETZT_SPRACHE',
+    'domainType': 'McpServer',
+    'rangeType': 'ProgrammingLanguage',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'BIETET_FAEHIGKEIT',
+    'domainType': 'McpServer',
+    'rangeType': 'McpFaehigkeit',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
+  {
+    'predicate': 'NUTZT_MCP',
+    'domainType': 'CodingAgent',
+    'rangeType': 'McpServer',
+    'isFunctional': false,
+    'isTransitive': false,
+  },
 ];
 
 /// Native ObjectBox-backed Knowledge Graph and T-Box/A-Box Ontology engine.
@@ -228,12 +257,22 @@ class OntologyStoreService {
   static const String predicateRequiresSkill = 'BENOETIGT_SKILL';
   static const String predicateRequiresHitl = 'ERFORDERT_HITL';
 
+  // --- Coding infrastructure predicates (see GEMINI.md §10) ---
+  static const String predicateUsesEndpoint = 'NUTZT_ENDPUNKT';
+  static const String predicateSupportsLanguage = 'UNTERSTUETZT_SPRACHE';
+  static const String predicateProvidesCapability = 'BIETET_FAEHIGKEIT';
+  static const String predicateUsesMcp = 'NUTZT_MCP';
+
   static const Set<String> governancePredicates = {
     predicateCanUseSkill,
     predicateHasCompetency,
     predicateSkillDomain,
     predicateRequiresSkill,
     predicateRequiresHitl,
+    predicateUsesEndpoint,
+    predicateSupportsLanguage,
+    predicateProvidesCapability,
+    predicateUsesMcp,
   };
 
   static const Set<String> governanceEntityTypes = {
@@ -241,7 +280,87 @@ class OntologyStoreService {
     'Skill',
     'Domain',
     'SecurityPolicy',
+    // Infrastructure nodes are system-managed configuration, not user facts.
+    'CodingAgent',
+    'InferenzEndpunkt',
+    'CodingFaehigkeit',
+    'McpServer',
+    'McpFaehigkeit',
+    'ProgrammingLanguage',
   };
+
+  /// Infrastructure node types that the conversation fact extractor must never
+  /// create, rewires or relabels. They are written exclusively through
+  /// [upsertInfrastructureNode] (CodingOntologySeeder / config tooling) and are
+  /// still part of [exportJson] / [importJson] (ontology_backup.json).
+  static const Set<String> protectedInfrastructureEntityTypes = {
+    'CodingAgent',
+    'InferenzEndpunkt',
+    'CodingFaehigkeit',
+    'McpServer',
+    'McpFaehigkeit',
+    'ProgrammingLanguage',
+    'SecurityPolicy',
+  };
+
+  /// True when [entityType] is a system-managed infrastructure node type.
+  static bool isInfrastructureEntityType(String entityType) =>
+      protectedInfrastructureEntityTypes.contains(entityType.trim());
+
+  /// True when [node] is a system-managed infrastructure node.
+  bool isInfrastructureNode(OntologyNode node) =>
+      isInfrastructureEntityType(node.entityType) ||
+      protectedInfrastructureCanonicalKeyPrefixes.any(
+        (prefix) => node.canonicalKey.startsWith('$prefix:'),
+      );
+
+  static const List<String> protectedInfrastructureCanonicalKeyPrefixes = [
+    'codingagent',
+    'endpoint',
+    'capability',
+    'mcpserver',
+    'mcp',
+    'language',
+    'policy',
+  ];
+
+  /// Returns all nodes of [entityType] (case-sensitive on the stored type).
+  List<OntologyNode> getNodesByType(String entityType) {
+    if (!_initialized || _nodeBox == null) return const [];
+    final clean = entityType.trim();
+    if (clean.isEmpty) return const [];
+    return _nodeBox!.getAll().where((n) => n.entityType == clean).toList();
+  }
+
+  /// Returns the node with [canonicalKey] or `null`.
+  OntologyNode? getNodeByKey(String canonicalKey) {
+    if (!_initialized || _nodeBox == null) return null;
+    return _findNodeByKeySync(canonicalKey.trim());
+  }
+
+  /// Creates or updates a system-managed infrastructure node (CodingAgent,
+  /// InferenzEndpunkt, McpServer, ...). Unlike [assertFact] this is allowed to
+  /// write [metadata] and to touch protected node types.
+  Future<OntologyNode> upsertInfrastructureNode({
+    required String canonicalKey,
+    required String label,
+    required String entityType,
+    Map<String, dynamic>? metadata,
+  }) async {
+    _ensureReady();
+    final cleanKey = canonicalKey.trim();
+    if (cleanKey.isEmpty) {
+      throw ArgumentError.value(canonicalKey, 'canonicalKey', 'must not be empty');
+    }
+    return _store!.runInTransaction(TxMode.write, () {
+      return _upsertNodeSync(
+        canonicalKey: cleanKey,
+        label: label.trim().isEmpty ? cleanKey : label.trim(),
+        entityType: entityType.trim().isEmpty ? 'Entity' : entityType.trim(),
+        metadataJson: metadata == null ? null : jsonEncode(metadata),
+      );
+    });
+  }
 
   static String agentCanonicalKey(String agentId) => 'agent:${agentId.trim()}';
   static String skillCanonicalKey(String slug) =>
@@ -405,6 +524,11 @@ class OntologyStoreService {
     String? objectKey,
     double confidence = 1.0,
     bool autoDefineRelation = true,
+    /// When true (used by the conversation fact extractor), writes that would
+    /// create, relabel or rewire a protected infrastructure node are rejected
+    /// with a [StateError]. Protects seeded CodingAgent/InferenzEndpunkt/
+    /// McpServer nodes from memory poisoning while keeping them in backups.
+    bool protectInfrastructure = false,
   }) async {
     _ensureReady();
 
@@ -442,6 +566,38 @@ class OntologyStoreService {
 
       final effectiveSubjType = _resolveNodeType(subjectType, relDef.domainType);
       final effectiveObjType = _resolveNodeType(objectType, relDef.rangeType);
+
+      if (protectInfrastructure) {
+        if (governancePredicates.contains(normPredicate)) {
+          throw StateError(
+            'Protected infrastructure predicate "$normPredicate": '
+            'conversation extraction may not modify system-managed edges.',
+          );
+        }
+        if (isInfrastructureEntityType(effectiveSubjType) ||
+            isInfrastructureEntityType(effectiveObjType)) {
+          throw StateError(
+            'Protected infrastructure entity type '
+            '("$effectiveSubjType" -> "$effectiveObjType"): '
+            'conversation extraction may not write system-managed nodes.',
+          );
+        }
+        for (final key in [
+          if (subjectKey != null && subjectKey.trim().isNotEmpty)
+            subjectKey.trim(),
+          if (objectKey != null && objectKey.trim().isNotEmpty)
+            objectKey.trim(),
+        ]) {
+          final existing = _findNodeByKeySync(key);
+          if (existing != null && isInfrastructureNode(existing)) {
+            throw StateError(
+              'Protected infrastructure node "$key" '
+              '(entityType "${existing.entityType}") cannot be modified '
+              'by conversation extraction.',
+            );
+          }
+        }
+      }
 
       final resolvedSubjKey =
           (subjectKey != null && subjectKey.trim().isNotEmpty)
@@ -1398,6 +1554,8 @@ class OntologyStoreService {
           'shortDescription': shortDesc,
           'category': category,
           'requiresHitl': skill.requiresHitl,
+          'hitlExempt': skill.hitlExempt,
+          'system1Exempt': skill.system1Exempt,
           'securityLevel': skill.securityLevel,
           'hasMcp': skill.hasMcp,
           'hasPython': skill.hasPython,

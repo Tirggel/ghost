@@ -1,6 +1,9 @@
 // Ghost — AI Model Provider interface.
 
 import 'message.dart';
+import 'model_capabilities.dart';
+
+export 'model_capabilities.dart';
 
 /// Abstract interface for AI model providers (Anthropic, OpenAI, etc.).
 abstract class AIModelProvider {
@@ -32,55 +35,19 @@ abstract class AIModelProvider {
   /// Get the capabilities of the current model.
   ModelCapabilities get capabilities;
 
+  /// Attachment kinds this provider can actually serialize in a request.
+  ///
+  /// A model may support a modality that Ghost cannot transport yet (e.g. an
+  /// audio model behind an OpenAI-compatible router) — the projection must then
+  /// fall back to text or an explicit notice instead of dropping it silently.
+  Set<AttachmentKind> get supportedAttachmentKinds =>
+      const {AttachmentKind.image};
+
   /// Check if the provider is configured and ready.
   Future<bool> isAvailable();
 
   /// Actually test the connection to the provider.
   Future<void> testConnection();
-}
-
-/// Defines the modalities supported by a model.
-class ModelCapabilities {
-  const ModelCapabilities({
-    this.supportsText = true,
-    this.supportsImage = false,
-    this.supportsVideo = false,
-    this.supportsAudio = false,
-    this.supportsPdf = false,
-  });
-
-  factory ModelCapabilities.textOnly() => const ModelCapabilities();
-
-  factory ModelCapabilities.all() => const ModelCapabilities(
-        supportsImage: true,
-        supportsVideo: true,
-        supportsAudio: true,
-        supportsPdf: true,
-      );
-
-  factory ModelCapabilities.fromJson(Map<String, dynamic> json) {
-    return ModelCapabilities(
-      supportsText: json['text'] as bool? ?? true,
-      supportsImage: json['image'] as bool? ?? false,
-      supportsVideo: json['video'] as bool? ?? false,
-      supportsAudio: json['audio'] as bool? ?? false,
-      supportsPdf: json['pdf'] as bool? ?? false,
-    );
-  }
-
-  final bool supportsText;
-  final bool supportsImage;
-  final bool supportsVideo;
-  final bool supportsAudio;
-  final bool supportsPdf;
-
-  Map<String, bool> toJson() => {
-        'text': supportsText,
-        'image': supportsImage,
-        'video': supportsVideo,
-        'audio': supportsAudio,
-        'pdf': supportsPdf,
-      };
 }
 
 /// Response from an AI model.
@@ -138,9 +105,15 @@ class ToolCall {
   });
 
   factory ToolCall.fromJson(Map<String, dynamic> json) {
+    // Never cast nullable tool-call fields: constrained local models (and old
+    // persisted histories) may omit `id` or send `null`.
+    final rawId = json['id']?.toString().trim() ?? '';
+    final name = (json['name'] ?? json['tool'] ?? '').toString();
     return ToolCall(
-      id: json['id'] as String,
-      name: json['name'] as String,
+      id: rawId.isEmpty
+          ? 'call_${json['name'] ?? 'unknown'}_${json.hashCode}'
+          : rawId,
+      name: name,
       arguments: json['arguments'] is Map
           ? Map<String, dynamic>.from(json['arguments'] as Map)
           : <String, dynamic>{},
@@ -169,6 +142,48 @@ class TokenUsage {
   final int inputTokens;
   final int outputTokens;
   int get totalTokens => inputTokens + outputTokens;
+}
+
+/// Result of a fill-in-the-middle completion.
+class FimResult {
+  const FimResult({
+    required this.text,
+    required this.modelId,
+    required this.providerId,
+    this.usage,
+    this.elapsedMs = 0,
+  });
+
+  final String text;
+  final String modelId;
+  final String providerId;
+  final TokenUsage? usage;
+  final int elapsedMs;
+
+  Map<String, dynamic> toJson() => {
+        'text': text,
+        'modelId': modelId,
+        'providerId': providerId,
+        'elapsedMs': elapsedMs,
+        if (usage != null)
+          'usage': {
+            'input': usage!.inputTokens,
+            'output': usage!.outputTokens,
+          },
+      };
+}
+
+/// Optional provider capability: fill-in-the-middle completion (code
+/// autocomplete). Implemented by local coding endpoints (Ollama `/api/generate`
+/// with `prompt` + `suffix`, llama.cpp `/infill`).
+abstract class FimCapable {
+  Future<FimResult> fim({
+    required String prefix,
+    String? suffix,
+    int maxTokens = 256,
+    double temperature = 0.1,
+    Duration? timeout,
+  });
 }
 
 /// Definition of a tool the model can call.

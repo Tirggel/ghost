@@ -16,6 +16,7 @@ class GhostConfig {
     this.integrations = const IntegrationsConfig(),
     this.customAgents = const [],
     this.security = const SecurityConfig(),
+    this.coding = const CodingConfig(),
     this.billing = const BillingConfig(),
     this.workspaces = const WorkspacesConfig(),
   });
@@ -60,6 +61,9 @@ class GhostConfig {
       security: json['security'] != null
           ? SecurityConfig.fromJson(json['security'] as Map<String, dynamic>)
           : const SecurityConfig(),
+      coding: json['coding'] != null
+          ? CodingConfig.fromJson(json['coding'] as Map<String, dynamic>)
+          : const CodingConfig(),
       billing: json['billing'] != null
           ? BillingConfig.fromJson(json['billing'] as Map<String, dynamic>)
           : const BillingConfig(),
@@ -80,6 +84,7 @@ class GhostConfig {
   final IntegrationsConfig integrations;
   final List<CustomAgentConfig> customAgents;
   final SecurityConfig security;
+  final CodingConfig coding;
   final BillingConfig billing;
   final WorkspacesConfig workspaces;
 
@@ -107,6 +112,7 @@ class GhostConfig {
         if (includeCustomAgents)
           'customAgents': customAgents.map((a) => a.toJson()).toList(),
         'security': security.toJson(),
+        'coding': coding.toJson(),
         if (includeBilling) 'billing': billing.toJson(),
         if (includeWorkspaces) 'workspaces': workspaces.toJson(),
       };
@@ -123,6 +129,7 @@ class GhostConfig {
     IntegrationsConfig? integrations,
     List<CustomAgentConfig>? customAgents,
     SecurityConfig? security,
+    CodingConfig? coding,
     BillingConfig? billing,
     WorkspacesConfig? workspaces,
   }) {
@@ -138,6 +145,7 @@ class GhostConfig {
       integrations: integrations ?? this.integrations,
       customAgents: customAgents ?? this.customAgents,
       security: security ?? this.security,
+      coding: coding ?? this.coding,
       billing: billing ?? this.billing,
       workspaces: workspaces ?? this.workspaces,
     );
@@ -1098,6 +1106,95 @@ class MemoryConfig {
 // ---------------------------------------------------------------------------
 // Session Config
 // ---------------------------------------------------------------------------
+
+/// Coding subsystem configuration: ontology-driven endpoint routing, MCP
+/// servers (lazy lifecycle) and SEARCH/REPLACE patch verification.
+class CodingConfig {
+  const CodingConfig({
+    this.enabled = true,
+    this.autoRoute = true,
+    this.verifyAfterEdit = true,
+    this.mcpEnabled = true,
+    this.mcpIdleTimeoutSeconds = 120,
+    this.maxConcurrentMcpServers = 3,
+    this.maxVerifyAttempts = 2,
+  });
+
+  factory CodingConfig.fromJson(Map<String, dynamic> json) {
+    int clampInt(dynamic value, int fallback, int min, int max) {
+      final parsed = value is num
+          ? value.toInt()
+          : int.tryParse(value?.toString() ?? '') ?? fallback;
+      return parsed.clamp(min, max);
+    }
+
+    return CodingConfig(
+      enabled: json['enabled'] as bool? ?? true,
+      autoRoute: json['autoRoute'] as bool? ?? true,
+      verifyAfterEdit: json['verifyAfterEdit'] as bool? ?? true,
+      mcpEnabled: json['mcpEnabled'] as bool? ?? true,
+      mcpIdleTimeoutSeconds:
+          clampInt(json['mcpIdleTimeoutSeconds'], 120, 10, 3600),
+      maxConcurrentMcpServers:
+          clampInt(json['maxConcurrentMcpServers'], 3, 1, 10),
+      maxVerifyAttempts: clampInt(json['maxVerifyAttempts'], 2, 0, 5),
+    );
+  }
+
+  /// Master switch for the coding subsystem (routing, MCP, verification).
+  final bool enabled;
+
+  /// Resolve a CodingAgent/InferenzEndpunkt from the ontology per turn.
+  final bool autoRoute;
+
+  /// Run analyzer/linter verification after SEARCH/REPLACE patches.
+  final bool verifyAfterEdit;
+
+  /// Allow lazy stdio/HTTP MCP servers for language tooling.
+  final bool mcpEnabled;
+
+  /// Idle timeout after which an MCP server process is terminated.
+  final int mcpIdleTimeoutSeconds;
+
+  /// Upper bound of concurrently running MCP servers.
+  final int maxConcurrentMcpServers;
+
+  /// Maximum automatic correction attempts after a failing patch verification
+  /// (guards small local models against endless verify/fix loops).
+  final int maxVerifyAttempts;
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'autoRoute': autoRoute,
+        'verifyAfterEdit': verifyAfterEdit,
+        'mcpEnabled': mcpEnabled,
+        'mcpIdleTimeoutSeconds': mcpIdleTimeoutSeconds,
+        'maxConcurrentMcpServers': maxConcurrentMcpServers,
+        'maxVerifyAttempts': maxVerifyAttempts,
+      };
+
+  CodingConfig copyWith({
+    bool? enabled,
+    bool? autoRoute,
+    bool? verifyAfterEdit,
+    bool? mcpEnabled,
+    int? mcpIdleTimeoutSeconds,
+    int? maxConcurrentMcpServers,
+    int? maxVerifyAttempts,
+  }) {
+    return CodingConfig(
+      enabled: enabled ?? this.enabled,
+      autoRoute: autoRoute ?? this.autoRoute,
+      verifyAfterEdit: verifyAfterEdit ?? this.verifyAfterEdit,
+      mcpEnabled: mcpEnabled ?? this.mcpEnabled,
+      mcpIdleTimeoutSeconds:
+          mcpIdleTimeoutSeconds ?? this.mcpIdleTimeoutSeconds,
+      maxConcurrentMcpServers:
+          maxConcurrentMcpServers ?? this.maxConcurrentMcpServers,
+      maxVerifyAttempts: maxVerifyAttempts ?? this.maxVerifyAttempts,
+    );
+  }
+}
 
 class SessionConfig {
   const SessionConfig({

@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../../../core/constants.dart';
+import '../../../providers/email_provider.dart';
 import '../../../providers/gateway_provider.dart';
 import '../../../providers/shell_provider.dart';
+import '../../../providers/swarm_provider.dart';
 import '../../widgets/avatar_widget.dart';
 import '../../widgets/settings_side_nav_tile.dart';
 
@@ -27,6 +29,16 @@ class SidebarFooter extends ConsumerWidget {
         ref.watch(shellProvider.select((s) => s.showAutomations));
     final showSwarmBoard =
         ref.watch(shellProvider.select((s) => s.showSwarmBoard));
+    // Swarm Board is only offered while a swarm is actually running (or while
+    // its view is already open, so the active tab never disappears).
+    final hasActiveSwarm = ref.watch(
+      swarmRunsProvider.select((runs) => runs.any((run) => run.isActive)),
+    );
+    final showSwarmNav = showSwarmBoard || hasActiveSwarm;
+    // E-Mail is only offered once a mailbox is configured (or while the view is
+    // already open).
+    final hasEmailAccounts = ref.watch(hasEmailAccountsProvider);
+    final showEmailNav = showEmail || hasEmailAccounts;
     final activeWorkspaceId =
         ref.watch(workspacesProvider.select((w) => w.activeWorkspaceId));
     final hasSecondaryView =
@@ -66,14 +78,17 @@ class SidebarFooter extends ConsumerWidget {
             onTap: () => ref.read(shellProvider.notifier).setShowKanban(true),
           ),
           const SizedBox(height: 4),
-          SettingsSideNavTile(
-            label: 'swarm.nav_title'.tr(),
-            icon: Icons.hub_outlined,
-            isActive: showSwarmBoard,
-            onTap: () =>
-                ref.read(shellProvider.notifier).setShowSwarmBoard(true),
-          ),
-          const SizedBox(height: 4),
+          if (showSwarmNav) ...[
+            SettingsSideNavTile(
+              key: const ValueKey('nav_tile_swarm'),
+              label: 'swarm.nav_title'.tr(),
+              icon: Icons.hub_outlined,
+              isActive: showSwarmBoard,
+              onTap: () =>
+                  ref.read(shellProvider.notifier).setShowSwarmBoard(true),
+            ),
+            const SizedBox(height: 4),
+          ],
           SettingsSideNavTile(
             label: 'automations.title'.tr(),
             icon: Icons.bolt_outlined,
@@ -82,13 +97,16 @@ class SidebarFooter extends ConsumerWidget {
                 ref.read(shellProvider.notifier).setShowAutomations(true),
           ),
           const SizedBox(height: 4),
-          SettingsSideNavTile(
-            label: 'email.title'.tr(),
-            icon: Icons.mail_outline,
-            isActive: showEmail,
-            onTap: () => ref.read(shellProvider.notifier).setShowEmail(true),
-          ),
-          const SizedBox(height: 4),
+          if (showEmailNav) ...[
+            SettingsSideNavTile(
+              key: const ValueKey('nav_tile_email'),
+              label: 'email.title'.tr(),
+              icon: Icons.mail_outline,
+              isActive: showEmail,
+              onTap: () => ref.read(shellProvider.notifier).setShowEmail(true),
+            ),
+            const SizedBox(height: 4),
+          ],
           SettingsSideNavTile(
             label: 'settings.title'.tr(),
             icon: Icons.settings,

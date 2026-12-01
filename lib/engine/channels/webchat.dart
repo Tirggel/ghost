@@ -45,7 +45,7 @@ class WebChatChannel extends Channel {
   /// Called by the gateway's HTTP server to register this channel's handler.
   Handler get handler => webSocketHandler(_handleWebSocket);
 
-  void _handleWebSocket(WebSocketChannel ws) {
+  void _handleWebSocket(WebSocketChannel ws, String? subprotocol) {
     String? clientId;
 
     ws.stream.listen(

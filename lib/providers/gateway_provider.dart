@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../core/models/chat_session.dart';
 import '../core/models/config_models.dart';
+import '../core/models/session_target.dart';
 import '../core/models/ontology_ui_models.dart';
 export '../core/models/config_models.dart';
 export '../core/models/ontology_ui_models.dart';
@@ -773,6 +774,16 @@ class ConfigNotifier extends Notifier<AppConfig> {
     }
   }
 
+  Future<void> updateCoding(Map<String, dynamic> codingConfig) async {
+    final client = ref.read(gatewayClientProvider);
+    try {
+      await client.call('config.updateCoding', codingConfig);
+      await refresh();
+    } catch (e) {
+      rethrow;
+    }
+  }
+
   Future<void> updateSecurity(Map<String, dynamic> securityConfig) async {
     final client = ref.read(gatewayClientProvider);
     try {
@@ -803,23 +814,52 @@ class ConfigNotifier extends Notifier<AppConfig> {
     }
   }
 
-  Future<ModelCapabilities> getModelCapabilities(
+  Future<ModelCapabilityInfo> getModelCapabilities(
     String provider,
-    String model,
-  ) async {
+    String model, {
+    bool forceRefresh = false,
+  }) async {
     final client = ref.read(gatewayClientProvider);
     try {
       final result = await client.call('config.getModelCapabilities', {
         'provider': provider,
         'model': model,
+        if (forceRefresh) 'forceRefresh': true,
       });
       if (result['status'] == 'ok') {
-        return ModelCapabilities.fromJson(
-          result['capabilities'] as Map<String, dynamic>,
-        );
+        return ModelCapabilityInfo.fromJson({
+          'capabilities': result['capabilities'],
+          'source': result['source'],
+          'detail': result['detail'],
+        });
       }
     } catch (_) {}
-    return ModelCapabilities.textOnly();
+    return ModelCapabilityInfo.unknown('capability lookup failed');
+  }
+
+  /// Stores (or clears, with null) a per-model capability override.
+  Future<void> setModelCapabilitiesOverride(
+    String provider,
+    String model,
+    Map<String, dynamic>? capabilities,
+  ) async {
+    final client = ref.read(gatewayClientProvider);
+    await client.call('config.setModelCapabilitiesOverride', {
+      'provider': provider,
+      'model': model,
+      'capabilities': capabilities,
+    });
+  }
+
+  /// All stored capability overrides, keyed by `provider/model`.
+  Future<Map<String, dynamic>> getModelCapabilitiesOverrides() async {
+    final client = ref.read(gatewayClientProvider);
+    try {
+      final result = await client.call('config.getModelCapabilitiesOverrides');
+      final overrides = result['overrides'];
+      if (overrides is Map) return Map<String, dynamic>.from(overrides);
+    } catch (_) {}
+    return {};
   }
 
   Future<Map<String, dynamic>> getGoogleCredentials() async {
@@ -936,6 +976,29 @@ class ConfigNotifier extends Notifier<AppConfig> {
       await client.call('skills.updateMarkdown', {
         'slug': slug,
         'content': content,
+      });
+      await refresh();
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// Toggles the per-skill HITL / System-1 checks (Toolbox → Skills).
+  ///
+  /// [hitlExempt] / [system1Exempt] disable the respective gate for this one
+  /// skill; omit a parameter to leave it unchanged.
+  Future<void> setSkillPolicy(
+    String slug, {
+    bool? hitlExempt,
+    bool? system1Exempt,
+  }) async {
+    if (hitlExempt == null && system1Exempt == null) return;
+    final client = ref.read(gatewayClientProvider);
+    try {
+      await client.call('skills.setPolicy', {
+        'slug': slug,
+        if (hitlExempt != null) 'hitlExempt': hitlExempt,
+        if (system1Exempt != null) 'system1Exempt': system1Exempt,
       });
       await refresh();
     } catch (e) {
@@ -1273,7 +1336,7 @@ final designSystemsProvider = FutureProvider<List<dynamic>>((ref) async {
   return ref.read(configProvider.notifier).listDesignSystems();
 });
 
-final currentModelCapabilitiesProvider = FutureProvider<ModelCapabilities>((
+final currentModelCapabilitiesProvider = FutureProvider<ModelCapabilityInfo>((
   ref,
 ) async {
   final config = ref.watch(configProvider);
@@ -1281,13 +1344,48 @@ final currentModelCapabilitiesProvider = FutureProvider<ModelCapabilities>((
   final model = config.agent.model;
 
   if (provider == null || model == null || provider.isEmpty || model.isEmpty) {
-    return ModelCapabilities.textOnly();
+    return ModelCapabilityInfo.unknown('no model configured');
   }
 
   // Also listen for connection status to refetch if we just reconnected
   final status = ref.watch(connectionStatusProvider).value;
   if (status != ConnectionStatus.authenticated) {
-    return ModelCapabilities.textOnly();
+    return ModelCapabilityInfo.unknown('gateway not connected');
+  }
+
+  return ref
+      .read(configProvider.notifier)
+      .getModelCapabilities(provider, model);
+});
+
+/// Effective provider/model of a chat session (session pin, else agent default).
+final sessionTargetProvider = Provider.family<SessionTarget, String>((
+  ref,
+  sessionId,
+) {
+  final config = ref.watch(configProvider);
+  final sessions = ref.watch(sessionsProvider);
+  final session = sessions.where((s) => s.id == sessionId).firstOrNull;
+  return resolveSessionTarget(session: session, config: config);
+});
+
+/// Capabilities of the model the given chat session actually runs with.
+///
+/// A session may pin its own provider/model (`sessionModelDialog`), so the
+/// composer must resolve the same target as the send path
+/// ([resolveSessionTarget]) instead of looking at the global agent only.
+final sessionModelCapabilitiesProvider =
+    FutureProvider.family<ModelCapabilityInfo, String>((ref, sessionId) async {
+  final target = ref.watch(sessionTargetProvider(sessionId));
+  final provider = target.provider;
+  final model = target.model;
+  if (provider == null || provider.isEmpty || model == null || model.isEmpty) {
+    return ModelCapabilityInfo.unknown('no model selected');
+  }
+
+  final status = ref.watch(connectionStatusProvider).value;
+  if (status != ConnectionStatus.authenticated) {
+    return ModelCapabilityInfo.unknown('gateway not connected');
   }
 
   return ref

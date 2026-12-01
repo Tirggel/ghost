@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'app_markdown_styles.dart';
 import 'code_block_widget.dart';
 import '../../providers/gateway_provider.dart';
+import '../../core/models/session_target.dart';
 import '../../core/constants.dart';
 import '../../core/models/chat_message.dart';
 import '../../providers/chat_provider.dart';
@@ -410,21 +412,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                                   activeMatchIndex: activeMatchIndex,
                                 ),
                             },
-                            styleSheet: MarkdownStyleSheet(
-                              p: TextStyle(
-                                color: role == 'assistant' && content.isEmpty
-                                    ? AppColors.textDim
-                                    : AppColors.textMain,
-                                height: 1.6,
-                                fontSize: 15,
-                              ),
-                              code: const TextStyle(
-                                backgroundColor: AppColors.surface,
-                                color: AppColors.primary,
-                                fontFamily: 'monospace',
-                              ),
-                              codeblockDecoration:
-                                  const BoxDecoration(), // New widget handles decoration
+                            styleSheet: AppMarkdownStyles.chat(
+                              textColor: role == 'assistant' && content.isEmpty
+                                  ? AppColors.textDim
+                                  : AppColors.textMain,
                             ),
                           ),
                   ),
@@ -699,13 +690,15 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             .where((s) => s.id == sid)
             .firstOrNull;
         final config = ref.read(configProvider);
-        final agentModel = currentSession?.model ?? config.agent.model;
-        final agentProvider = currentSession?.provider ?? config.agent.provider;
+        final target = resolveSessionTarget(
+          session: currentSession,
+          config: config,
+        );
         await ref.read(gatewayClientProvider).call('agent.chat', {
           'content': '__HITL_DECLINED__',
           'sessionId': sid,
-          'model': agentModel,
-          'provider': agentProvider,
+          'model': target.isPinned ? target.model : null,
+          'provider': target.isPinned ? target.provider : null,
           'attachments': <dynamic>[],
         });
       } catch (_) {}
@@ -727,15 +720,17 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
     final sessions = ref.read(sessionsProvider);
     final currentSession = sessions.where((s) => s.id == sid).firstOrNull;
     final config = ref.read(configProvider);
-    final agentModel = currentSession?.model ?? config.agent.model;
-    final agentProvider = currentSession?.provider ?? config.agent.provider;
+    final target = resolveSessionTarget(
+      session: currentSession,
+      config: config,
+    );
 
     try {
       await ref.read(gatewayClientProvider).call('agent.chat', {
         'content': answer,
         'sessionId': sid,
-        'model': agentModel,
-        'provider': agentProvider,
+        'model': target.isPinned ? target.model : null,
+        'provider': target.isPinned ? target.provider : null,
         'attachments': [],
       });
     } catch (_) {}
@@ -771,7 +766,7 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                         currentModel: widget.metadata?['model'] as String?,
                         currentProvider:
                             widget.metadata?['provider'] as String?,
-                        alsoUpdateMainAgent: true,
+                        applyToAgent: true,
                       ),
                     );
                   },
@@ -814,17 +809,17 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                         .firstOrNull;
 
                     final config = ref.read(configProvider);
-                    final agentModel =
-                        currentSession?.model ?? config.agent.model;
-                    final agentProvider =
-                        currentSession?.provider ?? config.agent.provider;
+                    final target = resolveSessionTarget(
+                      session: currentSession,
+                      config: config,
+                    );
 
                     try {
                       await ref.read(gatewayClientProvider).call('agent.chat', {
                         'content': text,
                         'sessionId': sid,
-                        'model': agentModel,
-                        'provider': agentProvider,
+                        'model': target.isPinned ? target.model : null,
+                        'provider': target.isPinned ? target.provider : null,
                         'attachments': <dynamic>[],
                       });
                     } catch (_) {}

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../../../../core/constants.dart';
@@ -190,7 +190,7 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
       final data = res['data'] as String?;
       if (data == null) return;
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await FilePicker.saveFile(
         dialogTitle: 'settings.memory.save_dialog_standard'.tr(),
         fileName: 'ghost_memory.json',
       );
@@ -217,7 +217,7 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
 
   Future<void> _restoreStandard() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
@@ -253,7 +253,7 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
       final data = res['data'] as String?;
       if (data == null) return;
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await FilePicker.saveFile(
         dialogTitle: 'settings.memory.save_dialog_rag'.tr(),
         fileName: 'ghost_rag.json',
       );
@@ -280,7 +280,7 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
 
   Future<void> _restoreRag() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );

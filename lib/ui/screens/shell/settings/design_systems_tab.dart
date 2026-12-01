@@ -1,13 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter_code_editor/flutter_code_editor.dart';
-import 'package:highlight/languages/markdown.dart' as highlight_md;
-import 'package:flutter_highlight/themes/dracula.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../../core/constants.dart';
@@ -16,6 +13,7 @@ import '../../../widgets/app_styles.dart';
 import '../../../widgets/app_dialogs.dart';
 import '../../../widgets/app_selectable_card.dart';
 import '../../../widgets/app_snackbar.dart';
+import '../../../widgets/code_view.dart';
 
 class DesignSystemsTab extends ConsumerStatefulWidget {
   const DesignSystemsTab({super.key, this.onBack, this.onNext, this.topPadding});
@@ -79,7 +77,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
   Future<void> _installDesignSystem() async {
     FilePickerResult? result;
     try {
-      result = await FilePicker.platform.pickFiles(
+      result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['zip', 'md'],
         withData: true,
@@ -130,7 +128,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
       final data = await ref.read(configProvider.notifier).backupDesignSystems();
       if (data == null) return;
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await FilePicker.saveFile(
         dialogTitle: 'settings.design_systems.save_dialog'.tr(),
         fileName: 'ghost_design_systems.json',
       );
@@ -145,7 +143,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
 
   Future<void> _restoreDesignSystems() async {
     await handleSave(() async {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
@@ -389,7 +387,7 @@ class _DesignSystemEditDialog extends ConsumerStatefulWidget {
 }
 
 class _DesignSystemEditDialogState extends ConsumerState<_DesignSystemEditDialog> {
-  final _codeController = CodeController(language: highlight_md.markdown);
+  final _codeController = TextEditingController();
   late TextEditingController _nameController;
   bool _isLoading = true;
   bool _isSaving = false;
@@ -399,6 +397,13 @@ class _DesignSystemEditDialogState extends ConsumerState<_DesignSystemEditDialog
     super.initState();
     _nameController = TextEditingController(text: widget.name);
     _loadContent();
+  }
+
+  @override
+  void dispose() {
+    _codeController.dispose();
+    _nameController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadContent() async {
@@ -440,10 +445,7 @@ class _DesignSystemEditDialogState extends ConsumerState<_DesignSystemEditDialog
                   ),
                   const SizedBox(height: 16),
                   Expanded(
-                    child: CodeTheme(
-                      data: CodeThemeData(styles: {...draculaTheme}),
-                      child: CodeField(controller: _codeController, expands: true),
-                    ),
+                    child: GhostCodeEditor(controller: _codeController, expands: true),
                   ),
                 ],
               ),
