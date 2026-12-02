@@ -137,6 +137,7 @@ class MainSidebar extends ConsumerWidget {
           agentName: defaultAgentName,
           workspaceId: null,
           workspaceName: null,
+          lastActiveAt: DateTime.now(),
         ),
       );
     }
@@ -251,27 +252,19 @@ class MainSidebar extends ConsumerWidget {
             final isPending = showPendingNew && id == activeSessionId;
             final isActive = activeSessionId == id;
 
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SessionItem(
-                  id: id,
-                  data: s.toJson(),
-                  isPending: isPending,
-                  isActive: isGeneralChatActive && isActive,
-                  onTap: () => ref
-                      .read(workspacesProvider.notifier)
-                      .openGeneralSession(id),
-                  onDeleted: () {
-                    if (activeSessionId == id) {
-                      ref
-                          .read(shellProvider.notifier)
-                          .setActiveSession(null);
-                    }
-                  },
-                ),
-                const SizedBox(height: 2),
-              ],
+            return SessionItem(
+              id: id,
+              data: s.toJson(),
+              isPending: isPending,
+              isActive: isGeneralChatActive && isActive,
+              onTap: () => ref
+                  .read(workspacesProvider.notifier)
+                  .openGeneralSession(id),
+              onDeleted: () {
+                if (activeSessionId == id) {
+                  ref.read(shellProvider.notifier).setActiveSession(null);
+                }
+              },
             );
           }).toList(),
         ),

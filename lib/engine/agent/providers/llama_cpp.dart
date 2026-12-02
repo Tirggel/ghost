@@ -15,9 +15,11 @@ import '../../infra/errors.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
 import '../../coding/inference_endpoint.dart';
+import 'envelope_stream_extractor.dart';
 import 'openai.dart';
 import 'schema_adapter.dart';
 import 'model_capability_resolver.dart';
+import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.LlamaCppProvider');
 
@@ -35,6 +37,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
     this.adapter = const ToolSchemaAdapter(),
     String? providerId,
     String? displayName,
+    http.Client? httpClient,
   }) : super(
           apiKey: 'llama.cpp',
           model: model,
@@ -42,6 +45,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
           providerId: providerId ?? 'llama_cpp',
           displayName: displayName ?? 'llama.cpp ($model)',
           numCtx: numCtx,
+          httpClient: httpClient,
         );
 
   final SchemaMode schemaMode;
@@ -121,11 +125,8 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
       'messages': apiMessages,
       'max_tokens': maxTokens,
       'temperature': temperature,
-      'stream': false,
+      'stream': onPartialResponse != null,
     };
-
-    SchemaMode usedMode = enforcement.mode;
-    Map<String, dynamic>? data;
 
     // gbnf -> json_schema -> plain, each retried once on HTTP 400.
     final attempts = <SchemaMode>[
@@ -134,21 +135,20 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
       SchemaMode.nativeTools,
     ];
 
+    if (onPartialResponse != null) {
+      return _streamConstrainedChat(
+        baseBody: baseBody,
+        attempts: attempts,
+        enforcement: enforcement,
+        onPartialResponse: onPartialResponse,
+      );
+    }
+
+    SchemaMode usedMode = enforcement.mode;
+    Map<String, dynamic>? data;
+
     for (final attempt in attempts) {
-      final body = Map<String, dynamic>.from(baseBody);
-      if (attempt == SchemaMode.gbnf && enforcement.gbnf != null) {
-        body['grammar'] = enforcement.gbnf;
-      } else if (attempt == SchemaMode.jsonSchema &&
-          enforcement.jsonSchema != null) {
-        body['response_format'] = {
-          'type': 'json_schema',
-          'json_schema': {
-            'name': 'ghost_tools',
-            'schema': enforcement.jsonSchema,
-            'strict': false,
-          },
-        };
-      }
+      final body = _applySchemaMode(baseBody, attempt, enforcement);
       final result = await _postChat(body);
       if (result != null) {
         data = result;
@@ -178,10 +178,6 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
     final content =
         envelope.content.isNotEmpty ? envelope.content : rawContent;
 
-    if (onPartialResponse != null && content.isNotEmpty) {
-      onPartialResponse(content);
-    }
-
     final usage = data['usage'];
     return AIResponse(
       content: usedMode == SchemaMode.nativeTools ? rawContent : content,
@@ -198,9 +194,178 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
     );
   }
 
+  Map<String, dynamic> _applySchemaMode(
+    Map<String, dynamic> baseBody,
+    SchemaMode attempt,
+    SchemaEnforcement enforcement,
+  ) {
+    final body = Map<String, dynamic>.from(baseBody);
+    if (attempt == SchemaMode.gbnf && enforcement.gbnf != null) {
+      body['grammar'] = enforcement.gbnf;
+    } else if (attempt == SchemaMode.jsonSchema &&
+        enforcement.jsonSchema != null) {
+      body['response_format'] = {
+        'type': 'json_schema',
+        'json_schema': {
+          'name': 'ghost_tools',
+          'schema': enforcement.jsonSchema,
+          'strict': false,
+        },
+      };
+    }
+    return body;
+  }
+
+  void _throwIfContextOverflow(String body) {
+    final lower = body.toLowerCase();
+    // A prompt overflow is not a schema-mode problem: stop immediately so the
+    // agent can prune history instead of trying every fallback mode.
+    if (lower.contains('exceeds the available context size') ||
+        lower.contains('context size') ||
+        lower.contains('n_ctx')) {
+      throw ProviderError(
+        'llama.cpp context_length_exceeded: the prompt exceeds the available '
+        'context size ($body)',
+        provider: providerId,
+        code: 'context_length_exceeded',
+      );
+    }
+  }
+
+  Future<AIResponse> _streamConstrainedChat({
+    required Map<String, dynamic> baseBody,
+    required List<SchemaMode> attempts,
+    required SchemaEnforcement enforcement,
+    required void Function(String chunk) onPartialResponse,
+  }) async {
+    for (final attempt in attempts) {
+      final body = _applySchemaMode(baseBody, attempt, enforcement);
+      final request = http.Request('POST', Uri.parse('$baseUrl/chat/completions'))
+        ..headers.addAll({
+          'content-type': 'application/json',
+          'Accept': 'text/event-stream',
+        })
+        ..body = jsonEncode(body);
+
+      final streamedResponse = await httpClient.send(request).timeout(
+        _timeout,
+        onTimeout: () => throw TimeoutException(
+          'llama.cpp chat timed out after ${timeoutMs}ms',
+        ),
+      );
+
+      if (streamedResponse.statusCode == 400) {
+        final errorBody = await streamedResponse.stream.bytesToString();
+        _throwIfContextOverflow(errorBody);
+        _log.fine('llama.cpp 400: $errorBody');
+        _log.warning(
+          'llama.cpp rejected schema mode ${attempt.name}; retrying.',
+        );
+        continue;
+      }
+
+      if (streamedResponse.statusCode != 200) {
+        final errorBody = await streamedResponse.stream.bytesToString();
+        throw ProviderError(
+          'llama.cpp error (${streamedResponse.statusCode}): $errorBody',
+          provider: providerId,
+        );
+      }
+
+      final coalescer = StreamChunkCoalescer(onPartialResponse);
+      final extractor = EnvelopeContentStreamExtractor();
+      final rawContentBuffer = StringBuffer();
+      final reasoningBuffer = StringBuffer();
+      TokenUsage? tokenUsage;
+      String? finishReason;
+
+      try {
+        await for (final line in streamedResponse.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+          final trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          final payload = trimmed.substring(5).trim();
+          if (payload.isEmpty) continue;
+          if (payload == '[DONE]') break;
+
+          Map<String, dynamic> data;
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is! Map<String, dynamic>) continue;
+            data = decoded;
+          } catch (_) {
+            continue;
+          }
+
+          final choices = data['choices'] as List<dynamic>?;
+          if (choices != null && choices.isNotEmpty) {
+            final choice = choices.first;
+            if (choice is Map) {
+              if (choice['finish_reason'] != null) {
+                finishReason = choice['finish_reason']?.toString();
+              }
+              final delta = choice['delta'];
+              if (delta is Map) {
+                final chunk = delta['content'] as String?;
+                if (chunk != null && chunk.isNotEmpty) {
+                  rawContentBuffer.write(chunk);
+                  if (attempt == SchemaMode.nativeTools) {
+                    coalescer.add(chunk);
+                  } else {
+                    final visibleDelta = extractor.addChunk(chunk);
+                    if (visibleDelta.isNotEmpty) {
+                      coalescer.add(visibleDelta);
+                    }
+                  }
+                }
+                final reasoningChunk = (delta['reasoning_content'] as String?) ??
+                    (delta['reasoning'] as String?);
+                if (reasoningChunk != null && reasoningChunk.isNotEmpty) {
+                  reasoningBuffer.write(reasoningChunk);
+                }
+              }
+            }
+          }
+
+          final u = data['usage'];
+          if (u is Map) {
+            tokenUsage = TokenUsage(
+              inputTokens: (u['prompt_tokens'] as num?)?.toInt() ?? 0,
+              outputTokens: (u['completion_tokens'] as num?)?.toInt() ?? 0,
+            );
+          }
+        }
+      } finally {
+        coalescer.close();
+      }
+
+      final rawContent = rawContentBuffer.toString();
+      final envelope = attempt == SchemaMode.nativeTools
+          ? EnvelopeParseResult(content: rawContent)
+          : adapter.parseEnvelope(rawContent);
+      final content =
+          envelope.content.isNotEmpty ? envelope.content : rawContent;
+
+      return AIResponse(
+        content: attempt == SchemaMode.nativeTools ? rawContent : content,
+        reasoningContent:
+            reasoningBuffer.isNotEmpty ? reasoningBuffer.toString() : null,
+        toolCalls: envelope.toolCalls,
+        usage: tokenUsage,
+        stopReason: finishReason,
+      );
+    }
+
+    throw ProviderError(
+      'llama.cpp chat failed (schema modes exhausted)',
+      provider: providerId,
+    );
+  }
+
   /// Returns the response body, or null on HTTP 400 (unsupported field).
   Future<Map<String, dynamic>?> _postChat(Map<String, dynamic> body) async {
-    final response = await http
+    final response = await httpClient
         .post(
           Uri.parse('$baseUrl/chat/completions'),
           headers: {
@@ -218,19 +383,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
 
     if (response.statusCode == 400) {
       final body = response.body;
-      final lower = body.toLowerCase();
-      // A prompt overflow is not a schema-mode problem: stop immediately so the
-      // agent can prune history instead of trying every fallback mode.
-      if (lower.contains('exceeds the available context size') ||
-          lower.contains('context size') ||
-          lower.contains('n_ctx')) {
-        throw ProviderError(
-          'llama.cpp context_length_exceeded: the prompt exceeds the available '
-          'context size ($body)',
-          provider: providerId,
-          code: 'context_length_exceeded',
-        );
-      }
+      _throwIfContextOverflow(body);
       _log.fine('llama.cpp 400: $body');
       return null;
     }
@@ -315,7 +468,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
     Duration? timeout,
   }) async {
     final stopwatch = Stopwatch()..start();
-    final response = await http
+    final response = await httpClient
         .post(
           Uri.parse('$_rootBase/infill'),
           headers: {'content-type': 'application/json'},
@@ -361,7 +514,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
 
   @override
   Future<void> testConnection() async {
-    final response = await http
+    final response = await httpClient
         .get(Uri.parse('$_rootBase/health'))
         .timeout(const Duration(seconds: 5));
     if (response.statusCode >= 400) {
@@ -375,7 +528,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
   @override
   Future<bool> isAvailable() async {
     try {
-      final response = await http
+      final response = await httpClient
           .get(Uri.parse('$_rootBase/health'))
           .timeout(const Duration(milliseconds: 500));
       return response.statusCode < 500;

@@ -61,7 +61,6 @@ class SidebarFooter extends ConsumerWidget {
             onTap: () =>
                 ref.read(workspacesProvider.notifier).enterGeneralChatMode(),
           ),
-          const SizedBox(height: 4),
           SettingsSideNavTile(
             key: const ValueKey('nav_tile_projects'),
             label: 'workspaces.section_title'.tr(),
@@ -70,15 +69,13 @@ class SidebarFooter extends ConsumerWidget {
             onTap: () =>
                 ref.read(workspacesProvider.notifier).enterProjectsMode(),
           ),
-          const SizedBox(height: 4),
           SettingsSideNavTile(
             label: 'kanban.title_board'.tr(),
             icon: Icons.dashboard,
             isActive: showKanban,
             onTap: () => ref.read(shellProvider.notifier).setShowKanban(true),
           ),
-          const SizedBox(height: 4),
-          if (showSwarmNav) ...[
+          if (showSwarmNav)
             SettingsSideNavTile(
               key: const ValueKey('nav_tile_swarm'),
               label: 'swarm.nav_title'.tr(),
@@ -87,8 +84,6 @@ class SidebarFooter extends ConsumerWidget {
               onTap: () =>
                   ref.read(shellProvider.notifier).setShowSwarmBoard(true),
             ),
-            const SizedBox(height: 4),
-          ],
           SettingsSideNavTile(
             label: 'automations.title'.tr(),
             icon: Icons.bolt_outlined,
@@ -96,8 +91,7 @@ class SidebarFooter extends ConsumerWidget {
             onTap: () =>
                 ref.read(shellProvider.notifier).setShowAutomations(true),
           ),
-          const SizedBox(height: 4),
-          if (showEmailNav) ...[
+          if (showEmailNav)
             SettingsSideNavTile(
               key: const ValueKey('nav_tile_email'),
               label: 'email.title'.tr(),
@@ -105,8 +99,6 @@ class SidebarFooter extends ConsumerWidget {
               isActive: showEmail,
               onTap: () => ref.read(shellProvider.notifier).setShowEmail(true),
             ),
-            const SizedBox(height: 4),
-          ],
           SettingsSideNavTile(
             label: 'settings.title'.tr(),
             icon: Icons.settings,

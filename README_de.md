@@ -5,14 +5,14 @@
 </p>
 
 > [!WARNING]
-> **Alpha-Version & Sicherheitshinweis**: Dies ist eine frühe Alpha-Version von Ghost. Die Software befindet sich in aktiver Entwicklung und kann kritische Fehler enthalten.
+> **Beta-Version & Sicherheitshinweis**: Ghost befindet sich aktuell in der **Beta-Phase**. Die Kernfunktionen sind stabilisiert, die Software befindet sich jedoch weiterhin in aktiver Entwicklung und kann Fehler enthalten.
 >
 > *   **KI-Risiken**: KI-Modelle können "halluzinieren" (falsche Informationen als Fakten darstellen).
 > *   **Sicherheit**: Prompt-Injection-Angriffe sind möglich, bei denen die KI durch manipulierte Eingaben zu unerwünschten Aktionen verleitet werden kann.
 > *   **Konten & Daten**: Nutzen Sie Ghost ausschließlich mit **Test-Accounts** für verbundene Dienste (APIs, Google Workspace, etc.). Verwenden Sie niemals Ihre echten Primär- oder Produktions-Accounts.
 > *   **Haftungsausschluss**: Die Nutzung erfolgt auf eigene Gefahr in einer **sicheren, isolierten Umgebung**. Es wird keine Haftung für Schäden, Datenverlust oder unerwartete Aktionen der KI übernommen.
 
-**Version 0.5.0 (Alpha)** &nbsp; &bull; &nbsp; <a href="https://aquawitchcode.dev/">Entwickler-Website</a> &nbsp; &bull; &nbsp; <a href="README.md">English</a>
+**Version 0.6.0 (Beta)** &nbsp; &bull; &nbsp; <a href="https://aquawitchcode.dev/">Entwickler-Website</a> &nbsp; &bull; &nbsp; <a href="README.md">English</a>
 
 **Ghost** ist ein schlanker, selbst-gehosteter persönlicher KI-Assistent, der mit den von Google entwickelten Technologien [Dart](https://github.com/dart-lang) und [Flutter](https://github.com/flutter) realisiert wurde.
 
@@ -106,7 +106,7 @@ Ghost verfügt über einen dedizierten **Zurücksetzen / Wartungs-Tab** (**Einst
 - **Multi-Modell-Unterstützung**: Nutze Anthropic (Claude), OpenAI (GPT), Google (Gemini), DeepSeek, Mistral, Groq, Together AI, Perplexity, X.AI (Grok), Qwen, Moonshot, MiniMax, NVIDIA, Z.AI, Hugging Face oder Vercel AI Gateway — dazu OpenRouter und lokale Runtimes wie **LM Studio**, Ollama, llama.cpp, vLLM, LiteLLM und IPEX-LLM.
     - **Google Gemini 2.5 & 3**: Umfassende Unterstützung für Gemini 1.5, 2.0, 2.5 (`gemini-2.5-flash`) und Gemini 3 Modelle. Beinhaltet natives Multi-Turn Function Calling mit Erhaltung kryptografischer Thought-Signatures (`thought_signature`), automatischer Fallback-Absicherung (`skip_thought_signature_validator`) und sauberer Trennung interner Denk-Token (`reasoningContent`) von der sichtbaren Textausgabe.
     - **Multimodale Anhänge mit echter Fähigkeitserkennung**: Bilder, Audio, Video, PDFs, Text- und Code-Dateien im Chat anhängen. Ghost erkennt, was das gewählte Modell wirklich verarbeiten kann – Provider-Metadaten (OpenRouter, Ollama, LM Studio, llama.cpp), eine gepflegte Familientabelle oder ein expliziter Nutzer-Override – und zeigt die Quelle an. Dokumente werden als Text eingebettet und funktionieren so mit jedem Modell; nicht unterstützte Modalitäten werden erklärt statt still verworfen.
-    - **Streaming & Reasoning-Modelle**: Echtzeit-SSE-Streaming mit intelligenter Drosselung/Pufferung, paralleler Tool-Call-Akkumulation und dedizierter Unterstützung für Denk-Modelle (z. B. DeepSeek Reasoner, OpenAI o1/o3-mini).
+    - **Streaming & Reasoning-Modelle**: Echtzeit-SSE-Streaming mit HTTP-Client-Pooling (`HttpClientPool`), gebündeltem Chunk-Buffering (`StreamChunkCoalescer`), Envelope-Stream-Extraktion, paralleler Tool-Call-Akkumulation und dedizierter Unterstützung für Denk-Modelle (z. B. DeepSeek Reasoner, OpenAI o1/o3-mini).
     - **Tool-Call-Verlaufshygiene**: Automatisierte Bereinigung von Multi-Turn-Nachrichten für Anthropic-, Gemini- und OpenAI-Provider. Tool-Calls des Assistenten werden nur dann an die API übermittelt, wenn direkt eine zugehörige Tool-Response folgt. Dies verhindert Validierungsfehler beim Laden persistierter Verläufe.
     - **Lokale KI-Souveränität**: Vollständige Offline-Privatsphäre mit LM Studio, Ollama, vLLM und llama.cpp.
 - **Coding-System (lokale CPU-Modelle, Ontologie-Routing & MCP)**:
@@ -210,7 +210,7 @@ Ghost verfügt über einen dedizierten **Zurücksetzen / Wartungs-Tab** (**Einst
     - **Human-In-The-Loop (HITL) & Session-bezogene Skill-Freigaben**: Sensible Aktionen (Dateisystem, Terminal, Web-Zugriff) müssen über interaktive **JA / NEIN Buttons** direkt im Chat bestätigt werden. Berechtigte unkritische Skills (`SkillHitlMatcher`) binden nach einmaliger Bestätigung enge Ausführungssignaturen (`skillDir`, schreibgeschütztes `httpCli` oder `browserHost`) an die laufende Chat-Sitzung – sichtbar und jederzeit mit 1 Klick widerrufbar über ein Badge im Chat-Header (`agent.revokeSessionSkillApproval`), während `ERFORDERT_HITL`-, `high`/`critical`- und `finance`/`security`-Skills sowie Zahlungs- und Schreibtools stets geschützt bleiben.
     - **Sicherheits-Audit-Protokolle**: Verfolge und überprüfe alle sicherheitsrelevanten Aktionen und Ereignisse direkt in der Benutzeroberfläche.
     - **Prompt-Härtung**: Fortschrittliche System-Prompts schützen den Agenten vor Jailbreaks und Anweisungen, die versuchen Sicherheitsregeln zu umgehen.
-    - **Netzwerk-Einschränkung**: Komplette Isolation der Web-Tools des Agenten bei hoher Sicherheitsstufe, um unbefugte Datenabflüsse zu verhindern.
+    - **Netzwerk-Einschränkung & Aktionslimit**: Komplette Isolation ausgehender Web-Tools sowie Remote-Coding-Eskalationen bei hoher Sicherheitsstufe, ergänzt durch ein konfigurierbares Aktionslimit pro Turn (`maxIterations`) und Bestätigungsdialoge beim Deaktivieren von HITL/System-1 für sensible Skills.
     - **Sicherer Tresor**: API-Schlüssel, Agenten-Konfigurationen und Memory-Einstellungen sind mit AES-256-GCM verschlüsselt und nur auf deinem Rechner gespeichert.
     - **KI-Anbieter-Suche & Maskierung**: Sensible API-Schlüssel werden standardmäßig maskiert und können einfach über einen Filter gefunden werden.
 - **Autonome Zahlungen & Budget**:

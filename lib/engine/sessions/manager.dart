@@ -155,11 +155,29 @@ class SessionManager {
     );
   }
 
-  /// Load all existing sessions from disk into memory.
+  /// Load all existing session summaries from disk into memory lazily.
+  /// Full transcripts are decrypted and hydrated on demand when accessed.
   Future<void> loadAll() async {
     final sessionIds = await store.listSessionIds();
-    for (final id in sessionIds) {
+    if (sessionIds.isEmpty) return;
+
+    final summaries = await Future.wait(
+      sessionIds.map(store.loadSessionSummary),
+    );
+
+    for (int i = 0; i < sessionIds.length; i++) {
+      final id = sessionIds[i];
+      final summary = summaries[i];
       try {
+        if (summary != null) {
+          final mergedSummary = Map<String, dynamic>.from(summary);
+          mergedSummary.putIfAbsent('agentId', () => defaultAgentId);
+          _sessions[id] = Session.fromMetaSummaryJson(id, mergedSummary);
+          _log.fine('Loaded lazy session summary for $id');
+          continue;
+        }
+
+        // Legacy fallback: hydrate once, persist __meta__ summary, then release history.
         final messages = await store.loadTranscript(id);
         if (messages.isNotEmpty) {
           final firstMsg = messages.first;
@@ -176,9 +194,13 @@ class SessionManager {
             peerId: peerId,
             groupId: groupId,
           );
-
+          await store.saveSessionSummary(
+            id,
+            session.toMetaSummaryJson(legacyCount: messages.length),
+          );
+          session.dehydrateHistory();
           _sessions[id] = session;
-          _log.fine('Loaded session $id from disk');
+          _log.fine('Migrated legacy session summary $id');
         } else {
           await store.deleteTranscript(id);
         }
@@ -186,6 +208,18 @@ class SessionManager {
         _log.warning('Failed to load session $id: $e');
       }
     }
+  }
+
+  Future<void> _ensureHistoryLoaded(Session session) async {
+    if (session.historyLoaded) return;
+    final messages = await store.loadTranscript(session.id);
+    final trimmed = messages.length > maxHistory
+        ? messages.sublist(messages.length - maxHistory)
+        : messages;
+    session.setLoadedHistory(trimmed);
+    session.approvedHitlSkills
+      ..clear()
+      ..addAll(_extractApprovedSkillsFromMessages(messages));
   }
 
   /// Create a specific session (e.g. for a new chat in the UI).
@@ -233,9 +267,28 @@ class SessionManager {
       type: groupId != null ? SessionType.group : SessionType.main,
     );
 
-    // Try to load existing transcript
+    // Try to load existing session via lightweight summary first
     final existingIds = await store.listSessionIds();
     for (final existingId in existingIds) {
+      final summary = await store.loadSessionSummary(existingId);
+      if (summary != null) {
+        final sChannel = summary['channelType'] as String? ?? 'gateway';
+        final sPeer = summary['peerId'] as String? ?? 'unknown';
+        final sGroup = summary['groupId'] as String?;
+        if (sChannel == channelType &&
+            sPeer == peerId &&
+            (groupId == null || sGroup == groupId)) {
+          final mergedSummary = Map<String, dynamic>.from(summary);
+          mergedSummary.putIfAbsent('agentId', () => defaultAgentId);
+          final restored =
+              Session.fromMetaSummaryJson(existingId, mergedSummary);
+          _sessions[restored.id] = restored;
+          _log.fine('Restored lazy session $existingId for $channelType:$peerId');
+          return restored;
+        }
+        continue;
+      }
+
       final transcript = await store.loadTranscript(existingId);
       if (transcript.isNotEmpty) {
         final firstMsg = transcript.first;
@@ -281,15 +334,17 @@ class SessionManager {
     );
 
     // Update in-memory session if cached
-    for (final session in _sessions.values) {
-      if (session.id == sessionId) {
-        session.addMessage(message);
+    final cachedSession = _sessions[sessionId];
+    if (cachedSession != null) {
+      cachedSession.addMessage(message);
 
-        // Prune history if too long
-        if (session.history.length > maxHistory) {
-          session.history.removeRange(0, session.history.length - maxHistory);
-        }
-        break;
+      // Prune history if too long
+      if (cachedSession.historyLoaded &&
+          cachedSession.history.length > maxHistory) {
+        cachedSession.history.removeRange(
+          0,
+          cachedSession.history.length - maxHistory,
+        );
       }
     }
 
@@ -306,6 +361,9 @@ class SessionManager {
     int userMessageIndex,
   ) async {
     final session = getSession(sessionId);
+    if (session != null) {
+      await _ensureHistoryLoaded(session);
+    }
     final List<Message> history = session != null
         ? session.history
         : await store.loadTranscript(sessionId);
@@ -446,9 +504,16 @@ class SessionManager {
   Future<List<Message>> getHistory(String sessionId, {int? maxMessages}) async {
     final session = getSession(sessionId);
     if (session != null) {
-      if (maxMessages != null) {
-        return session.lastMessages(maxMessages);
+      if (session.historyLoaded) {
+        if (maxMessages != null) {
+          return session.lastMessages(maxMessages);
+        }
+        return List.unmodifiable(session.history);
       }
+      if (maxMessages != null) {
+        return store.loadLastMessages(sessionId, maxMessages);
+      }
+      await _ensureHistoryLoaded(session);
       return List.unmodifiable(session.history);
     }
 

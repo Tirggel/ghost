@@ -6,7 +6,7 @@ zusammen mit `ontology_backup.json` exportiert und wiederhergestellt — es gibt
 keine versteckte zweite Konfigurationsquelle.
 
 > [!NOTE]
-> Das Coding-System gehört zum **Alpha**-Funktionsumfang. Es ist standardmäßig
+> Das Coding-System gehört zum **Beta**-Funktionsumfang. Es ist standardmäßig
 > aktiv, aber ein fehlender lokaler Server bremst keinen Turn: Lokale Endpunkte
 > werden mit 500 ms Timeout geprüft, danach greift der Standard-Provider.
 

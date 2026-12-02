@@ -1382,6 +1382,8 @@ class ConfigRouter {
             params['promptAnalyzers'] as bool? ?? current.promptAnalyzers,
         system1Middleware:
             params['system1Middleware'] as bool? ?? current.system1Middleware,
+        maxToolIterations: (params['maxToolIterations'] as num?)?.toInt() ??
+            current.maxToolIterations,
       );
 
       await saveConfig(config.copyWith(security: updated), configPath);

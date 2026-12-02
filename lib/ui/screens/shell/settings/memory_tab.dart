@@ -436,27 +436,31 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
         const SizedBox(height: AppConstants.settingsContentSpacing),
         Row(
           children: [
-            ElevatedButton.icon(
+            AppActionButton(
               onPressed: _standardEnabled ? _backupStandard : null,
-              icon: const Icon(Icons.download, size: 18),
-              label: Text('settings.memory.backup'.tr()),
-              style: ElevatedButton.styleFrom(
+              icon: Icons.download,
+              label: 'settings.memory.backup',
+              uppercase: false,
+              style: OutlinedButton.styleFrom(
                 backgroundColor: AppColors.border,
                 foregroundColor: AppColors.textMain,
+                side: BorderSide.none,
               ),
             ),
             const SizedBox(width: 10),
-            ElevatedButton.icon(
+            AppActionButton(
               onPressed: _standardEnabled ? _restoreStandard : null,
-              icon: const Icon(Icons.upload, size: 18),
-              label: Text('settings.memory.restore'.tr()),
-              style: ElevatedButton.styleFrom(
+              icon: Icons.upload,
+              label: 'settings.memory.restore',
+              uppercase: false,
+              style: OutlinedButton.styleFrom(
                 backgroundColor: AppColors.border,
                 foregroundColor: AppColors.textMain,
+                side: BorderSide.none,
               ),
             ),
             const Spacer(),
-            ElevatedButton.icon(
+            AppActionButton(
               onPressed: _standardEnabled
                   ? () => _clearMemory(
                       'standard',
@@ -464,12 +468,14 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
                       'settings.memory.delete_standard_content',
                     )
                   : null,
-              icon: const Icon(Icons.delete_forever, size: 18),
-              label: Text('settings.memory.delete_all'.tr()),
+              icon: Icons.delete_forever,
+              label: 'settings.memory.delete_all',
+              uppercase: false,
               style:
-                  ElevatedButton.styleFrom(
+                  OutlinedButton.styleFrom(
                     backgroundColor: AppColors.border,
                     foregroundColor: AppColors.textMain,
+                    side: BorderSide.none,
                   ).copyWith(
                     backgroundColor:
                         WidgetStateProperty.resolveWith<Color?>((states) {
@@ -602,27 +608,31 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
         const SizedBox(height: AppConstants.settingsContentSpacing),
         Row(
           children: [
-            ElevatedButton.icon(
+            AppActionButton(
               onPressed: _ragEnabled ? _backupRag : null,
-              icon: const Icon(Icons.download, size: 18),
-              label: Text('settings.memory.backup'.tr()),
-              style: ElevatedButton.styleFrom(
+              icon: Icons.download,
+              label: 'settings.memory.backup',
+              uppercase: false,
+              style: OutlinedButton.styleFrom(
                 backgroundColor: AppColors.border,
                 foregroundColor: AppColors.textMain,
+                side: BorderSide.none,
               ),
             ),
             const SizedBox(width: 10),
-            ElevatedButton.icon(
+            AppActionButton(
               onPressed: _ragEnabled ? _restoreRag : null,
-              icon: const Icon(Icons.upload, size: 18),
-              label: Text('settings.memory.restore'.tr()),
-              style: ElevatedButton.styleFrom(
+              icon: Icons.upload,
+              label: 'settings.memory.restore',
+              uppercase: false,
+              style: OutlinedButton.styleFrom(
                 backgroundColor: AppColors.border,
                 foregroundColor: AppColors.textMain,
+                side: BorderSide.none,
               ),
             ),
             const Spacer(),
-            ElevatedButton.icon(
+            AppActionButton(
               onPressed: _ragEnabled
                   ? () => _clearMemory(
                       'rag',
@@ -630,12 +640,14 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
                       'settings.memory.delete_rag_content',
                     )
                   : null,
-              icon: const Icon(Icons.delete_forever, size: 18),
-              label: Text('settings.memory.delete_all'.tr()),
+              icon: Icons.delete_forever,
+              label: 'settings.memory.delete_all',
+              uppercase: false,
               style:
-                  ElevatedButton.styleFrom(
+                  OutlinedButton.styleFrom(
                     backgroundColor: AppColors.border,
                     foregroundColor: AppColors.textMain,
+                    side: BorderSide.none,
                   ).copyWith(
                     backgroundColor:
                         WidgetStateProperty.resolveWith<Color?>((states) {
@@ -851,13 +863,9 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
                   ? null
                   : _testAndEnableEmbedding,
               icon: _testingEmbedding
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppColors.primary,
-                      ),
+                  ? const AppButtonSpinner(
+                      size: 16,
+                      color: AppColors.background,
                     )
                   : const Icon(Icons.science, size: 18),
               label: Text(

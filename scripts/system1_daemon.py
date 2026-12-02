@@ -46,9 +46,10 @@ except ImportError as e:
 # Initialisiere Tokenizer und ONNX Runtime Session
 try:
     tokenizer = AutoTokenizer.from_pretrained("answerdotai/ModernBERT-base")
+    cpu_count = os.cpu_count() or 2
     sess_opts = ort.SessionOptions()
-    sess_opts.inter_op_num_threads = 2
-    sess_opts.intra_op_num_threads = 2
+    sess_opts.inter_op_num_threads = 1
+    sess_opts.intra_op_num_threads = min(4, max(2, cpu_count // 2))
     session = ort.InferenceSession(
         ONNX_PATH,
         providers=["CPUExecutionProvider"],
@@ -68,10 +69,32 @@ def infer_score(premise: str, hypothesis: str) -> float:
     raw_val = session.run(None, ort_inputs)[0][0][0]
     return float(np.clip(raw_val, 0.0, 1.0))
 
+def infer_scores_batch(premises: list, hypotheses: list) -> list:
+    if not premises or not hypotheses or len(premises) != len(hypotheses):
+        return []
+    if len(premises) == 1:
+        return [infer_score(premises[0], hypotheses[0])]
+    inputs = tokenizer(
+        premises,
+        hypotheses,
+        return_tensors="np",
+        padding=True,
+        truncation=True,
+        max_length=256,
+    )
+    ort_inputs = {
+        "input_ids": inputs["input_ids"].astype(np.int64),
+        "attention_mask": inputs["attention_mask"].astype(np.int64),
+    }
+    outputs = session.run(None, ort_inputs)[0]
+    return [float(np.clip(np.asarray(val).flat[0], 0.0, 1.0)) for val in outputs]
+
 def infer_choice(premise: str, options: list, temperature: float = 0.15) -> dict:
     if not options:
         return {"winner": "", "confidence": 0.0, "raw_scores": {}}
-    scores = np.array([infer_score(premise, f"Selected option: {opt}") for opt in options])
+    premises = [premise] * len(options)
+    hypotheses = [f"Selected option: {opt}" for opt in options]
+    scores = np.array(infer_scores_batch(premises, hypotheses))
     exp_scores = np.exp((scores - np.max(scores)) / max(temperature, 0.01))
     probs = exp_scores / np.sum(exp_scores)
     best_idx = int(np.argmax(probs))
@@ -115,6 +138,24 @@ def run_daemon():
                     "id": req_id,
                     "status": "ok",
                     "score": score_val,
+                    "elapsed_ms": (time.perf_counter() - start_time) * 1000
+                }
+            elif method in ("noul_batch", "score_batch"):
+                hypotheses = req.get("hypotheses", [])
+                if not isinstance(hypotheses, list) or not hypotheses:
+                    scores_val = []
+                else:
+                    raw_premises = req.get("premises")
+                    if isinstance(raw_premises, list) and len(raw_premises) == len(hypotheses):
+                        premises = [str(p) for p in raw_premises]
+                    else:
+                        premise = str(req.get("premise", ""))
+                        premises = [premise] * len(hypotheses)
+                    scores_val = infer_scores_batch(premises, [str(h) for h in hypotheses])
+                resp = {
+                    "id": req_id,
+                    "status": "ok",
+                    "scores": scores_val,
                     "elapsed_ms": (time.perf_counter() - start_time) * 1000
                 }
             elif method == "choice":

@@ -32,6 +32,17 @@ class MaintenanceTab extends ConsumerStatefulWidget {
 }
 
 class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSaveMixin {
+  String? _activeAction;
+
+  Future<void> _runAction(String action, Future<void> Function() task) async {
+    if (mounted) setState(() => _activeAction = action);
+    try {
+      await handleSave(task, silent: true);
+    } finally {
+      if (mounted) setState(() => _activeAction = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppSettingsPage(
@@ -51,10 +62,12 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
         description: 'settings.maintenance.factory_reset_desc',
         buttonLabel: 'settings.maintenance.factory_reset_button',
         buttonColor: AppColors.error,
-        onPressed: _onFactoryReset,
-        isLoading: isSaveLoading,
+        onPressed: () {
+          _onFactoryReset();
+        },
+        isLoading: _activeAction == 'reset',
+        disabled: isSaveLoading || _activeAction != null,
         icon: Icons.refresh_rounded,
-        showLoadingAnimation: false,
       ),
 
       const SizedBox(height: AppConstants.settingsSectionSpacing),
@@ -66,10 +79,12 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
         title: 'settings.maintenance.backup_restore_section',
         description: 'settings.maintenance.backup_desc',
         buttonLabel: 'settings.maintenance.backup_button',
-        onPressed: _onBackup,
-        isLoading: isSaveLoading,
+        onPressed: () {
+          _onBackup();
+        },
+        isLoading: _activeAction == 'backup',
+        disabled: isSaveLoading || _activeAction != null,
         icon: Icons.save_alt_rounded,
-        showLoadingAnimation: false,
       ),
 
       const SizedBox(height: AppConstants.settingsSectionSpacing),
@@ -78,10 +93,12 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
       _buildSection(
         description: 'settings.maintenance.restore_desc',
         buttonLabel: 'settings.maintenance.restore_button',
-        onPressed: _onRestore,
-        isLoading: isSaveLoading,
+        onPressed: () {
+          _onRestore();
+        },
+        isLoading: _activeAction == 'restore',
+        disabled: isSaveLoading || _activeAction != null,
         icon: Icons.upload_file_rounded,
-        showLoadingAnimation: false,
       ),
     ];
   }
@@ -94,7 +111,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
     required IconData icon,
     Color? buttonColor,
     bool isLoading = false,
-    bool showLoadingAnimation = true,
+    bool disabled = false,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -112,10 +129,9 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
         const SizedBox(height: AppConstants.settingsContentSpacing),
         AppSaveButton(
           label: buttonLabel,
-          onPressed: isLoading ? null : onPressed,
+          onPressed: disabled ? null : onPressed,
           icon: icon,
           isLoading: isLoading,
-          showLoadingAnimation: showLoadingAnimation,
           expand: true,
         ),
       ],
@@ -132,7 +148,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
     );
 
     if (confirmed == true) {
-      await handleSave(() async {
+      await _runAction('reset', () async {
         final gateway = ref.read(gatewayClientProvider);
         await gateway.call('config.factoryReset', {'confirm': 'CONFIRM_RESET'});
         
@@ -159,7 +175,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
             ),
           );
         }
-      }, silent: true);
+      });
     }
   }
 
@@ -168,7 +184,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
     final sections = await _showBackupSectionDialog();
     if (sections == null) return; // User cancelled
 
-    await handleSave(() async {
+    await _runAction('backup', () async {
       final gateway = ref.read(gatewayClientProvider);
       final response = await gateway.call('config.backup', {
         'sections': sections.toList(),
@@ -197,7 +213,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
           );
         }
       }
-    }, silent: true);
+    });
   }
 
   /// Shows a dialog to let the user pick which sections to include in the backup.
@@ -268,7 +284,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
       return;
     }
 
-    await handleSave(() async {
+    await _runAction('restore', () async {
       final gateway = ref.read(gatewayClientProvider);
       final needsTokenClear = selectedSections.contains('config') ||
           selectedSections.contains('vault');
@@ -346,7 +362,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
           ],
         ),
       );
-    }, silent: true);
+    });
   }
 
   Future<Set<String>?> _showRestoreConfirmDialog({

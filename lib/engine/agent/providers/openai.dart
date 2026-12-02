@@ -8,7 +8,9 @@ import 'package:logging/logging.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
 import '../../infra/errors.dart';
+import 'http_client_pool.dart';
 import 'model_capability_resolver.dart';
+import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.LLMProvider');
 
@@ -23,14 +25,20 @@ class OpenAIProvider implements AIModelProvider {
     this.supportsChat = true,
     this.isReasoningModel = false,
     this.numCtx,
+    http.Client? httpClient,
   }) : _displayName = displayName,
-       _providerId = providerId ?? 'openai';
+       _providerId = providerId ?? 'openai',
+       _httpClient = httpClient;
 
   final String apiKey;
   final String model;
   final String baseUrl;
   final String? _displayName;
   final String _providerId;
+  final http.Client? _httpClient;
+
+  /// Shared or injected HTTP client (reused across requests for Keep-Alive).
+  http.Client get httpClient => _httpClient ?? ProviderHttpPool.shared;
 
   /// If true, this is a reasoning model (e.g. deepseek-reasoner) that requires
   /// special message handling — tool call history must be sanitized.
@@ -209,19 +217,8 @@ class OpenAIProvider implements AIModelProvider {
 
     // --- STREAMING PATH (when onPartialResponse is provided) ---
     if (onPartialResponse != null) {
-      final client = http.Client();
-      final streamChunkBuffer = StringBuffer();
-      Timer? flushTimer;
-
-      void flushStreamChunk() {
-        flushTimer?.cancel();
-        flushTimer = null;
-        if (streamChunkBuffer.isNotEmpty) {
-          final textToEmit = streamChunkBuffer.toString();
-          streamChunkBuffer.clear();
-          onPartialResponse(textToEmit);
-        }
-      }
+      final client = httpClient;
+      final coalescer = StreamChunkCoalescer(onPartialResponse);
 
       try {
         final request = http.Request('POST', url)
@@ -267,86 +264,82 @@ class OpenAIProvider implements AIModelProvider {
           if (payload.isEmpty) continue;
           if (payload == '[DONE]') break;
 
+          Map<String, dynamic> data;
           try {
-            final data = jsonDecode(payload) as Map<String, dynamic>;
-            final choices = data['choices'] as List<dynamic>?;
-            if (choices != null && choices.isNotEmpty) {
-              final choice = (choices.first is Map)
-                  ? (choices.first as Map)
-                  : <dynamic, dynamic>{};
-              if (choice['finish_reason'] != null) {
-                finishReason = choice['finish_reason']?.toString();
+            final decoded = jsonDecode(payload);
+            if (decoded is! Map<String, dynamic>) continue;
+            data = decoded;
+          } catch (_) {
+            continue;
+          }
+
+          if (data['error'] != null) {
+            throw ProviderError(
+              '$displayName stream error: ${data['error']}',
+              provider: _providerId,
+            );
+          }
+
+          final choices = data['choices'] as List<dynamic>?;
+          if (choices != null && choices.isNotEmpty) {
+            final choice = (choices.first is Map)
+                ? (choices.first as Map)
+                : <dynamic, dynamic>{};
+            if (choice['finish_reason'] != null) {
+              finishReason = choice['finish_reason']?.toString();
+            }
+            final delta =
+                (choice['delta'] is Map) ? (choice['delta'] as Map) : null;
+            if (delta != null) {
+              final chunk = delta['content'] as String?;
+              if (chunk != null && chunk.isNotEmpty) {
+                contentBuffer.write(chunk);
+                coalescer.add(chunk);
               }
-              final delta = (choice['delta'] is Map) ? (choice['delta'] as Map) : null;
-              if (delta != null) {
-                final chunk = delta['content'] as String?;
-                if (chunk != null && chunk.isNotEmpty) {
-                  contentBuffer.write(chunk);
-                  streamChunkBuffer.write(chunk);
-                  final bufStr = streamChunkBuffer.toString();
-                  // Flush on natural word boundaries, line breaks, punctuation or when buffer reaches 25 chars
-                  if (bufStr.length >= 25 ||
-                      bufStr.endsWith('\n') ||
-                      (bufStr.length >= 6 &&
-                          (bufStr.endsWith(' ') ||
-                              bufStr.endsWith('.') ||
-                              bufStr.endsWith(',') ||
-                              bufStr.endsWith('!') ||
-                              bufStr.endsWith('?') ||
-                              bufStr.endsWith(':')))) {
-                    flushStreamChunk();
-                  } else {
-                    flushTimer ??= Timer(
-                      const Duration(milliseconds: 25),
-                      flushStreamChunk,
-                    );
+              final reasoningChunk = (delta['reasoning_content'] as String?) ??
+                  (delta['reasoning'] as String?);
+              if (reasoningChunk != null && reasoningChunk.isNotEmpty) {
+                reasoningBuffer.write(reasoningChunk);
+              }
+              final toolCallDeltas = delta['tool_calls'] as List<dynamic>?;
+              if (toolCallDeltas != null) {
+                for (final tc in toolCallDeltas) {
+                  final map = (tc is Map) ? tc : <dynamic, dynamic>{};
+                  final idx = (map['index'] as num?)?.toInt() ?? 0;
+                  final existing = accumulatedToolCalls.putIfAbsent(
+                    idx,
+                    () => {
+                      'id': map['id'] ?? 'call_$idx',
+                      'name': '',
+                      'arguments': StringBuffer(),
+                    },
+                  );
+                  if (map['id'] != null && (map['id'] as String).isNotEmpty) {
+                    existing['id'] = map['id'];
                   }
-                }
-                final reasoningChunk = (delta['reasoning_content'] as String?) ??
-                    (delta['reasoning'] as String?);
-                if (reasoningChunk != null && reasoningChunk.isNotEmpty) {
-                  reasoningBuffer.write(reasoningChunk);
-                }
-                final toolCallDeltas = delta['tool_calls'] as List<dynamic>?;
-                if (toolCallDeltas != null) {
-                  for (final tc in toolCallDeltas) {
-                    final map = (tc is Map) ? tc : <dynamic, dynamic>{};
-                    final idx = (map['index'] as num?)?.toInt() ?? 0;
-                    final existing = accumulatedToolCalls.putIfAbsent(
-                      idx,
-                      () => {
-                        'id': map['id'] ?? 'call_$idx',
-                        'name': '',
-                        'arguments': StringBuffer(),
-                      },
-                    );
-                    if (map['id'] != null &&
-                        (map['id'] as String).isNotEmpty) {
-                      existing['id'] = map['id'];
+                  final fn =
+                      (map['function'] is Map) ? (map['function'] as Map) : null;
+                  if (fn != null) {
+                    if (fn['name'] != null &&
+                        (fn['name'] as String).isNotEmpty) {
+                      existing['name'] = fn['name'];
                     }
-                    final fn = (map['function'] is Map) ? (map['function'] as Map) : null;
-                    if (fn != null) {
-                      if (fn['name'] != null &&
-                          (fn['name'] as String).isNotEmpty) {
-                        existing['name'] = fn['name'];
-                      }
-                      if (fn['arguments'] != null) {
-                        (existing['arguments'] as StringBuffer)
-                            .write(fn['arguments']);
-                      }
+                    if (fn['arguments'] != null) {
+                      (existing['arguments'] as StringBuffer)
+                          .write(fn['arguments']);
                     }
                   }
                 }
               }
             }
-            if (data.containsKey('usage') && data['usage'] is Map) {
-              final u = data['usage'] as Map<String, dynamic>;
-              tokenUsage = TokenUsage(
-                inputTokens: (u['prompt_tokens'] as num?)?.toInt() ?? 0,
-                outputTokens: (u['completion_tokens'] as num?)?.toInt() ?? 0,
-              );
-            }
-          } catch (_) {}
+          }
+          if (data.containsKey('usage') && data['usage'] is Map) {
+            final u = data['usage'] as Map<String, dynamic>;
+            tokenUsage = TokenUsage(
+              inputTokens: (u['prompt_tokens'] as num?)?.toInt() ?? 0,
+              outputTokens: (u['completion_tokens'] as num?)?.toInt() ?? 0,
+            );
+          }
         }
 
         final toolCalls = <ToolCall>[];
@@ -383,14 +376,12 @@ class OpenAIProvider implements AIModelProvider {
           usage: tokenUsage,
         );
       } finally {
-        flushTimer?.cancel();
-        flushStreamChunk();
-        client.close();
+        coalescer.close();
       }
     }
 
     // --- NON-STREAMING FALLBACK PATH ---
-    final response = await http.post(
+    final response = await httpClient.post(
       url,
       headers: {
         'Authorization': 'Bearer $apiKey',
@@ -488,7 +479,7 @@ class OpenAIProvider implements AIModelProvider {
 
     final body = {'model': embedModel, 'input': text};
 
-    final response = await http.post(
+    final response = await httpClient.post(
       url,
       headers: {
         'Authorization': 'Bearer $apiKey',
@@ -520,7 +511,7 @@ class OpenAIProvider implements AIModelProvider {
   @override
   Future<void> testConnection() async {
     final url = Uri.parse('$baseUrl/models');
-    final response = await http.get(
+    final response = await httpClient.get(
       url,
       headers: {'Authorization': 'Bearer $apiKey'},
     );
@@ -537,10 +528,12 @@ class OpenAIProvider implements AIModelProvider {
   static Future<List<String>> listModels(
     String apiKey, {
     String? baseUrl,
+    http.Client? httpClient,
   }) async {
     final url = Uri.parse('${baseUrl ?? 'https://api.openai.com/v1'}/models');
     _log.fine('Fetching models from $url...');
-    final response = await http.get(
+    final client = httpClient ?? ProviderHttpPool.shared;
+    final response = await client.get(
       url,
       headers: {'Authorization': 'Bearer $apiKey'},
     );

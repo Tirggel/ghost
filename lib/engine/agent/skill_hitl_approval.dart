@@ -296,15 +296,24 @@ class SkillHitlMatcher {
     'b',
   };
 
-  /// Returns true if [toolName] is a financial, payment, or trading tool
-  /// that must never be whitelisted at session scope.
+  static const Set<String> _readOnlyFinancialTools = {
+    'binance_get_balances',
+    'binance_demo_get_balances',
+    'binance_get_ticker',
+    'binance_orderbook',
+    'binance_open_orders',
+    'wallet_get_balances',
+  };
+
+  /// Returns true if [toolName] is a mutating financial, payment, or trading
+  /// tool that must always keep its HITL/System-1 safety net even when a skill
+  /// opts out.
   static bool isFinancialOrPaymentTool(String toolName) {
     final lower = toolName.toLowerCase();
+    if (_readOnlyFinancialTools.contains(lower)) return false;
     return lower == 'execute_payment' ||
         lower.contains('payment') ||
         lower.contains('swap') ||
-        lower.contains('binance') ||
-        lower.contains('wallet') ||
         lower.contains('transfer') ||
         lower.contains('order');
   }

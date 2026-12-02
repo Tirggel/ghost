@@ -467,27 +467,30 @@ class _EmailTabState extends ConsumerState<EmailTab> {
           const SizedBox(height: 32),
           Row(
             children: [
-              if (_isTesting)
-                const CircularProgressIndicator()
-              else
-                OutlinedButton.icon(
-                  onPressed: _testConnection,
-                  icon: const Icon(Icons.sync_alt),
-                  label: Text('settings.email.test_connection'.tr()),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.textMain,
-                    side: const BorderSide(color: AppColors.border),
-                    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                  ),
+              AppActionButton(
+                onPressed: _isTesting ? null : _testConnection,
+                isLoading: _isTesting,
+                icon: Icons.sync_alt,
+                label: 'settings.email.test_connection',
+                uppercase: false,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textMain,
+                  side: const BorderSide(color: AppColors.border),
+                  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 ),
+              ),
               const Spacer(),
               if (!_isNew)
-                TextButton.icon(
+                AppActionButton(
                   onPressed: _delete,
-                  icon: const Icon(Icons.delete, color: AppColors.error),
-                  label: Text('settings.email.delete_account'.tr(), style: const TextStyle(color: AppColors.error)),
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16)),
+                  icon: Icons.delete,
+                  label: 'settings.email.delete_account',
+                  uppercase: false,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.error,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  ),
                 ),
             ],
           ),
@@ -531,13 +534,11 @@ class _EmailTabState extends ConsumerState<EmailTab> {
   }
 
   Widget _buildSwitchTile(String title, String desc, bool value, ValueChanged<bool> onChanged) {
-    return SwitchListTile(
+    return AppSwitchListTile(
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
       subtitle: Text(desc, style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
       value: value,
       onChanged: onChanged,
-      activeThumbColor: AppColors.primary,
-      contentPadding: EdgeInsets.zero,
     );
   }
 }

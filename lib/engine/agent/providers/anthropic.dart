@@ -8,7 +8,9 @@ import 'package:logging/logging.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
 import '../../infra/errors.dart';
+import 'http_client_pool.dart';
 import 'model_capability_resolver.dart';
+import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.AnthropicProvider');
 
@@ -21,8 +23,13 @@ class AnthropicProvider implements AIModelProvider {
     this.baseUrl = 'https://api.anthropic.com/v1/messages',
     String? providerId,
     String? displayName,
+    http.Client? httpClient,
+    bool? enablePromptCaching,
   })  : _providerId = providerId ?? 'anthropic',
-        _displayName = displayName ?? 'Anthropic Claude';
+        _displayName = displayName ?? 'Anthropic Claude',
+        _httpClient = httpClient,
+        _enablePromptCaching =
+            enablePromptCaching ?? ((providerId ?? 'anthropic') == 'anthropic');
 
   final String apiKey;
   final String model;
@@ -30,6 +37,10 @@ class AnthropicProvider implements AIModelProvider {
   final String baseUrl;
   final String _providerId;
   final String _displayName;
+  final http.Client? _httpClient;
+  final bool _enablePromptCaching;
+
+  http.Client get _client => _httpClient ?? ProviderHttpPool.shared;
 
   @override
   String get providerId => _providerId;
@@ -147,14 +158,34 @@ class AnthropicProvider implements AIModelProvider {
       }(),
       'max_tokens': maxTokens,
       'temperature': temperature,
-      'system': ?systemPrompt,
+      if (systemPrompt != null && systemPrompt.isNotEmpty)
+        'system': _enablePromptCaching
+            ? [
+                {
+                  'type': 'text',
+                  'text': systemPrompt,
+                  'cache_control': {'type': 'ephemeral'},
+                },
+              ]
+            : systemPrompt,
       if (tools != null && tools.isNotEmpty)
-        'tools': tools.map((t) => t.toJson()).toList(),
+        'tools': [
+          for (int i = 0; i < tools.length; i++)
+            {
+              ...tools[i].toJson(),
+              if (_enablePromptCaching && i == tools.length - 1)
+                'cache_control': {'type': 'ephemeral'},
+            },
+        ],
     };
 
     _log.fine('Requesting Anthropic API: $model');
 
-    final response = await http.post(
+    if (onPartialResponse != null) {
+      return _streamChat(url, body, onPartialResponse);
+    }
+
+    final response = await _client.post(
       url,
       headers: {
         'x-api-key': apiKey,
@@ -180,11 +211,17 @@ class AnthropicProvider implements AIModelProvider {
     final contentList = data['content'] as List<dynamic>;
 
     String textContent = '';
+    final reasoningBuffer = StringBuffer();
     final toolCalls = <ToolCall>[];
 
     for (final item in contentList) {
       if (item['type'] == 'text') {
         textContent += (item['text'] as String);
+      } else if (item['type'] == 'thinking') {
+        final thinking = item['thinking'] as String?;
+        if (thinking != null && thinking.isNotEmpty) {
+          reasoningBuffer.write(thinking);
+        }
       } else if (item['type'] == 'tool_use') {
         toolCalls.add(ToolCall(
           id: item['id'] as String,
@@ -194,14 +231,12 @@ class AnthropicProvider implements AIModelProvider {
       }
     }
 
-    if (onPartialResponse != null && textContent.isNotEmpty) {
-      onPartialResponse(textContent);
-    }
-
     final usage = (data['usage'] is Map) ? (data['usage'] as Map) : null;
 
     return AIResponse(
       content: textContent,
+      reasoningContent:
+          reasoningBuffer.isNotEmpty ? reasoningBuffer.toString() : null,
       toolCalls: toolCalls,
       stopReason: data['stop_reason'] as String?,
       usage: usage != null
@@ -211,6 +246,196 @@ class AnthropicProvider implements AIModelProvider {
             )
           : null,
     );
+  }
+
+  Future<AIResponse> _streamChat(
+    Uri url,
+    Map<String, dynamic> body,
+    void Function(String chunk) onPartialResponse,
+  ) async {
+    final coalescer = StreamChunkCoalescer(onPartialResponse);
+    final contentBuffer = StringBuffer();
+    final reasoningBuffer = StringBuffer();
+    final toolBlocks = <int, Map<String, dynamic>>{};
+    int inputTokens = 0;
+    int outputTokens = 0;
+    bool hasUsage = false;
+    String? stopReason;
+
+    try {
+      final request = http.Request('POST', url)
+        ..headers.addAll({
+          'x-api-key': apiKey,
+          'anthropic-version': apiVersion,
+          'content-type': 'application/json',
+          'Accept': 'text/event-stream',
+        })
+        ..body = jsonEncode({...body, 'stream': true});
+
+      final streamedResponse = await _client.send(request).timeout(
+        const Duration(seconds: 180),
+        onTimeout: () => throw TimeoutException(
+          'Request to Anthropic API ($model) timed out after 180s',
+        ),
+      );
+
+      if (streamedResponse.statusCode != 200) {
+        final errorBody = await streamedResponse.stream.bytesToString();
+        _log.severe(
+          'Anthropic API error: ${streamedResponse.statusCode} - $errorBody',
+        );
+        throw ProviderError(
+          'Anthropic API error (${streamedResponse.statusCode}): $errorBody',
+          provider: 'anthropic',
+        );
+      }
+
+      await for (final line in streamedResponse.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        final payload = trimmed.substring(5).trim();
+        if (payload.isEmpty || payload == '[DONE]') continue;
+
+        Map<String, dynamic> data;
+        try {
+          final decoded = jsonDecode(payload);
+          if (decoded is! Map<String, dynamic>) continue;
+          data = decoded;
+        } catch (_) {
+          continue;
+        }
+
+        final type = data['type'] as String?;
+        if (type == 'error') {
+          throw ProviderError(
+            'Anthropic stream error: ${data['error'] ?? payload}',
+            provider: _providerId,
+          );
+        } else if (type == 'message_start') {
+          final message = data['message'];
+          if (message is Map && message['usage'] is Map) {
+            final u = message['usage'] as Map;
+            inputTokens = (u['input_tokens'] as num?)?.toInt() ?? inputTokens;
+            outputTokens =
+                (u['output_tokens'] as num?)?.toInt() ?? outputTokens;
+            hasUsage = true;
+          }
+        } else if (type == 'content_block_start') {
+          final index = (data['index'] as num?)?.toInt() ?? 0;
+          final block = data['content_block'];
+          if (block is Map) {
+            final blockType = block['type'] as String?;
+            if (blockType == 'tool_use') {
+              toolBlocks[index] = {
+                'id': block['id']?.toString() ?? 'call_$index',
+                'name': block['name']?.toString() ?? '',
+                'arguments': StringBuffer(),
+                'initialInput': block['input'],
+              };
+            } else if (blockType == 'text') {
+              final text = block['text'] as String?;
+              if (text != null && text.isNotEmpty) {
+                contentBuffer.write(text);
+                coalescer.add(text);
+              }
+            } else if (blockType == 'thinking') {
+              final thinking = block['thinking'] as String?;
+              if (thinking != null && thinking.isNotEmpty) {
+                reasoningBuffer.write(thinking);
+              }
+            }
+          }
+        } else if (type == 'content_block_delta') {
+          final index = (data['index'] as num?)?.toInt() ?? 0;
+          final delta = data['delta'];
+          if (delta is Map) {
+            final deltaType = delta['type'] as String?;
+            if (deltaType == 'text_delta') {
+              final text = delta['text'] as String?;
+              if (text != null && text.isNotEmpty) {
+                contentBuffer.write(text);
+                coalescer.add(text);
+              }
+            } else if (deltaType == 'thinking_delta') {
+              final thinking = delta['thinking'] as String?;
+              if (thinking != null && thinking.isNotEmpty) {
+                reasoningBuffer.write(thinking);
+              }
+            } else if (deltaType == 'input_json_delta') {
+              final partial = delta['partial_json'] as String?;
+              if (partial != null && partial.isNotEmpty) {
+                final block = toolBlocks[index];
+                if (block != null) {
+                  (block['arguments'] as StringBuffer).write(partial);
+                }
+              }
+            }
+          }
+        } else if (type == 'message_delta') {
+          final delta = data['delta'];
+          if (delta is Map && delta['stop_reason'] != null) {
+            stopReason = delta['stop_reason']?.toString();
+          }
+          final u = data['usage'];
+          if (u is Map) {
+            if (u['input_tokens'] is num) {
+              inputTokens = (u['input_tokens'] as num).toInt();
+            }
+            if (u['output_tokens'] is num) {
+              outputTokens = (u['output_tokens'] as num).toInt();
+            }
+            hasUsage = true;
+          }
+        }
+      }
+
+      final sortedIndices = toolBlocks.keys.toList()..sort();
+      final toolCalls = <ToolCall>[];
+      for (final index in sortedIndices) {
+        final block = toolBlocks[index]!;
+        final name = block['name'] as String? ?? '';
+        if (name.isEmpty) continue;
+        final rawArgs = (block['arguments'] as StringBuffer).toString().trim();
+        Map<String, dynamic> parsedArgs = {};
+        if (rawArgs.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawArgs);
+            if (decoded is Map<String, dynamic>) {
+              parsedArgs = decoded;
+            } else if (decoded is Map) {
+              parsedArgs = Map<String, dynamic>.from(decoded);
+            }
+          } catch (e) {
+            _log.warning('Failed to parse streaming Anthropic tool args: $e');
+            parsedArgs = {'_error_': 'Invalid JSON in arguments: $rawArgs'};
+          }
+        } else if (block['initialInput'] is Map) {
+          parsedArgs = Map<String, dynamic>.from(block['initialInput'] as Map);
+        }
+        toolCalls.add(
+          ToolCall(
+            id: block['id'] as String? ?? 'call_$index',
+            name: name,
+            arguments: parsedArgs,
+          ),
+        );
+      }
+
+      return AIResponse(
+        content: contentBuffer.toString(),
+        reasoningContent:
+            reasoningBuffer.isNotEmpty ? reasoningBuffer.toString() : null,
+        toolCalls: toolCalls,
+        stopReason: stopReason,
+        usage: hasUsage
+            ? TokenUsage(inputTokens: inputTokens, outputTokens: outputTokens)
+            : null,
+      );
+    } finally {
+      coalescer.close();
+    }
   }
 
   @override
@@ -231,7 +456,7 @@ class AnthropicProvider implements AIModelProvider {
     // Use a models listing endpoint derived from baseUrl to check auth.
     final listUrl =
         baseUrl.replaceAll('/messages', '').replaceAll('/v1', '/v1/models');
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse(listUrl),
       headers: {
         'x-api-key': apiKey,
@@ -248,10 +473,14 @@ class AnthropicProvider implements AIModelProvider {
   }
 
   /// Lists available models for this provider.
-  static Future<List<String>> listModels(String apiKey) async {
+  static Future<List<String>> listModels(
+    String apiKey, {
+    http.Client? httpClient,
+  }) async {
     try {
       final url = Uri.parse('https://api.anthropic.com/v1/models');
-      final response = await http.get(
+      final client = httpClient ?? ProviderHttpPool.shared;
+      final response = await client.get(
         url,
         headers: {
           'x-api-key': apiKey,

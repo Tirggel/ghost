@@ -1,4 +1,3 @@
-import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import '../../config/secure_storage.dart';
 import '../../infra/errors.dart';
@@ -7,6 +6,7 @@ import '../../infra/env.dart';
 import '../../coding/coding_tool_policy.dart';
 import '../../coding/inference_endpoint.dart';
 import 'anthropic.dart';
+import 'http_client_pool.dart';
 import 'openai.dart';
 import 'gemini.dart';
 import 'schema_adapter.dart';
@@ -877,7 +877,7 @@ class ProviderFactory {
         // OpenRouter's /models endpoint is public and always returns 200,
         // so we must use /auth/key to actually validate the key.
         final orUrl = Uri.parse('https://openrouter.ai/api/v1/auth/key');
-        final orResponse = await http.get(
+        final orResponse = await ProviderHttpPool.shared.get(
           orUrl,
           headers: {'Authorization': 'Bearer $apiKey'},
         );

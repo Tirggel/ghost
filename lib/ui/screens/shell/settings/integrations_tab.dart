@@ -374,14 +374,15 @@ class _IntegrationsTabState extends ConsumerState<IntegrationsTab> {
           ),
         ],
         const SizedBox(height: AppConstants.settingsHeaderSpacing),
-        if (_signingIn)
-          const Center(child: CircularProgressIndicator())
-        else if ((kIsWeb && vaultKeys.contains('google_client_id_web')) ||
+        if ((kIsWeb && vaultKeys.contains('google_client_id_web')) ||
             (!kIsWeb && vaultKeys.contains('google_client_id_desktop') && vaultKeys.contains('google_client_secret')))
-          ElevatedButton.icon(
-            onPressed: _handleGoogleSignIn,
-            icon: const Icon(Icons.login, size: AppConstants.settingsIconSize),
-            label: Text('settings.integrations.sign_in_google'.tr()),
+          AppActionButton(
+            onPressed: _signingIn ? null : _handleGoogleSignIn,
+            isLoading: _signingIn,
+            isPrimary: true,
+            icon: Icons.login,
+            label: 'settings.integrations.sign_in_google',
+            uppercase: false,
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: AppColors.black,
@@ -501,13 +502,16 @@ class _IntegrationsTabState extends ConsumerState<IntegrationsTab> {
           ),
         ],
         const SizedBox(height: 12),
-        if (_signingIn && _editingOAuthField != 'google_workspace' && _editingOAuthField != 'ms_workspace')
-          const Center(child: CircularProgressIndicator())
-        else if ((vaultKeys.contains('ms_client_id') || vaultKeys.contains('ms_client_id_api_key')) && msAuthState == null)
-          ElevatedButton.icon(
-            onPressed: _handleMicrosoftSignIn,
-            icon: const Icon(Icons.login, size: AppConstants.settingsIconSize),
-            label: Text('settings.integrations.sign_in_ms'.tr()),
+        if ((vaultKeys.contains('ms_client_id') || vaultKeys.contains('ms_client_id_api_key')) && msAuthState == null)
+          AppActionButton(
+            onPressed: (_signingIn && _editingOAuthField != 'google_workspace' && _editingOAuthField != 'ms_workspace')
+                ? null
+                : _handleMicrosoftSignIn,
+            isLoading: _signingIn && _editingOAuthField != 'google_workspace' && _editingOAuthField != 'ms_workspace',
+            isPrimary: true,
+            icon: Icons.login,
+            label: 'settings.integrations.sign_in_ms',
+            uppercase: false,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF0078D4),
               foregroundColor: AppColors.white,

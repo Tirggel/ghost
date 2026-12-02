@@ -36,6 +36,7 @@ class McpServerConfig {
     this.callTimeoutMs = 60000,
     this.maxTools = 40,
     this.enabled = true,
+    this.forwardVaultEnv = false,
   });
 
   factory McpServerConfig.fromNode(OntologyNode node) {
@@ -115,6 +116,11 @@ class McpServerConfig {
   final int maxTools;
   final bool enabled;
 
+  /// When `true` (used for authorized installed skill MCP servers), forwards
+  /// the full Ghost vault environment (API keys, PATH, etc.) instead of only
+  /// [envKeys].
+  final bool forwardVaultEnv;
+
   bool get isStdio => transport == McpTransport.stdio;
 
   bool supportsLanguage(String language) {
@@ -131,8 +137,10 @@ class McpServerConfig {
 
   /// Empty [allowedTools] means: no restriction for injected tools (HITL still
   /// applies). The generic `mcp_call` tool additionally requires
-  /// [isToolReadOnly] unless a tool is explicitly allowlisted.
+  /// [isToolReadOnly] unless a tool is explicitly allowlisted (or `['*']` is
+  /// configured for an authorized skill MCP server).
   bool isToolAllowed(String tool) {
+    if (allowedTools.contains('*')) return true;
     if (allowedTools.isEmpty) return isToolReadOnly(tool);
     return allowedTools.contains(tool);
   }

@@ -54,6 +54,7 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
           restrictNetwork: false,
           promptAnalyzers: false,
           system1Middleware: false,
+          maxToolIterations: _security.maxToolIterations,
         );
         break;
       case SecurityLevel.low:
@@ -64,6 +65,7 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
           restrictNetwork: false,
           promptAnalyzers: false,
           system1Middleware: modelAvail ? true : false,
+          maxToolIterations: _security.maxToolIterations,
         );
         break;
       case SecurityLevel.medium:
@@ -71,9 +73,10 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
           level: level,
           humanInTheLoop: true,
           promptHardening: true,
-          restrictNetwork: true,
+          restrictNetwork: false,
           promptAnalyzers: false,
           system1Middleware: modelAvail ? true : false,
+          maxToolIterations: _security.maxToolIterations,
         );
         break;
       case SecurityLevel.high:
@@ -84,10 +87,23 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
           restrictNetwork: true,
           promptAnalyzers: true,
           system1Middleware: modelAvail ? true : false,
+          maxToolIterations: _security.maxToolIterations,
         );
         break;
     }
     _updateConfig(updated);
+  }
+
+  String _formatMaxIterations(int value) {
+    if (value <= 0) {
+      return 'settings.security.max_iterations_unlimited'.tr();
+    }
+    if (value == SecurityConfig.defaultMaxToolIterations) {
+      return 'settings.security.max_iterations_default'.tr(
+        namedArgs: {'count': '$value'},
+      );
+    }
+    return '$value';
   }
 
   @override
@@ -107,7 +123,7 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
       children: [
         const AppSectionHeader('settings.security.section', large: true),
 
-        // Level Dropdown
+        // Level & Action Limit Dropdowns
         Padding(
           padding: const EdgeInsets.only(bottom: AppConstants.settingsSectionSpacing),
           child: Row(
@@ -120,6 +136,26 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
                   displayValue: (String val) =>
                       'settings.security.level_$val'.tr(),
                   onChanged: _onLevelChanged,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: AppUnifiedPicker<int>(
+                  value: _security.maxToolIterations,
+                  label: 'settings.security.max_iterations',
+                  items: [
+                    if (!const [50, 100, 200, 0].contains(_security.maxToolIterations))
+                      _security.maxToolIterations,
+                    50,
+                    100,
+                    200,
+                    0,
+                  ],
+                  displayValue: _formatMaxIterations,
+                  onChanged: (val) {
+                    if (val == null) return;
+                    _updateConfig(_security.copyWith(maxToolIterations: val));
+                  },
                 ),
               ),
             ],

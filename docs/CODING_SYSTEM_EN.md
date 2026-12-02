@@ -6,7 +6,7 @@ exported and restored together with `ontology_backup.json` and never becomes a
 hidden second source of truth.
 
 > [!NOTE]
-> The coding subsystem is part of the **alpha** feature set. It is enabled by
+> The coding subsystem is part of the **beta** feature set. It is enabled by
 > default, but a missing local server never slows a turn down: local endpoints
 > are probed with a 500 ms timeout and the router falls back to the default
 > provider.

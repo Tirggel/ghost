@@ -42,7 +42,8 @@ class ChatMessage {
   /// Messages that should never be shown in the UI (internal sentinels).
   bool get isHidden =>
       content.trim() == '__HITL_DECLINED__' ||
-      (metadata?['hitl_declined'] == true);
+      (metadata?['hitl_declined'] == true) ||
+      (metadata?['hitl_confirmed'] == true);
 }
 
 class ChatAttachment {

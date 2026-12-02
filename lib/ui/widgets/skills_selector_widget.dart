@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'app_dialogs.dart';
 import 'app_selectable_card.dart';
 import 'app_snackbar.dart';
 import 'app_styles.dart';
@@ -156,7 +157,7 @@ class _SkillItemState extends State<_SkillItem> {
   late bool _hitlExempt = widget.hitlExempt;
   late bool _system1Exempt = widget.system1Exempt;
 
-  bool get _policyLocked => SkillPolicy.isGovernanceLocked(
+  bool get _isSensitive => SkillPolicy.isSensitiveSkill(
         category: widget.category,
         securityLevel: widget.securityLevel,
       );
@@ -173,6 +174,31 @@ class _SkillItemState extends State<_SkillItem> {
     if (oldWidget.system1Exempt != widget.system1Exempt) {
       _system1Exempt = widget.system1Exempt;
     }
+  }
+
+  Future<void> _handlePolicyToggle({
+    bool? hitlExempt,
+    bool? system1Exempt,
+  }) async {
+    final disablingGate = hitlExempt == true || system1Exempt == true;
+    if (disablingGate && _isSensitive) {
+      final gateLabel = hitlExempt == true
+          ? 'settings.skills.hitl_toggle'.tr()
+          : 'settings.skills.system1_toggle'.tr();
+      final confirmed = await AppAlertDialog.showConfirmation(
+        context: context,
+        title: 'settings.skills.policy_confirm_title'.tr(
+          namedArgs: {'gate': gateLabel},
+        ),
+        content: 'settings.skills.policy_confirm_content'.tr(
+          namedArgs: {'name': widget.name, 'gate': gateLabel},
+        ),
+        confirmLabel: 'settings.skills.policy_confirm_disable'.tr(),
+        isDestructive: true,
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    await _applyPolicy(hitlExempt: hitlExempt, system1Exempt: system1Exempt);
   }
 
   Future<void> _applyPolicy({bool? hitlExempt, bool? system1Exempt}) async {
@@ -219,25 +245,18 @@ class _SkillItemState extends State<_SkillItem> {
               fontSize: AppConstants.fontSizeLabelTiny,
               fontWeight: FontWeight.w900,
               letterSpacing: 0.5,
-              color: value ? AppColors.textDim : AppColors.warning,
+              color: value ? AppColors.success : AppColors.textDim,
             ),
           ),
           const SizedBox(width: 6),
-          SizedBox(
-            width: 42,
-            height: 24,
-            child: FittedBox(
-              fit: BoxFit.contain,
-              child: AppSwitch(key: key, value: value, onChanged: onChanged),
-            ),
-          ),
+          AppSwitch(key: key, value: value, onChanged: onChanged),
         ],
       ),
     );
   }
 
   Widget _buildPolicyRow() {
-    final lockedHint = 'settings.skills.policy_locked_hint'.tr();
+    final sensitiveHint = 'settings.skills.policy_sensitive_hint'.tr();
     return Wrap(
       spacing: 18,
       runSpacing: 6,
@@ -246,24 +265,20 @@ class _SkillItemState extends State<_SkillItem> {
         _policyToggle(
           key: Key('skill-hitl-toggle-${widget.slug}'),
           label: 'settings.skills.hitl_toggle'.tr(),
-          tooltip: _policyLocked
-              ? lockedHint
+          tooltip: _isSensitive
+              ? sensitiveHint
               : 'settings.skills.hitl_toggle_hint'.tr(),
-          value: _policyLocked ? true : !_hitlExempt,
-          onChanged: _policyLocked
-              ? null
-              : (enabled) => _applyPolicy(hitlExempt: !enabled),
+          value: !_hitlExempt,
+          onChanged: (enabled) => _handlePolicyToggle(hitlExempt: !enabled),
         ),
         _policyToggle(
           key: Key('skill-system1-toggle-${widget.slug}'),
           label: 'settings.skills.system1_toggle'.tr(),
-          tooltip: _policyLocked
-              ? lockedHint
+          tooltip: _isSensitive
+              ? sensitiveHint
               : 'settings.skills.system1_toggle_hint'.tr(),
-          value: _policyLocked ? true : !_system1Exempt,
-          onChanged: _policyLocked
-              ? null
-              : (enabled) => _applyPolicy(system1Exempt: !enabled),
+          value: !_system1Exempt,
+          onChanged: (enabled) => _handlePolicyToggle(system1Exempt: !enabled),
         ),
       ],
     );

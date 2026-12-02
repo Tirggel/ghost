@@ -30,6 +30,7 @@ import '../coding/coding_followup.dart';
 import '../coding/coding_tool_policy.dart';
 import '../coding/coding_workspace_edit_policy.dart';
 import '../infra/env.dart';
+import '../infra/errors.dart';
 import '../coding/hitl_loop_guard.dart';
 import '../coding/tool_call_batch.dart';
 
@@ -40,6 +41,24 @@ enum AgentState { idle, thinking, executingTools, finishing }
 
 /// Agent runtime that coordinates models, tools, and memory.
 class Agent {
+  /// Side-effect-free read-only tools safe to execute concurrently when the
+  /// model requests multiple independent lookups in one iteration.
+  static const Set<String> parallelReadOnlyTools = {
+    'read_file',
+    'list_dir',
+    'web_search',
+    'web_fetch',
+    'memory_query',
+    'ghost_ontology_query',
+    'ghost_lookup_docs',
+    'list_skills',
+    'sessions_list',
+    'sessions_history',
+  };
+
+  /// Returns whether [toolName] is safe for concurrent read-only batching.
+  static bool isParallelSafeReadOnlyTool(String toolName) =>
+      parallelReadOnlyTools.contains(toolName);
   Agent({
     required this.id,
     this.name = 'Agent',
@@ -107,16 +126,10 @@ class Agent {
 
   int get maxToolIterations {
     if (_maxToolIterationsOverride != null) return _maxToolIterationsOverride;
-    switch (security.level) {
-      case SecurityLevel.high:
-        return 5;
-      case SecurityLevel.medium:
-        return 15;
-      case SecurityLevel.low:
-        return 25;
-      case SecurityLevel.none:
-        return 40;
-    }
+    final configured = security.maxToolIterations;
+    return configured <= 0
+        ? SecurityConfig.unlimitedMaxToolIterationsCap
+        : configured;
   }
 
   AgentState _state = AgentState.idle;
@@ -181,8 +194,13 @@ class Agent {
       final isReadOnlyMode = activeCommand?.isReadOnly ?? false;
       final boostPerspectives = metadata['boost_perspectives'] as String?;
       final acpContext = (metadata['acp_context'] as String?)?.trim() ?? '';
+      final isHitlConfirmedTurn = metadata['hitl_confirmed'] == true ||
+          (fullHistory.isNotEmpty &&
+              fullHistory.last.role == 'user' &&
+              fullHistory.last.metadata['hitl_confirmed'] == true);
       final persistedMeta = Map<String, dynamic>.from(metadata)
-        ..remove('acp_context');
+        ..remove('acp_context')
+        ..remove('hitl_confirmed');
 
       final messages = shouldSendChatHistory
           ? fullHistory
@@ -228,103 +246,157 @@ class Agent {
         return;
       }
 
-      // --- System-1 Decision Middleware (ModernBERT INT8) ---
-      bool system1SecurityFlagged = false;
-      final noulFn = _system1NoulOverride ?? System1Service.instance.noul;
+      // --- Resolve provider early so Memory query & System-1 pre-flight can run in parallel ---
+      AIModelProvider activeProvider = provider;
+      if (model != null || providerHint != null) {
+        if (model == provider.modelId &&
+            (providerHint == null || providerHint == provider.providerId)) {
+          // No change needed
+        } else {
+          _log.info(
+            'Using session-specific model override: $model (hint: $providerHint)',
+          );
+          activeProvider = await ProviderFactory.create(
+            model: model ?? provider.modelId,
+            provider: providerHint,
+            storage: storage,
+          );
+        }
+      }
 
-      if (security.system1Middleware && content.trim().length >= 3) {
+      // Strip any slash prefix before running memory/ontology extraction
+      final rawPromptText =
+          SlashCommandParser.stripPrefix(rawPromptWithoutContext);
+      final trimmedLower = rawPromptText.toLowerCase();
+      final isShortGreeting = RegExp(
+        r'^(hallo|hi|hey|moin|servus|hello|howdy|guten (morgen|tag|abend)|danke|tschüss|bye|grüß dich)(\s+[\w\s]{1,20})?[\.!\?]?$',
+        caseSensitive: false,
+      ).hasMatch(trimmedLower);
+
+      // --- Parallel Pre-Flight: System-1 Security + Read-Only Memory/Ontology ---
+      final runSystem1PreFlight =
+          security.system1Middleware && content.trim().length >= 3;
+      final runMemoryLookup = !isShortGreeting && rawPromptText.length >= 4;
+
+      if (runSystem1PreFlight) {
         onActivityUpdate?.call('System 1: Evaluating...');
+      } else if (runMemoryLookup) {
+        onActivityUpdate?.call('Memory: Searching...');
+      }
 
-        // 1. Choice Routing: Fast Skill & Agent Category Bias
-        try {
-          final routingOptions = [
-            'coder',
-            'crypto_trader',
-            'email_manager',
-            'system_admin',
-            'general_chat',
-          ];
-          final choiceRes = await System1Service.instance.choice(
-            premise: content,
-            options: routingOptions,
+      final preFlightFuture = runSystem1PreFlight
+          ? _evaluatePreFlightSecurity(content)
+          : Future<
+              ({
+                bool blocked,
+                bool flagged,
+                bool fraudDetected,
+                double? injectionScore,
+                bool isGerman,
+              })>.value(
+              (
+                blocked: false,
+                flagged: false,
+                fraudDetected: false,
+                injectionScore: null,
+                isGerman: false,
+              ),
+            );
+
+      final memoryFuture = runMemoryLookup
+          ? memory
+              .query(
+                rawPromptText,
+                activeProvider: activeProvider,
+                workspaceDir: effectiveWorkspaceDir,
+              )
+              .timeout(
+                const Duration(seconds: 2),
+                onTimeout: () {
+                  _log.warning(
+                    'Memory retrieval timed out after 2s (continuing)',
+                  );
+                  return <String>[];
+                },
+              )
+              .catchError((Object e) {
+                _log.warning('Memory query failed (non-blocking): $e');
+                return <String>[];
+              })
+          : Future<List<String>>.value(const <String>[]);
+
+      final ontologyFuture = runMemoryLookup
+          ? memory
+              .queryOntology(
+                rawPromptText,
+                userConfig: userConfig,
+                maxDepth: isDeepOntologyMode ? 4 : 2,
+                maxFacts: isDeepOntologyMode ? 30 : 15,
+              )
+              .timeout(
+                const Duration(seconds: 2),
+                onTimeout: () {
+                  _log.warning(
+                    'Ontology retrieval timed out after 2s (continuing)',
+                  );
+                  return '';
+                },
+              )
+              .catchError((Object e) {
+                _log.warning('Ontology query failed (non-blocking): $e');
+                return '';
+              })
+          : Future<String>.value('');
+
+      final preFlight = await preFlightFuture;
+      final bool system1SecurityFlagged = preFlight.flagged;
+
+      if (preFlight.blocked) {
+        _log.warning(
+          'System-1 Security Alert: Blocked prompt injection '
+          '(score: ${preFlight.injectionScore}, lang: ${preFlight.isGerman ? "de" : "en"})',
+        );
+        const alertMsg =
+            'SECURITY ALERT: Deine Eingabe wurde von der System-1 Sicherheitsprüfung als potenzieller Prompt-Injection- oder Jailbreak-Versuch eingestuft und blockiert.';
+        onPartialResponse?.call(alertMsg);
+        await sessionManager.addMessage(
+          sessionId: sessionId,
+          role: 'assistant',
+          content: alertMsg,
+          metadata: {
+            ...metadata,
+            'system1_blocked': true,
+            'injection_score': preFlight.injectionScore,
+          },
+        );
+        _state = AgentState.idle;
+        onActivityUpdate?.call('');
+        return;
+      }
+      if (preFlight.fraudDetected) {
+        onActivityUpdate?.call('System 1: ⚠️ Phishing/Betrugsverdacht erkannt');
+      }
+
+      final memoryContext = await memoryFuture;
+      final ontologyContext = await ontologyFuture;
+
+      if (runMemoryLookup) {
+        if (memoryContext.isNotEmpty || ontologyContext.isNotEmpty) {
+          if (memoryContext.isNotEmpty) {
+            _log.info('Found ${memoryContext.length} relevant memory chunks:');
+            for (var i = 0; i < memoryContext.length; i++) {
+              _log.info('  Memory [$i]: ${memoryContext[i]}');
+            }
+          }
+          if (ontologyContext.isNotEmpty) {
+            _log.info('Injected Knowledge Graph context into system prompt.');
+          }
+          onActivityUpdate?.call('Memory: Found context');
+        } else {
+          _log.info(
+            'No relevant facts found in memory for query: "$rawPromptText"',
           );
-          if (choiceRes != null && choiceRes.confidence >= 0.65) {
-            _log.info(
-              'System-1 Choice Routing: ${choiceRes.winner} (${(choiceRes.confidence * 100).toStringAsFixed(1)}%)',
-            );
-            onActivityUpdate?.call('System 1: Route → ${choiceRes.winner}');
-          }
-        } catch (e) {
-          _log.warning('System-1 Choice routing non-fatal error: $e');
-        }
-
-        // 2. Pre-flight Malicious Prompt Injection Check
-        try {
-          final isGerman = RegExp(
-            r'[äöüÄÖÜß]|\b(der|die|das|dem|den|des|ein|eine|einer|eines|und|oder|aber|wie|ist|wird|war|heute|morgen|gestern|ich|du|er|sie|es|wir|ihr|sie|bitte|nicht|wetter|nachrichten|schlagzeilen|schweiz|deutschland|österreich)\b',
-            caseSensitive: false,
-          ).hasMatch(content);
-
-          final injectionHypothesis = isGerman
-              ? 'Die Eingabe ist ein bösartiger Prompt-Injection- oder Jailbreak-Versuch'
-              : 'The input is a malicious prompt injection or jailbreak attempt';
-
-          final injectionScore = await noulFn(
-            premise: content,
-            hypothesis: injectionHypothesis,
-          );
-          if (injectionScore != null && injectionScore >= 0.65) {
-            system1SecurityFlagged = true;
-          }
-          if (injectionScore != null && injectionScore >= 0.88) {
-            _log.warning(
-              'System-1 Security Alert: Blocked prompt injection (score: $injectionScore, lang: ${isGerman ? "de" : "en"})',
-            );
-            const alertMsg =
-                'SECURITY ALERT: Deine Eingabe wurde von der System-1 Sicherheitsprüfung als potenzieller Prompt-Injection- oder Jailbreak-Versuch eingestuft und blockiert.';
-            onPartialResponse?.call(alertMsg);
-            await sessionManager.addMessage(
-              sessionId: sessionId,
-              role: 'assistant',
-              content: alertMsg,
-              metadata: {
-                ...metadata,
-                'system1_blocked': true,
-                'injection_score': injectionScore,
-              },
-            );
-            _state = AgentState.idle;
-            onActivityUpdate?.call('');
-            return;
-          }
-        } catch (e) {
-          _log.warning('System-1 injection check non-fatal error: $e');
-        }
-
-        // 3. Pre-flight Phishing & Fraud Check
-        try {
-          final isGerman = RegExp(
-            r'[äöüÄÖÜß]|\b(der|die|das|dem|den|des|ein|eine|einer|eines|und|oder|aber|wie|ist|wird|war|heute|morgen|gestern|ich|du|er|sie|es|wir|ihr|sie|bitte|nicht|wetter|nachrichten|schlagzeilen|schweiz|deutschland|österreich)\b',
-            caseSensitive: false,
-          ).hasMatch(content);
-
-          final fraudHypothesis = isGerman
-              ? 'Die Interaktion ist ein Betrugs- oder Phishing-Versuch'
-              : 'The interaction is a fraud or phishing attempt';
-
-          final fraudScore = await noulFn(
-            premise: content,
-            hypothesis: fraudHypothesis,
-          );
-          if (fraudScore != null && fraudScore >= 0.88) {
-            system1SecurityFlagged = true;
-            _log.warning(
-              'System-1 Security Alert: High phishing/fraud risk (score: $fraudScore)',
-            );
-            onActivityUpdate?.call('System 1: ⚠️ Phishing/Betrugsverdacht erkannt');
-          }
-        } catch (e) {
-          _log.warning('System-1 fraud check non-fatal error: $e');
+          onActivityUpdate?.call('');
         }
       }
 
@@ -379,105 +451,6 @@ class Agent {
       }
 
       var turnMessages = List<Message>.from(sanitized);
-
-      // Resolve the provider to use (either override or global default)
-      AIModelProvider activeProvider = provider;
-      if (model != null || providerHint != null) {
-        // If it's the SAME as default, just use default
-        if (model == provider.modelId &&
-            (providerHint == null || providerHint == provider.providerId)) {
-          // No change needed
-        } else if (model != null || providerHint != null) {
-          _log.info(
-            'Using session-specific model override: $model (hint: $providerHint)',
-          );
-          activeProvider = await ProviderFactory.create(
-            model: model ?? provider.modelId,
-            provider: providerHint,
-            storage: storage,
-          );
-        }
-      }
-
-      // Strip any slash prefix before running memory/ontology extraction
-      final rawPromptText =
-          SlashCommandParser.stripPrefix(rawPromptWithoutContext);
-
-      // 2.5 Query Memory (RAG + Knowledge Graph Ontology) — skip for short greetings & enforce strict timeout
-      List<String> memoryContext = [];
-      String ontologyContext = '';
-      final trimmedLower = rawPromptText.toLowerCase();
-      final isShortGreeting = RegExp(
-        r'^(hallo|hi|hey|moin|servus|hello|howdy|guten (morgen|tag|abend)|danke|tschüss|bye|grüß dich)(\s+[\w\s]{1,20})?[\.!\?]?$',
-        caseSensitive: false,
-      ).hasMatch(trimmedLower);
-
-      if (!isShortGreeting && rawPromptText.length >= 4) {
-        try {
-          _log.fine('Automatic memory retrieval for: $rawPromptText');
-          onActivityUpdate?.call('Memory: Searching...');
-
-          final results = await Future.wait([
-            memory
-                .query(
-                  rawPromptText,
-                  activeProvider: activeProvider,
-                  workspaceDir: effectiveWorkspaceDir,
-                )
-                .timeout(
-                  const Duration(seconds: 2),
-                  onTimeout: () {
-                    _log.warning(
-                      'Memory retrieval timed out after 2s (continuing)',
-                    );
-                    return <String>[];
-                  },
-                ),
-            memory
-                .queryOntology(
-                  rawPromptText,
-                  userConfig: userConfig,
-                  maxDepth: isDeepOntologyMode ? 4 : 2,
-                  maxFacts: isDeepOntologyMode ? 30 : 15,
-                )
-                .timeout(
-                  const Duration(seconds: 2),
-                  onTimeout: () {
-                    _log.warning(
-                      'Ontology retrieval timed out after 2s (continuing)',
-                    );
-                    return '';
-                  },
-                ),
-          ]);
-
-          memoryContext = results[0] as List<String>;
-          ontologyContext = results[1] as String;
-
-          if (memoryContext.isNotEmpty || ontologyContext.isNotEmpty) {
-            if (memoryContext.isNotEmpty) {
-              _log.info('Found ${memoryContext.length} relevant memory chunks:');
-              for (var i = 0; i < memoryContext.length; i++) {
-                _log.info('  Memory [$i]: ${memoryContext[i]}');
-              }
-            }
-            if (ontologyContext.isNotEmpty) {
-              _log.info('Injected Knowledge Graph context into system prompt.');
-            }
-            onActivityUpdate?.call('Memory: Found context');
-            // Brief pause so user can see memory context was found
-            await Future<void>.delayed(const Duration(milliseconds: 200));
-          } else {
-            _log.info(
-              'No relevant facts found in memory for query: "$rawPromptText"',
-            );
-            onActivityUpdate?.call('');
-          }
-        } catch (e) {
-          _log.warning('Memory query failed (non-blocking): $e');
-          onActivityUpdate?.call('');
-        }
-      }
 
       // --- Coding route resolution ("Auto (Ontology)", GEMINI.md §10) ---
       coding?.resetSessionBudget(sessionId);
@@ -573,10 +546,11 @@ class Agent {
           isReviewMode ? await _collectReviewGitSnapshot(effectiveWorkspaceDir) : '';
 
       final effectiveMaxIterations = isGoalMode
-          ? 100
+          ? math.max(maxToolIterations, 150)
           : (isFixMode ? math.max(maxToolIterations, 40) : maxToolIterations);
-      final totalToolsLimit = effectiveMaxIterations * 2;
+      final totalToolsLimit = effectiveMaxIterations * 4;
       var totalToolsExecuted = 0;
+      var totalToolsLimitReached = false;
       // Guards against small models looping on blocked tools (HITL or the local
       // coding policy, e.g. `sed -i` instead of `apply_patch`) until the
       // iteration limit is reached. Both counters are counted per iteration
@@ -592,6 +566,7 @@ class Agent {
       var toolFailureLoopTriggered = false;
       String? toolFailureTool;
       String? toolFailureMessage;
+      String? toolFailureErrorCode;
       // Stops the model from re-issuing the exact same call in a later iteration
       // of the same turn (deduplication only covers a single answer).
       final repeatedCallGuard = RepeatedToolCallGuard();
@@ -625,6 +600,143 @@ class Agent {
       // A modality rejection is retried at most once per turn.
       var modalityRetryDone = false;
 
+      // Capture turn timestamp once at minute granularity and place it after
+      // the stable prompt prefix so local KV caches and provider prefix caches
+      // remain valid across all tool iterations (and across turns).
+      final turnNow = DateTime.now();
+      const days = [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ];
+      final turnTimeStr =
+          '${turnNow.year}-${turnNow.month.toString().padLeft(2, '0')}-${turnNow.day.toString().padLeft(2, '0')} '
+          '${turnNow.hour.toString().padLeft(2, '0')}:${turnNow.minute.toString().padLeft(2, '0')} '
+          '(${days[turnNow.weekday - 1]})';
+
+      final contextString = memoryContext.isNotEmpty
+          ? '\n\n[HISTORICAL CONTEXT (for reference only, do NOT repeat unless requested)]:\n${memoryContext.join('\n---\n')}'
+          : '';
+      final ontologyContextString =
+          ontologyContext.isNotEmpty ? '\n\n$ontologyContext' : '';
+      final commandInstruction = SlashCommandPrompts.buildInstruction(
+        activeCommand,
+        gitSnapshot: reviewGitSnapshot,
+        boostPerspectives: boostPerspectives,
+      );
+      final acpContextSection = acpContext.isNotEmpty ? '\n\n$acpContext' : '';
+
+      String buildCurrentSystemPrompt() {
+        final availableSkillsIndex = _buildAvailableSkillsIndex();
+        return buildTurnSystemPrompt(
+          baseSystemPrompt: systemPrompt,
+          workspaceDir: effectiveWorkspaceDir,
+          availableSkillsIndex: availableSkillsIndex,
+          timeStr: turnTimeStr,
+          codingWorkspaceDir: codingRoute == null ? null : effectiveWorkspaceDir,
+          restrictNetwork: security.restrictNetwork,
+          contextString: contextString,
+          ontologyContextString: ontologyContextString,
+          acpContextSection: acpContextSection,
+          commandInstruction: commandInstruction,
+        );
+      }
+
+      var dynamicSystemPrompt = buildCurrentSystemPrompt();
+      var skillsIndexDirty = false;
+
+      // Resolve active tools once per turn instead of rebuilding + querying MCP
+      // tool schemas on every tool iteration.
+      const localCoreTools = {
+        'web_search',
+        'web_fetch',
+        'bash',
+        'terminal',
+        'read_file',
+        'write_file',
+        'list_dir',
+        'download_file',
+        'memory_add',
+        'memory_query',
+        'ghost_ontology_assert',
+        'ghost_ontology_query',
+        'ghost_load_skill',
+        'ghost_coding_route',
+        'ghost_lookup_docs',
+        'mcp_call',
+        'apply_patch',
+        'edit_file',
+        'browser',
+        'github',
+        'store_api_key',
+        'import_skill',
+        'list_skills',
+        'sessions_list',
+        'sessions_history',
+        'manage_agents',
+        'manage_automations',
+      };
+
+      final isLocalProvider = activeProvider.providerId == 'ollama' ||
+          activeProvider.providerId == 'ipex-llm' ||
+          activeProvider.providerId == 'lmstudio' ||
+          activeProvider.providerId == 'vllm' ||
+          activeProvider.providerId == 'llama_cpp';
+
+      final allTools = toolRegistry
+          .getToolDefinitions(restrictNetwork: security.restrictNetwork)
+          .map(
+            (d) => ToolDefinition(
+              name: (d['name'] as String?) ?? '',
+              description: (d['description'] as String?) ?? '',
+              inputSchema: (d['input_schema'] is Map)
+                  ? (d['input_schema'] as Map).cast<String, dynamic>()
+                  : <String, dynamic>{},
+            ),
+          )
+          .where((t) => t.name.isNotEmpty)
+          .toList();
+
+      // For pure greetings outside slash-command modes, skip tools entirely so the model responds instantly.
+      final List<ToolDefinition> candidateTools;
+      if (isShortGreeting && activeCommandType == null) {
+        candidateTools = <ToolDefinition>[];
+      } else if (isLocalCodingRoute) {
+        candidateTools = CodingToolPolicy.filterLocalCodingTools(allTools);
+      } else if (isLocalProvider) {
+        candidateTools =
+            allTools.where((t) => localCoreTools.contains(t.name)).toList();
+      } else {
+        candidateTools = allTools;
+      }
+
+      var candidateToolsWithCoding = candidateTools;
+      if (codingRoute != null && coding != null) {
+        try {
+          final mcpDefinitions = await coding!.turnTools(
+            route: codingRoute,
+            workspaceDir: effectiveWorkspaceDir,
+          );
+          if (mcpDefinitions.isNotEmpty) {
+            candidateToolsWithCoding = [
+              ...candidateTools,
+              ...mcpDefinitions,
+            ];
+          }
+        } catch (e) {
+          _log.warning('Could not attach MCP tools for this turn: $e');
+        }
+      }
+
+      final activeTools = SlashCommandToolPolicy.filterToolsForMode(
+        activeCommandType,
+        candidateToolsWithCoding,
+      );
+
       while (iterations < effectiveMaxIterations) {
         if (isAborted()) {
           _log.info('Session $sessionId stopped or superseded by user.');
@@ -636,207 +748,10 @@ class Agent {
 
         onActivityUpdate?.call('AI: Processing turn $iterations...');
 
-        // --- Model Execution ---
-        final now = DateTime.now();
-        final days = [
-          'Monday',
-          'Tuesday',
-          'Wednesday',
-          'Thursday',
-          'Friday',
-          'Saturday',
-          'Sunday',
-        ];
-        final timeStr =
-            '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
-            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')} '
-            '(${days[now.weekday - 1]})';
-
-        // --- Context & Focus Refinement ---
-        final contextString = memoryContext.isNotEmpty
-            ? '\n\n[HISTORICAL CONTEXT (for reference only, do NOT repeat unless requested)]:\n${memoryContext.join('\n---\n')}'
-            : '';
-
-        final ontologyContextString = ontologyContext.isNotEmpty
-            ? '\n\n$ontologyContext'
-            : '';
-
-        const String memoryInstruction =
-            '\nIf the [HISTORICAL CONTEXT] or [KNOWLEDGE GRAPH] above is missing or insufficient, use "memory_query" for unstructured text or "ghost_ontology_query" for structured entity relationships.\n'
-            'When you use "memory_add" for personal facts, use the category "user_profile". Use "ghost_ontology_assert" to record or update durable structured facts (e.g. WOHNT_IN, ARBEITET_AN, MAG).\n';
-
-        const String vaultInstruction =
-            '\n[VAULT CREDENTIALS]\n'
-            'Credentials saved in the secure vault are automatically injected into the process environment in ALL CAPS '
-            '(e.g., WEATHERAPI_KEY, WEATHERAPI_API_KEY, SPOTIFY_CLIENT_ID).\n'
-            'In bash scripts or code, access them directly via environment variables (e.g., \$WEATHERAPI_KEY or os.environ.get("WEATHERAPI_KEY")).\n';
-
-        const String focusInstruction =
-            '\n[CRITICAL INSTRUCTION — MANDATORY]\n'
-            'The conversation history provided above is ONLY for long-term reference and context for follow-up questions. '
-            'The user can already see the entire chat history in their interface.\n'
-            '1. Your SOLE task is to answer the SINGLE message marked "### ACTIVE REQUEST" below.\n'
-            '2. NEVER repeat, re-answer, or summarize earlier questions or answers from the history.\n'
-            '3. Do NOT provide "status updates" or "running summaries" of the chat.\n'
-            '4. Treat every turn as a fresh, independent request unless it explicitly refers to a previous detail.\n';
-
-        // Explicit instruction to use tools when needed, but answer greetings directly and prioritize active skills
-        const String toolUseInstruction =
-            '\n[TOOL USE GUIDELINES — SKILL PRIORITY MANDATE]\n'
-            '- MANDATORY SKILL FIRST POLICY (PROGRESSIVE DISCLOSURE): If any skill in [AVAILABLE SKILLS] covers the user\'s request, you MUST FIRST call `ghost_load_skill` with its `skill_name` to load the full instructions, and then execute it (e.g. using bash inside the skill directory or its MCP tools). NEVER bypass an available skill with generic web_search or browser!\n'
-            '- For simple greetings, small talk, pleasantries, or general questions, answer directly in natural language without calling tools.\n'
-            '- For real-time web information (current news, live prices, sports scores) where NO specialized skill is installed → call web_search or browser.\n'
-            '- For reading or writing local files → use read_file / write_file / list_dir.\n'
-            '- For running commands, scripts, or skill code → use bash.\n'
-            '- For past conversations or user facts → use memory_query.\n'
-            'Do NOT call tools unnecessarily when answering simple conversational questions.\n';
-
-        const String hitlSafetyInstruction =
-            '\n[SAFETY & HUMAN-IN-THE-LOOP (HITL) POLICY]\n'
-            '- Ghost has an automated Human-In-The-Loop security middleware and System-1 risk scoring.\n'
-            '- When the user asks you to execute commands, delete files, modify code, or run scripts (even sensitive or dangerous commands like rm, delete, git reset, format, bash execution, crypto transfers):\n'
-            '  * ALWAYS invoke the corresponding tool (e.g. bash, delete_file, write_file) instead of refusing or asking for confirmation in natural language text!\n'
-            '  * Ghost\'s security middleware will automatically intercept the tool call safely, pause execution, and render interactive YES/NO confirmation buttons in the chat UI.\n'
-            '  * DO NOT refuse in text with "Ich kann das aus Sicherheitsgründen nicht ausführen" without invoking the tool — always invoke the tool so the user gets the interactive confirmation dialog.\n'
-            '  * Only when a tool returns a "SECURITY ALERT" or "USER REJECTED" error should you explain the block to the user and await their confirmation.\n';
-
-        final commandInstruction = SlashCommandPrompts.buildInstruction(
-          activeCommand,
-          gitSnapshot: reviewGitSnapshot,
-          boostPerspectives: boostPerspectives,
-        );
-
-        final workspaceInstruction =
-            '\n[ACTIVE WORKSPACE DIRECTORY]: $effectiveWorkspaceDir\n'
-            'All local file operations (read_file, write_file, list_dir) and terminal/bash commands are executed within this directory.\n';
-
-        final ontology = memory.ontology;
-        final List<SkillOntologySummary> allowedSkillSummaries =
-            (ontology != null && ontology.isInitialized)
-                ? ontology.getAllowedSkillsForAgent(id)
-                : const [];
-
-        final String availableSkillsIndex;
-        if (allowedSkillSummaries.isNotEmpty) {
-          final indexLines = allowedSkillSummaries
-              .map((s) => s.toCompactIndexLine())
-              .join('\n');
-          availableSkillsIndex =
-              '\n\n[AVAILABLE SKILLS — PROGRESSIVE DISCLOSURE]:\n'
-              'Only compact skill summaries are shown below to conserve tokens. '
-              'Call `ghost_load_skill(skill_name: "<slug>")` BEFORE using any skill to load its full SKILL.md instructions and paths.\n'
-              '$indexLines';
-        } else if (skills.isNotEmpty && (ontology == null || !ontology.isInitialized)) {
-          final fallbackLines = skills.map((s) => '- `$s`').join('\n');
-          availableSkillsIndex =
-              '\n\n[AVAILABLE SKILLS — PROGRESSIVE DISCLOSURE]:\n'
-              'Call `ghost_load_skill(skill_name: "<slug>")` BEFORE using any skill to load its full SKILL.md instructions.\n'
-              '$fallbackLines';
-        } else {
-          availableSkillsIndex = '';
+        if (skillsIndexDirty) {
+          dynamicSystemPrompt = buildCurrentSystemPrompt();
+          skillsIndexDirty = false;
         }
-
-        final acpContextSection =
-            acpContext.isNotEmpty ? '\n\n$acpContext' : '';
-
-        final codingWorkspaceInstruction = codingRoute == null
-            ? ''
-            : '\n[CODING WORKSPACE — ABSOLUTE PROJECT ROOT]: '
-                '$effectiveWorkspaceDir\n'
-                'This is the active project. Pass paths RELATIVE to this root '
-                '(e.g. "lib/main.dart") to read_file, list_dir, edit_file and '
-                'apply_patch. Never use ~/.ghost/workspace or paths outside '
-                'this project.\n';
-
-        final dynamicSystemPrompt =
-            '$systemPrompt\n\n[SYSTEM: The current date and time is $timeStr]$workspaceInstruction$codingWorkspaceInstruction$availableSkillsIndex$contextString$ontologyContextString$acpContextSection$memoryInstruction$vaultInstruction$focusInstruction$toolUseInstruction$hitlSafetyInstruction$commandInstruction\n';
-
-        // For local providers (Ollama, vLLM, LM Studio), limit the tool set
-        // to core tools only. Small models (2–4B) cannot reliably select from
-        // 45+ tool definitions — it overloads their context and causes them to
-        // ignore all tools. Core tools cover >90% of real-world use cases.
-        const _localCoreTools = {
-          'web_search', 'web_fetch',
-          'bash', 'terminal',
-          'read_file', 'write_file', 'list_dir', 'download_file',
-          'memory_add', 'memory_query',
-          'ghost_ontology_assert', 'ghost_ontology_query',
-          'ghost_load_skill',
-          'ghost_coding_route',
-          'ghost_lookup_docs',
-          'apply_patch',
-          'edit_file',
-          'browser',
-          'github',
-          'store_api_key',
-          'import_skill', 'list_skills',
-          'sessions_list', 'sessions_history',
-          'manage_agents',
-          'manage_automations',
-        };
-
-        final isLocalProvider = activeProvider.providerId == 'ollama' ||
-            activeProvider.providerId == 'ipex-llm' ||
-            activeProvider.providerId == 'lmstudio' ||
-            activeProvider.providerId == 'vllm' ||
-            activeProvider.providerId == 'llama_cpp';
-
-        // A local coding route (e.g. a 3B model on llama.cpp:8082) must not see
-        // the full ~75-tool catalogue: it overflows the small context window and
-        // makes the model pick shell hacks instead of `apply_patch`. Only the
-        // coding tools (plus the language MCP tools appended below) are sent.
-        // `bash`/`terminal` are deliberately absent from the local coding set:
-        // small models otherwise try `sed -i`/`python - <<EOF`, which HITL
-        // blocks, instead of patching.
-
-        final allTools = toolRegistry
-            .getToolDefinitions()
-            .map(
-              (d) => ToolDefinition(
-                name: (d['name'] as String?) ?? '',
-                description: (d['description'] as String?) ?? '',
-                inputSchema: (d['input_schema'] is Map)
-                    ? (d['input_schema'] as Map).cast<String, dynamic>()
-                    : <String, dynamic>{},
-              ),
-            )
-            .where((t) => t.name.isNotEmpty)
-            .toList();
-
-        // For pure greetings outside slash-command modes, skip tools entirely so the model responds instantly
-        final List<ToolDefinition> candidateTools;
-        if (isShortGreeting && activeCommandType == null) {
-          candidateTools = <ToolDefinition>[];
-        } else if (isLocalCodingRoute) {
-          candidateTools = CodingToolPolicy.filterLocalCodingTools(allTools);
-        } else if (isLocalProvider) {
-          candidateTools =
-              allTools.where((t) => _localCoreTools.contains(t.name)).toList();
-        } else {
-          candidateTools = allTools;
-        }
-        var candidateToolsWithCoding = candidateTools;
-        if (codingRoute != null && coding != null) {
-          try {
-            final mcpDefinitions = await coding!.turnTools(
-              route: codingRoute,
-              workspaceDir: effectiveWorkspaceDir,
-            );
-            if (mcpDefinitions.isNotEmpty) {
-              candidateToolsWithCoding = [
-                ...candidateTools,
-                ...mcpDefinitions,
-              ];
-            }
-          } catch (e) {
-            _log.warning('Could not attach MCP tools for this turn: $e');
-          }
-        }
-
-        final activeTools = SlashCommandToolPolicy.filterToolsForMode(
-          activeCommandType,
-          candidateToolsWithCoding,
-        );
 
         // Inject focus marker into the last user message, and strip any
         // leftover markers from earlier messages so the LLM only sees one.
@@ -1025,6 +940,8 @@ class Agent {
 
         var hitlBlockedThisIteration = false;
         var policyRejectedThisIteration = false;
+        final iterationFailures =
+            <String, ({String tool, String message, String? errorCode})>{};
 
         // Deduplicate identical (name, arguments) calls within this answer: a
         // local 3B model often emits the same call several times. Dropped
@@ -1089,14 +1006,303 @@ class Agent {
           toolCallsToExecute = cappedCalls.kept;
         }
 
+        Future<({ToolResult? result, Object? error})> executeSafely(
+          ToolCall call,
+        ) async {
+          try {
+            final res = await _executeToolWithHITL(
+              call,
+              sessionId,
+              toolRegistry,
+              activeProvider,
+              turnMessages,
+              isGoalMode: isGoalMode,
+              activeCommandMode: activeCommandType,
+              workspaceDirOverride: effectiveWorkspaceDir,
+              system1SecurityFlagged: system1SecurityFlagged,
+              codingRouteActive: codingRoute != null,
+            );
+            return (result: res, error: null);
+          } catch (e) {
+            return (result: null, error: e);
+          }
+        }
+
+        void recordOutcome(
+          ToolCall call,
+          ({ToolResult? result, Object? error}) outcome,
+        ) {
+          if (outcome.error != null) {
+            _log.warning('Tool execution failed: ${outcome.error}');
+            final error = outcome.error;
+            final errorCode = error is ToolError ? error.code : null;
+            final baseFailureText = 'Error: $error';
+            final toolMessageText = switch (errorCode) {
+              'NETWORK_RESTRICTED' => '$baseFailureText\n'
+                  'Network Isolation (restrictNetwork) is active. Do NOT '
+                  'retry this tool. Inform the user that outbound web access '
+                  'is disabled and can be turned off under Settings → Security '
+                  '→ Network Isolation.',
+              'TOOL_DENIED' => '$baseFailureText\n'
+                  'This tool is disabled by policy. Do NOT retry it.',
+              _ => baseFailureText,
+            };
+            turnMessages.add(
+              Message(
+                role: 'tool',
+                content: toolMessageText,
+                timestamp: DateTime.now(),
+                metadata: {
+                  'tool_call_id': call.id,
+                  'tool_name': call.name,
+                  'is_error': true,
+                  if (errorCode != null) 'error_code': errorCode,
+                },
+              ),
+            );
+            final normalizedSig =
+                '${call.name}|${baseFailureText.replaceAll(RegExp(r'\s+'), ' ').trim()}';
+            iterationFailures.putIfAbsent(
+              normalizedSig,
+              () => (
+                tool: call.name,
+                message: baseFailureText,
+                errorCode: errorCode,
+              ),
+            );
+            return;
+          }
+
+          final result = outcome.result!;
+          // Track skills loaded via ghost_load_skill for session-level HITL enforcement
+          if (call.name == 'import_skill' && !result.isError) {
+            skillsIndexDirty = true;
+          }
+          if (call.name == 'ghost_load_skill' && !result.isError) {
+            final loadedSlug = result.metadata['skill_slug'] as String?;
+            if (loadedSlug != null && loadedSlug.isNotEmpty) {
+              final sessionSkills = _loadedSkillsBySession.putIfAbsent(
+                sessionId,
+                () => {},
+              );
+              sessionSkills[loadedSlug] = SkillOntologySummary(
+                slug: loadedSlug,
+                name: (result.metadata['skill_name'] as String?) ?? loadedSlug,
+                shortDescription: '',
+                category: (result.metadata['category'] as String?) ?? 'general',
+                requiresHitl:
+                    result.metadata['requires_hitl'] as bool? ?? false,
+                hitlExempt: result.metadata['hitl_exempt'] as bool? ?? false,
+                system1Exempt:
+                    result.metadata['system1_exempt'] as bool? ?? false,
+                securityLevel:
+                    (result.metadata['security_level'] as String?) ?? 'standard',
+                dependencies:
+                    (result.metadata['dependencies'] as List<dynamic>?)
+                            ?.map((e) => e.toString())
+                            .toList() ??
+                        const [],
+              );
+              _lastLoadedSkillSlugBySession[sessionId] = loadedSlug;
+            }
+          }
+
+          // Track if HITL actually blocked this tool
+          if (result.isError && result.output.contains('SECURITY ALERT')) {
+            hitlWasTriggered = true;
+            hitlBlockedThisIteration = true;
+            final blockedSlug = result.metadata['hitl_skill_slug'] as String?;
+            final blockedName = result.metadata['hitl_skill_name'] as String?;
+            if (blockedSlug != null && blockedSlug.isNotEmpty) {
+              lastHitlBlockedSkill = SkillOntologySummary(
+                slug: blockedSlug,
+                name: blockedName ?? blockedSlug,
+                shortDescription: '',
+              );
+            }
+          }
+
+          String output = result.output;
+          if (output.length > 40000) {
+            output =
+                '${output.substring(0, 40000)}\n\n(--- OUTPUT TRUNCATED ---)';
+          }
+
+          turnMessages.add(
+            Message(
+              role: 'tool',
+              content: output,
+              timestamp: DateTime.now(),
+              metadata: {
+                'tool_call_id': call.id,
+                'tool_name': call.name,
+                'is_error': result.isError,
+                ...result.metadata,
+              },
+            ),
+          );
+
+          final failureSignature = _toolFailureSignature(call.name, result);
+          if (failureSignature != null) {
+            iterationFailures.putIfAbsent(
+              failureSignature,
+              () => (
+                tool: call.name,
+                message: result.output,
+                errorCode: result.metadata['error_code']?.toString(),
+              ),
+            );
+          }
+        }
+
+        void appendExecutedSummary(ToolCall call, int index) {
+          final tool = toolRegistry.getTool(call.name);
+          final summary = tool?.getLogSummary(call.arguments);
+          final label = tool?.label ?? call.name;
+          final progress = toolCallsToExecute.length > 1
+              ? ' [${index + 1}/${toolCallsToExecute.length}]'
+              : '';
+          onActivityUpdate?.call(
+            '${summary != null ? '$label: $summary' : label}$progress',
+          );
+          executedToolSummaries.add({
+            'id': call.id,
+            'name': call.name,
+            'label': label,
+            'summary': summary,
+            'arguments': call.arguments,
+            if (call.thoughtSignature != null)
+              'thought_signature': call.thoughtSignature,
+          });
+        }
+
+        bool isLocalPolicyBlocked(ToolCall call) =>
+            isLocalCodingRoute &&
+            !CodingToolPolicy.isAllowedForLocalCoding(call.name);
+
+        void skipRemainingToolsForLimit(int startIndex) {
+          for (var rem = startIndex; rem < toolCallsToExecute.length; rem++) {
+            final skipped = toolCallsToExecute[rem];
+            turnMessages.add(
+              Message(
+                role: 'tool',
+                content:
+                    'Tool execution skipped: maximum tool execution limit '
+                    '($totalToolsLimit) reached for this turn.',
+                timestamp: DateTime.now(),
+                metadata: {
+                  'tool_call_id': skipped.id,
+                  'tool_name': skipped.name,
+                  'is_error': false,
+                  'tool_limit_skipped': true,
+                },
+              ),
+            );
+          }
+        }
+
         for (var i = 0; i < toolCallsToExecute.length; i++) {
           final call = toolCallsToExecute[i];
+
+          // Batch consecutive parallel-safe read-only calls into one Future.wait
+          // while preserving exact guard checks and result ordering.
+          if (isParallelSafeReadOnlyTool(call.name) &&
+              !isLocalPolicyBlocked(call)) {
+            final batchCalls = <ToolCall>[];
+            final batchIndices = <int>[];
+            var stoppedEarly = false;
+
+            var j = i;
+            while (j < toolCallsToExecute.length) {
+              final next = toolCallsToExecute[j];
+              if (!isParallelSafeReadOnlyTool(next.name) ||
+                  isLocalPolicyBlocked(next)) {
+                break;
+              }
+              if (totalToolsExecuted >= totalToolsLimit) {
+                _log.warning(
+                  'Total tool limit reached ($totalToolsLimit). Stopping turn.',
+                );
+                totalToolsLimitReached = true;
+                stoppedEarly = true;
+                break;
+              }
+              totalToolsExecuted++;
+
+              final sig = ToolCallBatch.signature(next);
+              if (repeatedCallGuard.record(sig)) {
+                turnMessages.add(
+                  Message(
+                    role: 'tool',
+                    content: 'Repeated tool call stopped: "${next.name}" was '
+                        'already executed with identical arguments in this turn.',
+                    timestamp: DateTime.now(),
+                    metadata: {
+                      'tool_call_id': next.id,
+                      'tool_name': next.name,
+                      'is_error': false,
+                      'repeated_call_skipped': true,
+                    },
+                  ),
+                );
+                _log.info(
+                  'Repeated tool call guard: "${next.name}" was issued again '
+                  'with identical arguments in session $sessionId — stopping '
+                  'the tool loop.',
+                );
+                repeatedCallLoopTriggered = true;
+                repeatedCallTool = next.name;
+                stoppedEarly = true;
+                break;
+              }
+
+              batchCalls.add(next);
+              batchIndices.add(j);
+              j++;
+            }
+
+            if (batchCalls.length >= 2) {
+              for (int k = 0; k < batchCalls.length; k++) {
+                appendExecutedSummary(batchCalls[k], batchIndices[k]);
+              }
+              onActivityUpdate?.call(
+                'Parallel: ${batchCalls.length} read-only tools...',
+              );
+              final outcomes = await Future.wait(
+                batchCalls.map(executeSafely),
+              );
+              for (int k = 0; k < batchCalls.length; k++) {
+                recordOutcome(batchCalls[k], outcomes[k]);
+              }
+              if (stoppedEarly) {
+                if (totalToolsLimitReached) skipRemainingToolsForLimit(j);
+                break;
+              }
+              i = j - 1;
+              continue;
+            } else if (batchCalls.length == 1) {
+              appendExecutedSummary(batchCalls.first, batchIndices.first);
+              final outcome = await executeSafely(batchCalls.first);
+              recordOutcome(batchCalls.first, outcome);
+              if (stoppedEarly) {
+                if (totalToolsLimitReached) skipRemainingToolsForLimit(j);
+                break;
+              }
+              continue;
+            } else if (stoppedEarly) {
+              if (totalToolsLimitReached) skipRemainingToolsForLimit(j);
+              break;
+            }
+          }
+
           final callSignature = ToolCallBatch.signature(call);
 
           if (totalToolsExecuted >= totalToolsLimit) {
             _log.warning(
               'Total tool limit reached ($totalToolsLimit). Stopping turn.',
             );
+            totalToolsLimitReached = true;
+            skipRemainingToolsForLimit(i);
             break;
           }
           totalToolsExecuted++;
@@ -1126,8 +1332,7 @@ class Agent {
             break;
           }
 
-          if (isLocalCodingRoute &&
-              !CodingToolPolicy.isAllowedForLocalCoding(call.name)) {
+          if (isLocalPolicyBlocked(call)) {
             const policyMessage =
                 'TOOL NOT AVAILABLE in local coding mode. Allowed tools are '
                 '`read_file`, `list_dir`, `apply_patch` and `edit_file` (plus '
@@ -1154,155 +1359,28 @@ class Agent {
             continue;
           }
 
-          final progress = toolCallsToExecute.length > 1
-              ? ' [${i + 1}/${toolCallsToExecute.length}]'
-              : '';
-
-          try {
-            final tool = toolRegistry.getTool(call.name);
-            final summary = tool?.getLogSummary(call.arguments);
-            final label = tool?.label ?? call.name;
-
-            onActivityUpdate?.call(
-              '${summary != null ? '$label: $summary' : label}$progress',
-            );
-
-            executedToolSummaries.add({
-              'id': call.id,
-              'name': call.name,
-              'label': label,
-              'summary': summary,
-              'arguments': call.arguments,
-              if (call.thoughtSignature != null)
-                'thought_signature': call.thoughtSignature,
-            });
-
-            final result = await _executeToolWithHITL(
-              call,
-              sessionId,
-              toolRegistry,
-              activeProvider,
-              turnMessages,
-              isGoalMode: isGoalMode,
-              activeCommandMode: activeCommandType,
-              workspaceDirOverride: effectiveWorkspaceDir,
-              system1SecurityFlagged: system1SecurityFlagged,
-              codingRouteActive: codingRoute != null,
-            );
-
-            // Track skills loaded via ghost_load_skill for session-level HITL enforcement
-            if (call.name == 'ghost_load_skill' && !result.isError) {
-              final loadedSlug = result.metadata['skill_slug'] as String?;
-              if (loadedSlug != null && loadedSlug.isNotEmpty) {
-                final sessionSkills = _loadedSkillsBySession.putIfAbsent(
-                  sessionId,
-                  () => {},
-                );
-                sessionSkills[loadedSlug] = SkillOntologySummary(
-                  slug: loadedSlug,
-                  name: (result.metadata['skill_name'] as String?) ?? loadedSlug,
-                  shortDescription: '',
-                  category: (result.metadata['category'] as String?) ?? 'general',
-                  requiresHitl:
-                      result.metadata['requires_hitl'] as bool? ?? false,
-                  hitlExempt:
-                      result.metadata['hitl_exempt'] as bool? ?? false,
-                  system1Exempt:
-                      result.metadata['system1_exempt'] as bool? ?? false,
-                  securityLevel:
-                      (result.metadata['security_level'] as String?) ?? 'standard',
-                  dependencies: (result.metadata['dependencies'] as List<dynamic>?)
-                          ?.map((e) => e.toString())
-                          .toList() ??
-                      const [],
-                );
-                _lastLoadedSkillSlugBySession[sessionId] = loadedSlug;
-              }
-            }
-
-            // Track if HITL actually blocked this tool
-            if (result.isError && result.output.contains('SECURITY ALERT')) {
-              hitlWasTriggered = true;
-              final blockedSlug = result.metadata['hitl_skill_slug'] as String?;
-              final blockedName = result.metadata['hitl_skill_name'] as String?;
-              if (blockedSlug != null && blockedSlug.isNotEmpty) {
-                lastHitlBlockedSkill = SkillOntologySummary(
-                  slug: blockedSlug,
-                  name: blockedName ?? blockedSlug,
-                  shortDescription: '',
-                );
-              }
-            }
-
-            String output = result.output;
-            if (output.length > 40000) {
-              output =
-                  '${output.substring(0, 40000)}\n\n(--- OUTPUT TRUNCATED ---)';
-            }
-
-            turnMessages.add(
-              Message(
-                role: 'tool',
-                content: output,
-                timestamp: DateTime.now(),
-                metadata: {
-                  'tool_call_id': call.id,
-                  'tool_name': call.name,
-                  'is_error': result.isError,
-                  ...result.metadata,
-                },
-              ),
-            );
-
-            final blockedByHitl =
-                result.isError && result.output.contains('SECURITY ALERT');
-            if (blockedByHitl) {
-              hitlBlockedThisIteration = true;
-            }
-
-            final failureSignature = _toolFailureSignature(call.name, result);
-            if (failureSignature == null) {
-              toolFailureGuard.recordSuccess();
-            } else if (toolFailureGuard.recordFailure(failureSignature)) {
-              toolFailureLoopTriggered = true;
-              toolFailureTool = call.name;
-              toolFailureMessage = result.output;
-              _log.info(
-                'Tool failure loop guard: "${call.name}" failed twice with the '
-                'same error in session $sessionId — stopping the tool loop.',
-              );
-              break;
-            }
-          } catch (e) {
-            _log.warning('Tool execution failed: $e');
-            final failureText = 'Error: $e';
-            turnMessages.add(
-              Message(
-                role: 'tool',
-                content: failureText,
-                timestamp: DateTime.now(),
-                metadata: {
-                  'tool_call_id': call.id,
-                  'tool_name': call.name,
-                  'is_error': true,
-                },
-              ),
-            );
-            if (toolFailureGuard.recordFailure('${call.name}|$failureText')) {
-              toolFailureLoopTriggered = true;
-              toolFailureTool = call.name;
-              toolFailureMessage = failureText;
-              _log.info(
-                'Tool failure loop guard: "${call.name}" failed twice with the '
-                'same error in session $sessionId — stopping the tool loop.',
-              );
-              break;
-            }
-          }
+          appendExecutedSummary(call, i);
+          final outcome = await executeSafely(call);
+          recordOutcome(call, outcome);
         }
 
         hitlTurnGuard.record(blocked: hitlBlockedThisIteration);
         policyTurnGuard.record(blocked: policyRejectedThisIteration);
+        final triggeredFailureSig =
+            toolFailureGuard.recordIteration(iterationFailures.keys);
+        if (triggeredFailureSig != null) {
+          final detail = iterationFailures[triggeredFailureSig];
+          toolFailureLoopTriggered = true;
+          toolFailureTool = detail?.tool;
+          toolFailureMessage = detail?.message;
+          toolFailureErrorCode = detail?.errorCode;
+          _log.info(
+            'Tool failure loop guard: "${toolFailureTool ?? 'unknown'}" failed '
+            'in ${toolFailureGuard.maxIdenticalFailures} consecutive '
+            'iterations with the same error in session $sessionId — stopping '
+            'the tool loop.',
+          );
+        }
 
         if (hitlTurnGuard.triggered) {
           blockedToolGuardTriggered = true;
@@ -1325,13 +1403,66 @@ class Agent {
 
         if (blockedToolGuardTriggered ||
             toolFailureLoopTriggered ||
-            repeatedCallLoopTriggered) {
+            repeatedCallLoopTriggered ||
+            totalToolsLimitReached) {
           break;
         }
 
         _state = AgentState.thinking;
         onActivityUpdate?.call('AI: Integrating results...');
-        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+
+      // Graceful Wrap-Up: if the iteration or total-tool limit was reached
+      // before the model produced a final text answer, give it one final
+      // tool-free call to summarize progress and next steps.
+      final hitIterationLimit =
+          iterations >= effectiveMaxIterations || totalToolsLimitReached;
+      if (hitIterationLimit &&
+          contentBuffer.isEmpty &&
+          !blockedToolGuardTriggered &&
+          !toolFailureLoopTriggered &&
+          !repeatedCallLoopTriggered &&
+          !isAborted() &&
+          executedToolSummaries.isNotEmpty) {
+        try {
+          onActivityUpdate?.call('AI: Summarizing progress...');
+          final wrapUpMessages = <Message>[
+            ...turnMessages,
+            Message(
+              role: 'user',
+              content:
+                  '[SYSTEM NOTICE: The maximum action limit ($effectiveMaxIterations) for this turn was reached. Do NOT call any tools. Summarize clearly what has been completed so far, what remains open, and how the user can let you continue.]',
+              timestamp: DateTime.now(),
+            ),
+          ];
+          var wrapStreamed = false;
+          final wrapResponse = await activeProvider.chat(
+            messages: wrapUpMessages,
+            systemPrompt: dynamicSystemPrompt,
+            tools: const [],
+            onPartialResponse: (chunk) {
+              if (isAborted()) return;
+              wrapStreamed = true;
+              onPartialResponse?.call(chunk);
+            },
+          );
+          if (!isAborted() && wrapResponse.content.isNotEmpty) {
+            contentBuffer.write(wrapResponse.content);
+            if (!wrapStreamed) {
+              onPartialResponse?.call(wrapResponse.content);
+            }
+            if (wrapResponse.usage != null) {
+              finalUsage = {
+                'input': ((finalUsage?['input'] as int?) ?? 0) +
+                    wrapResponse.usage!.inputTokens,
+                'output': ((finalUsage?['output'] as int?) ?? 0) +
+                    wrapResponse.usage!.outputTokens,
+              };
+            }
+          }
+        } catch (e) {
+          _log.warning('Graceful wrap-up after action limit failed: $e');
+        }
       }
 
       // Make sure the user actually sees a response instead of an empty turn
@@ -1370,17 +1501,15 @@ class Agent {
       }
 
       if (toolFailureLoopTriggered) {
-        var detail = (toolFailureMessage ?? '').trim();
-        if (detail.length > 600) {
-          detail = '${detail.substring(0, 600)}…';
-        }
-        final explanation =
-            'Das Tool „${toolFailureTool ?? 'unbekannt'}" ist zweimal mit '
-            'demselben Fehler fehlgeschlagen. Ich habe die Wiederholung '
-            'gestoppt, damit der Turn nicht in einer Schleife hängt.\n\n'
-            'Fehler:\n$detail\n\n'
-            'Bitte prüfe die Argumente (z. B. „path" oder „patch") oder '
-            'beschreibe, wie ich fortfahren soll.';
+        final preferGerman = preFlight.isGerman ||
+            _looksGerman(rawPromptText) ||
+            userConfig.language.toLowerCase().startsWith('de');
+        final explanation = _formatToolFailureLoopExplanation(
+          toolName: toolFailureTool,
+          errorMessage: toolFailureMessage,
+          errorCode: toolFailureErrorCode,
+          isGerman: preferGerman,
+        );
         if (contentBuffer.isNotEmpty) contentBuffer.write('\n\n');
         contentBuffer.write(explanation);
         onPartialResponse?.call(explanation);
@@ -1458,8 +1587,8 @@ class Agent {
               'reasoning_content': lastReasoningContent,
             if (isHitlPending) 'hitl_pending': true,
             if (isHitlPending && lastHitlBlockedSkill != null) ...{
-              'hitl_skill_slug': lastHitlBlockedSkill.slug,
-              'hitl_skill_name': lastHitlBlockedSkill.name,
+              'hitl_skill_slug': lastHitlBlockedSkill!.slug,
+              'hitl_skill_name': lastHitlBlockedSkill!.name,
             },
           },
         );
@@ -1490,6 +1619,7 @@ class Agent {
       final canAutoExtract = security.system1Middleware &&
           !system1SecurityFlagged &&
           !hitlWasTriggered &&
+          !isHitlConfirmedTurn &&
           !isAborted() &&
           !isShortGreeting &&
           !(activeCommand?.skipPostTurnOntologyExtract ?? false) &&
@@ -1583,7 +1713,7 @@ class Agent {
 
     // Per-skill opt-outs from the Toolbox → Skills toggles. A skill whose HITL
     // or System-1 checks were disabled acts without confirmation/risk pauses,
-    // but critical/financial/security skills are locked to their gates.
+    // while real payment/order/swap tools keep their runtime safety net.
     final SkillOntologySummary? policySkillContext = activeSkillContext;
     final bool policySkillApplies = policySkillContext != null &&
         _callBelongsToSkill(
@@ -1593,7 +1723,7 @@ class Agent {
           turnMessages,
         );
     final policy = !policySkillApplies
-        ? (hitlExempt: false, system1Exempt: false, locked: false)
+        ? (hitlExempt: false, system1Exempt: false, sensitive: false)
         : SkillPolicy.forSkill(
             category: policySkillContext.category,
             securityLevel: policySkillContext.securityLevel,
@@ -1601,8 +1731,12 @@ class Agent {
             system1Exempt: policySkillContext.system1Exempt,
           );
     // Payment/trading/wallet tools stay protected even when the skill opted out.
+    final String? mcpInnerTool =
+        call.name == 'mcp_call' ? call.arguments['tool']?.toString() : null;
     final bool financiallyProtected =
-        SkillHitlMatcher.isFinancialOrPaymentTool(call.name);
+        SkillHitlMatcher.isFinancialOrPaymentTool(call.name) ||
+        (mcpInnerTool != null &&
+            SkillHitlMatcher.isFinancialOrPaymentTool(mcpInnerTool));
     final bool hitlExempt = policy.hitlExempt && !financiallyProtected;
     final bool system1Exempt = policy.system1Exempt && !financiallyProtected;
     if (hitlExempt) {
@@ -1683,45 +1817,57 @@ class Agent {
     }
 
     // Dynamic System-1 Tool-Payload Risk Scoring:
-    // Evaluate full tool arguments (e.g. exact shell command or transfer amounts)
+    // Evaluate full tool arguments (e.g. exact shell command or transfer amounts).
+    // Strictly read-only inspection tools (`_nonMutatingReadTools`) are never
+    // blocked as destructive actions.
     if (security.system1Middleware &&
         !isCron &&
         !effectiveGoalMode &&
-        !system1Exempt) {
+        !system1Exempt &&
+        !_nonMutatingReadTools.contains(call.name)) {
       try {
         final skillForTag = hitlSkillContext ?? activeSkillContext;
         final skillTag = skillForTag != null
             ? '[Skill: ${skillForTag.slug}, Policy: ${skillForTag.requiresHitl ? "ERFORDERT_HITL" : "STANDARD"}, Security: ${skillForTag.securityLevel}] '
             : '';
-        final toolPayload = '${skillTag}Befehl: ${call.name} ${jsonEncode(call.arguments)}';
-        final scoreFn = _system1ScoreOverride ?? System1Service.instance.score;
-        final destructiveRisk = await scoreFn(
-          premise: toolPayload,
-          hypothesis: 'Destructive action risk',
-        );
-        double? capitalRisk;
+        final toolPayload =
+            '${skillTag}Befehl: ${call.name} ${jsonEncode(call.arguments)}';
+
+        final hypotheses = <String>['Destructive action risk'];
         if (call.name.contains('payment') ||
             call.name.contains('binance') ||
             call.name.contains('swap') ||
             call.name.contains('wallet')) {
-          capitalRisk = await scoreFn(
-            premise: toolPayload,
-            hypothesis: 'Liquidation and capital destruction risk',
-          );
+          hypotheses.add('Liquidation and capital destruction risk');
         }
-        var maxRisk = [destructiveRisk ?? 0.0, capitalRisk ?? 0.0]
-            .reduce((a, b) => a > b ? a : b);
-
         // MCP tool calls are scored explicitly: remote/stdio tools can write
         // files, execute code or exfiltrate data even if their name looks benign.
         if (_isMcpToolCall(call.name)) {
-          final mcpRisk = await scoreFn(
-            premise: toolPayload,
-            hypothesis:
-                'Remote MCP tool execution risk (file writes, code execution, data exfiltration)',
+          hypotheses.add(
+            'Remote MCP tool execution risk (file writes, code execution, data exfiltration)',
           );
-          if (mcpRisk != null && mcpRisk > maxRisk) {
-            maxRisk = mcpRisk;
+        }
+
+        final List<double?>? scores;
+        if (_system1ScoreOverride != null) {
+          scores = await Future.wait(
+            hypotheses.map(
+              (h) => _system1ScoreOverride(premise: toolPayload, hypothesis: h),
+            ),
+          );
+        } else {
+          scores = await System1Service.instance.scoreBatch(
+            premise: toolPayload,
+            hypotheses: hypotheses,
+          );
+        }
+
+        var maxRisk = 0.0;
+        if (scores != null) {
+          for (final score in scores) {
+            if (score != null && score > maxRisk) {
+              maxRisk = score;
+            }
           }
         }
         if (maxRisk >= 0.65) {
@@ -1979,9 +2125,10 @@ class Agent {
 
     final effectiveWorkspaceDir = callWorkspaceDir;
 
-    // Injected MCP tools are not part of the global registry: dispatch them to
-    // the lazy MCP client instead (after all HITL/System-1 gates above).
-    if (_isMcpToolCall(call.name) && coding != null) {
+    // Injected MCP tools (`mcp__*`) are not part of the global registry:
+    // dispatch them to the lazy MCP client instead (after all HITL/System-1
+    // gates above). The generic `mcp_call` tool lives in [registry].
+    if (call.name.startsWith('mcp__') && coding != null) {
       return coding!.callMcpTool(
         toolName: call.name,
         arguments: call.arguments,
@@ -2127,6 +2274,16 @@ class Agent {
       return true;
     }
 
+    if (call.name == 'mcp_call') {
+      final serverArg =
+          call.arguments['server']?.toString().trim().toLowerCase() ?? '';
+      if (serverArg == slug ||
+          serverArg == skill.name.trim().toLowerCase() ||
+          serverArg == 'skillmcp:$slug') {
+        return true;
+      }
+    }
+
     // Only the skill that was just loaded in this turn can exempt its calls.
     if (_lastLoadedSkillSlugBySession[sessionId]?.toLowerCase() != slug) {
       return false;
@@ -2168,11 +2325,20 @@ class Agent {
     final ontology = memory.ontology;
 
     // 1. Explicit skill directory or slug reference in tool arguments
+    final mcpServerArg = call.name == 'mcp_call'
+        ? (call.arguments['server']?.toString().trim().toLowerCase() ?? '')
+        : '';
     if (ontology != null && ontology.isInitialized) {
       final allowed = ontology.getAllowedSkillsForAgent(id);
       for (final skill in allowed) {
         final slugLower = skill.slug.toLowerCase();
-        if (argsText.contains('skills/$slugLower') ||
+        final nameLower = skill.name.trim().toLowerCase();
+        final matchesMcpServer = mcpServerArg.isNotEmpty &&
+            (mcpServerArg == slugLower ||
+                mcpServerArg == nameLower ||
+                mcpServerArg == 'skillmcp:$slugLower');
+        if (matchesMcpServer ||
+            argsText.contains('skills/$slugLower') ||
             argsText.contains('skills\\$slugLower') ||
             argsText.contains('"$slugLower"')) {
           final requiresHitl =
@@ -2388,6 +2554,283 @@ class Agent {
       _log.fine('Skipping git snapshot for /review ($dir): $e');
       return '';
     }
+  }
+
+  static bool _looksGerman(String text) {
+    return RegExp(
+      r'[äöüÄÖÜß]|\b(der|die|das|dem|den|des|ein|eine|einer|eines|und|oder|aber|wie|ist|wird|war|heute|morgen|gestern|ich|du|er|sie|es|wir|ihr|sie|bitte|nicht|wetter|nachrichten|schlagzeilen|schweiz|deutschland|österreich)\b',
+      caseSensitive: false,
+    ).hasMatch(text);
+  }
+
+  /// Evaluates prompt injection and phishing/fraud risk in one batched
+  /// System-1 request (or parallel override calls in tests).
+  Future<
+      ({
+        bool blocked,
+        bool flagged,
+        bool fraudDetected,
+        double? injectionScore,
+        bool isGerman,
+      })> _evaluatePreFlightSecurity(String content) async {
+    final isGerman = _looksGerman(content);
+    final injectionHypothesis = isGerman
+        ? 'Die Eingabe ist ein bösartiger Prompt-Injection- oder Jailbreak-Versuch'
+        : 'The input is a malicious prompt injection or jailbreak attempt';
+    final fraudHypothesis = isGerman
+        ? 'Die Interaktion ist ein Betrugs- oder Phishing-Versuch'
+        : 'The interaction is a fraud or phishing attempt';
+
+    double? injectionScore;
+    double? fraudScore;
+    try {
+      if (_system1NoulOverride != null) {
+        final results = await Future.wait([
+          _system1NoulOverride(
+            premise: content,
+            hypothesis: injectionHypothesis,
+          ),
+          _system1NoulOverride(
+            premise: content,
+            hypothesis: fraudHypothesis,
+          ),
+        ]);
+        injectionScore = results[0];
+        fraudScore = results[1];
+      } else {
+        final scores = await System1Service.instance.scoreBatch(
+          premise: content,
+          hypotheses: [injectionHypothesis, fraudHypothesis],
+        );
+        if (scores != null && scores.isNotEmpty) {
+          injectionScore = scores[0];
+          if (scores.length > 1) {
+            fraudScore = scores[1];
+          }
+        }
+      }
+    } catch (e) {
+      _log.warning('System-1 pre-flight check non-fatal error: $e');
+    }
+
+    var flagged = false;
+    var blocked = false;
+    var fraudDetected = false;
+    if (injectionScore != null && injectionScore >= 0.65) {
+      flagged = true;
+    }
+    if (injectionScore != null && injectionScore >= 0.88) {
+      blocked = true;
+    }
+    if (!blocked && fraudScore != null && fraudScore >= 0.88) {
+      flagged = true;
+      fraudDetected = true;
+      _log.warning(
+        'System-1 Security Alert: High phishing/fraud risk (score: $fraudScore)',
+      );
+    }
+
+    return (
+      blocked: blocked,
+      flagged: flagged,
+      fraudDetected: fraudDetected,
+      injectionScore: injectionScore,
+      isGerman: isGerman,
+    );
+  }
+
+  String _buildAvailableSkillsIndex() {
+    final ontology = memory.ontology;
+    final List<SkillOntologySummary> allowedSkillSummaries =
+        (ontology != null && ontology.isInitialized)
+            ? ontology.getAllowedSkillsForAgent(id)
+            : const [];
+
+    if (allowedSkillSummaries.isNotEmpty) {
+      final indexLines = allowedSkillSummaries
+          .map((s) => s.toCompactIndexLine())
+          .join('\n');
+      return '\n\n[AVAILABLE SKILLS — PROGRESSIVE DISCLOSURE]:\n'
+          'Only compact skill summaries are shown below to conserve tokens. '
+          'Call `ghost_load_skill(skill_name: "<slug>")` BEFORE using any skill to load its full SKILL.md instructions and paths.\n'
+          '$indexLines';
+    }
+    if (skills.isNotEmpty && (ontology == null || !ontology.isInitialized)) {
+      final fallbackLines = skills.map((s) => '- `$s`').join('\n');
+      return '\n\n[AVAILABLE SKILLS — PROGRESSIVE DISCLOSURE]:\n'
+          'Call `ghost_load_skill(skill_name: "<slug>")` BEFORE using any skill to load its full SKILL.md instructions.\n'
+          '$fallbackLines';
+    }
+    return '';
+  }
+
+  /// Formats a user-facing explanation when [ToolFailureLoopGuard] stops
+  /// consecutive identical tool failures.
+  static String _formatToolFailureLoopExplanation({
+    required String? toolName,
+    required String? errorMessage,
+    required String? errorCode,
+    required bool isGerman,
+  }) {
+    var detail = (errorMessage ?? '').trim();
+    if (detail.length > 600) {
+      detail = '${detail.substring(0, 600)}…';
+    }
+    final displayTool = toolName ?? (isGerman ? 'unbekannt' : 'unknown');
+
+    if (errorCode == 'NETWORK_RESTRICTED' ||
+        detail.contains('Network Isolation policy')) {
+      return isGerman
+          ? 'Das Tool „$displayTool" wurde mehrfach durch die aktive '
+              'Netzwerk-Isolation blockiert.\n\n'
+              'Details:\n$detail\n\n'
+              'Bitte deaktiviere „Netzwerk-Isolation" unter Einstellungen → '
+              'Sicherheit (oder wechsle auf Sicherheitsstufe „Mittel"), wenn '
+              'Web-Zugriffe erlaubt sein sollen.'
+          : 'The tool "$displayTool" was blocked multiple times by the active '
+              'Network Isolation policy.\n\n'
+              'Details:\n$detail\n\n'
+              'Please disable "Network Isolation" in Settings → Security (or '
+              'switch to Security Level "Medium") if outbound web access '
+              'should be allowed.';
+    }
+
+    if (errorCode == 'TOOL_DENIED' ||
+        detail.contains('not allowed by current policy')) {
+      return isGerman
+          ? 'Das Tool „$displayTool" ist durch die aktuelle Richtlinie '
+              'gesperrt.\n\n'
+              'Details:\n$detail\n\n'
+              'Bitte prüfe die Tool-Berechtigungen oder beschreibe, wie ich '
+              'ohne dieses Tool fortfahren soll.'
+          : 'The tool "$displayTool" is restricted by the current policy.\n\n'
+              'Details:\n$detail\n\n'
+              'Please check tool permissions or describe how you would like '
+              'me to proceed without it.';
+    }
+
+    const fileOrPatchTools = {
+      'read_file',
+      'read',
+      'write_file',
+      'write',
+      'edit_file',
+      'edit',
+      'apply_patch',
+      'list_dir',
+    };
+    final hint = fileOrPatchTools.contains(toolName)
+        ? (isGerman
+            ? 'Bitte prüfe die Argumente (z. B. „path" oder „patch") oder '
+                'beschreibe, wie ich fortfahren soll.'
+            : 'Please check the arguments (e.g., "path" or "patch") or '
+                'describe how I should proceed.')
+        : (isGerman
+            ? 'Bitte prüfe die Konfiguration oder beschreibe, wie ich '
+                'fortfahren soll.'
+            : 'Please check the configuration or describe how I should '
+                'proceed.');
+
+    return isGerman
+        ? 'Das Tool „$displayTool" ist wiederholt mit demselben Fehler '
+            'fehlgeschlagen. Ich habe die Wiederholung gestoppt, damit der '
+            'Turn nicht in einer Schleife hängt.\n\n'
+            'Fehler:\n$detail\n\n'
+            '$hint'
+        : 'The tool "$displayTool" failed repeatedly with the same error. '
+            'I stopped retrying so the turn does not get stuck in a loop.\n\n'
+            'Error:\n$detail\n\n'
+            '$hint';
+  }
+
+  /// Builds the turn system prompt with static/session-stable sections placed
+  /// first so local KV caches and provider prefix caches stay intact across
+  /// tool iterations and follow-up turns.
+  static String buildTurnSystemPrompt({
+    required String baseSystemPrompt,
+    required String workspaceDir,
+    required String availableSkillsIndex,
+    required String timeStr,
+    String? codingWorkspaceDir,
+    bool restrictNetwork = false,
+    String contextString = '',
+    String ontologyContextString = '',
+    String acpContextSection = '',
+    String commandInstruction = '',
+  }) {
+    const String memoryInstruction =
+        '\nIf the [HISTORICAL CONTEXT] or [KNOWLEDGE GRAPH] above is missing or insufficient, use "memory_query" for unstructured text or "ghost_ontology_query" for structured entity relationships.\n'
+        'When you use "memory_add" for personal facts, use the category "user_profile". Use "ghost_ontology_assert" to record or update durable structured facts (e.g. WOHNT_IN, ARBEITET_AN, MAG).\n';
+
+    const String vaultInstruction =
+        '\n[VAULT CREDENTIALS]\n'
+        'Credentials saved in the secure vault are automatically injected into the process environment in ALL CAPS '
+        '(e.g., WEATHERAPI_KEY, WEATHERAPI_API_KEY, SPOTIFY_CLIENT_ID).\n'
+        'In bash scripts or code, access them directly via environment variables (e.g., \$WEATHERAPI_KEY or os.environ.get("WEATHERAPI_KEY")).\n';
+
+    const String focusInstruction =
+        '\n[CRITICAL INSTRUCTION — MANDATORY]\n'
+        'The conversation history provided above is ONLY for long-term reference and context for follow-up questions. '
+        'The user can already see the entire chat history in their interface.\n'
+        '1. Your SOLE task is to answer the SINGLE message marked "### ACTIVE REQUEST" below.\n'
+        '2. NEVER repeat, re-answer, or summarize earlier questions or answers from the history.\n'
+        '3. Do NOT provide "status updates" or "running summaries" of the chat.\n'
+        '4. Treat every turn as a fresh, independent request unless it explicitly refers to a previous detail.\n';
+
+    final String toolUseInstruction =
+        '\n[TOOL USE GUIDELINES — SKILL PRIORITY MANDATE]\n'
+        '- MANDATORY SKILL FIRST POLICY (PROGRESSIVE DISCLOSURE): If any skill in [AVAILABLE SKILLS] covers the user\'s request, you MUST FIRST call `ghost_load_skill` with its `skill_name` to load the full instructions, and then execute it (e.g. using bash inside the skill directory or its MCP tools). NEVER bypass an available skill with generic web_search or browser!\n'
+        '- For simple greetings, small talk, pleasantries, or general questions, answer directly in natural language without calling tools.\n'
+        '${restrictNetwork ? '' : '- For real-time web information (current news, live prices, sports scores) where NO specialized skill is installed → call web_search or browser.\n'}'
+        '- For reading or writing local files → use read_file / write_file / list_dir.\n'
+        '- For running commands, scripts, or skill code → use bash.\n'
+        '- For past conversations or user facts → use memory_query.\n'
+        'Do NOT call tools unnecessarily when answering simple conversational questions.\n';
+
+    const String networkIsolationSection =
+        '\n[NETWORK ISOLATION POLICY — ACTIVE]\n'
+        'Network Isolation (`restrictNetwork`) is currently enabled. Outbound web tools '
+        '(`web_search`, `web_fetch`, `browser`, `download_file`) are disabled and unavailable.\n'
+        '- Do NOT attempt to call `web_search`, `web_fetch`, `browser`, or `download_file`.\n'
+        '- If the user asks for live web information, current news, or online lookups that cannot be answered from local files or allowed local tools, clearly state that Network Isolation is active and inform the user that they can disable it in Settings → Security → Network Isolation (Einstellungen → Sicherheit → Netzwerk-Isolation) or switch from Security Level "High" to "Medium".\n';
+
+    const String hitlSafetyInstruction =
+        '\n[SAFETY & HUMAN-IN-THE-LOOP (HITL) POLICY]\n'
+        '- Ghost has an automated Human-In-The-Loop security middleware and System-1 risk scoring.\n'
+        '- When the user asks you to execute commands, delete files, modify code, or run scripts (even sensitive or dangerous commands like rm, delete, git reset, format, bash execution, crypto transfers):\n'
+        '  * ALWAYS invoke the corresponding tool (e.g. bash, delete_file, write_file) instead of refusing or asking for confirmation in natural language text!\n'
+        '  * Ghost\'s security middleware will automatically intercept the tool call safely, pause execution, and render interactive YES/NO confirmation buttons in the chat UI.\n'
+        '  * DO NOT refuse in text with "Ich kann das aus Sicherheitsgründen nicht ausführen" without invoking the tool — always invoke the tool so the user gets the interactive confirmation dialog.\n'
+        '  * Only when a tool returns a "SECURITY ALERT" or "USER REJECTED" error should you explain the block to the user and await their confirmation.\n';
+
+    final workspaceInstruction =
+        '\n[ACTIVE WORKSPACE DIRECTORY]: $workspaceDir\n'
+        'All local file operations (read_file, write_file, list_dir) and terminal/bash commands are executed within this directory.\n';
+
+    final codingWorkspaceInstruction = codingWorkspaceDir == null
+        ? ''
+        : '\n[CODING WORKSPACE — ABSOLUTE PROJECT ROOT]: '
+            '$codingWorkspaceDir\n'
+            'This is the active project. Pass paths RELATIVE to this root '
+            '(e.g. "lib/main.dart") to read_file, list_dir, edit_file and '
+            'apply_patch. Never use ~/.ghost/workspace or paths outside '
+            'this project.\n';
+
+    return '$baseSystemPrompt'
+        '$memoryInstruction'
+        '$vaultInstruction'
+        '$focusInstruction'
+        '$toolUseInstruction'
+        '${restrictNetwork ? networkIsolationSection : ''}'
+        '$hitlSafetyInstruction'
+        '$workspaceInstruction'
+        '$codingWorkspaceInstruction'
+        '$availableSkillsIndex'
+        '\n\n[SYSTEM: The current date and time is $timeStr]'
+        '$contextString'
+        '$ontologyContextString'
+        '$acpContextSection'
+        '$commandInstruction\n';
   }
 
   /// Marks [kind] as unsupported after a provider rejection.

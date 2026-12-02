@@ -5,14 +5,14 @@
 </p>
 
 > [!WARNING]
-> **Alpha Version & Security Notice**: This is an early alpha version of Ghost. The software is under active development and may contain critical bugs.
+> **Beta Version & Security Notice**: Ghost is currently in **Beta**. While core features are stabilizing, the software is still under active development and may contain bugs.
 >
 > *   **AI Risks**: AI models can "hallucinate" (presenting false information as facts).
 > *   **Security**: Prompt injection attacks are possible, where the AI might be manipulated into performing unintended actions through malicious inputs.
 > *   **Accounts & Data**: Use Ghost exclusively with **test accounts** for connected services (APIs, Google Workspace, etc.). Never use your primary or production accounts.
 > *   **Disclaimer**: Use at your own risk in a **safe, isolated environment**. No responsibility or liability is accepted for any damage, data loss, or unintended actions performed by the AI.
 
-**Version 0.5.0 (Alpha)** &nbsp; &bull; &nbsp; [Developer Website](https://aquawitchcode.dev/) &nbsp; &bull; &nbsp; [Deutsch](README_de.md)
+**Version 0.6.0 (Beta)** &nbsp; &bull; &nbsp; [Developer Website](https://aquawitchcode.dev/) &nbsp; &bull; &nbsp; [Deutsch](README_de.md)
 
 **Ghost** is a lightweight, self-hosted personal AI assistant built with Google's [Dart](https://github.com/dart-lang) and [Flutter](https://github.com/flutter) technologies.
 
@@ -107,7 +107,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
 - **Multi-Model Support**: Use Anthropic (Claude), OpenAI (GPT), Google (Gemini), DeepSeek, Mistral, Groq, Together AI, Perplexity, X.AI (Grok), Qwen, Moonshot, MiniMax, NVIDIA, Z.AI, Hugging Face, or Vercel AI Gateway — plus OpenRouter and local runtimes such as **LM Studio**, Ollama, llama.cpp, vLLM, LiteLLM, and IPEX-LLM.
     - **Google Gemini 2.5 & 3**: Comprehensive support for Gemini 1.5, 2.0, 2.5 (`gemini-2.5-flash`), and Gemini 3 models. Features native Multi-Turn Function Calling with cryptographic Thought Signature preservation (`thought_signature`), automated resilience fallback (`skip_thought_signature_validator`), and clean separation of internal reasoning tokens (`reasoningContent`) from visible text.
     - **Multimodal Attachments with Real Capability Detection**: Attach images, audio, video, PDFs, text and code files in chat. Ghost detects what the selected model can actually accept — provider metadata (OpenRouter, Ollama, LM Studio, llama.cpp), a maintained family table, or an explicit user override — and shows the source. Documents are embedded as text so they work with any model; unsupported modalities are explained instead of silently dropped.
-    - **Streaming & Reasoning Models**: Real-time SSE streaming with chunk buffering, multi-turn tool call accumulation, and dedicated support for reasoning models (e.g. DeepSeek Reasoner, OpenAI o1/o3-mini).
+    - **Streaming & Reasoning Models**: Real-time SSE streaming with HTTP client pooling (`HttpClientPool`), coalesced chunk buffering (`StreamChunkCoalescer`), envelope stream extraction, multi-turn tool call accumulation, and dedicated support for reasoning models (e.g. DeepSeek Reasoner, OpenAI o1/o3-mini).
     - **Tool-Call History Hygiene**: Automated multi-turn message cleansing across Anthropic, Gemini, and OpenAI providers. Assistant tool calls are strictly paired with succeeding tool response turns, preventing provider validation errors when loading historical sessions from disk.
     - **Local AI Sovereignty**: Complete offline privacy with LM Studio, Ollama, vLLM, and llama.cpp.
 - **Coding System (Local CPU Models, Ontology Routing & MCP)**:
@@ -211,7 +211,7 @@ Ghost features a dedicated **Reset / Maintenance Tab** (**Settings → Reset**) 
     - **Human-In-The-Loop (HITL) & Session-Scoped Skill Approvals**: Sensitive actions (file system, terminal, web access) require explicit user confirmation via interactive **YES / NO buttons** in the chat. Eligible non-critical skills (`SkillHitlMatcher`) bind narrow execution signatures (`skillDir`, read-only `httpCli`, or read-only `browserHost`) to the active chat session after confirmation—displaying a revocable badge in the chat header (`agent.revokeSessionSkillApproval`)—while always keeping `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, financial/payment/trading, and mutating tools protected.
     - **Security Audit Logs**: Track and review all security-relevant actions and events directly in the UI.
     - **Prompt Hardening**: Advanced system prompts protect the agent from jailbreaks and instructions that attempt to bypass security rules.
-    - **Network Restriction**: Complete isolation of the agent's web tools when high security is enabled to prevent unauthorized data exfiltration.
+    - **Network Restriction & Action Limits**: Complete isolation of outbound web tools and remote coding escalation when high security is enabled, plus a configurable per-turn action limit (`maxIterations`) and confirmation prompts when disabling HITL/System-1 on sensitive skills.
     - **Secure Vault**: API keys, agent configurations, and memory settings are encrypted with AES-256-GCM and stored only on your machine.
     - **AI Provider Search & Masking**: Sensitive API keys are masked by default and can be easily managed with a dedicated search filter.
 - **Autonomous Billing & Payments**:

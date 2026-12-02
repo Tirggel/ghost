@@ -32,9 +32,19 @@ class SessionTitleGenerator {
   );
 
   static final RegExp _fillerLeadInPattern = RegExp(
-    r'^(?:kannst\s+du\s+mir\s+bitte|kannst\s+du\s+mir|kannst\s+du\s+bitte|kannst\s+du|könntest\s+du\s+mir|könntest\s+du|würdest\s+du|erkläre\s+mir\s+bitte|erkläre\s+mir|sag\s+mir\s+bitte|sag\s+mir|hilf\s+mir\s+bei|hilf\s+mir|bitte|ich\s+möchte\s+gern|ich\s+möchte|can\s+you\s+please|can\s+you|could\s+you\s+please|could\s+you|would\s+you|please|tell\s+me|explain|help\s+me\s+with|help\s+me|i\s+want\s+to)\s+',
+    r'^(?:kannst\s+du\s+mir\s+bitte|kannst\s+du\s+mir|kannst\s+du|könntest\s+du\s+mir|könntest\s+du|würdest\s+du|erkläre\s+mir\s+bitte|erkläre\s+mir|sag\s+mir\s+bitte|sag\s+mir|hilf\s+mir\s+bei|hilf\s+mir|bitte|ich\s+möchte\s+gern|ich\s+möchte|was\s+sind\s+(?:die|den|der)?|was\s+ist\s+(?:der|die|das|ein|eine)?|wie\s+ist\s+(?:der|die|das)?|wie\s+sind\s+(?:die)?|welche\s+(?:sind\s+)?(?:die)?|can\s+you\s+please|can\s+you|could\s+you\s+please|could\s+you|would\s+you|please|tell\s+me|explain|help\s+me\s+with|help\s+me|i\s+want\s+to|what\s+are\s+(?:the)?|what\s+is\s+(?:the|a|an)?|how\s+is\s+(?:the)?|how\s+are\s+(?:the)?)\s+',
     caseSensitive: false,
   );
+
+  static const Set<String> _danglingTrailingWords = {
+    'der', 'die', 'das', 'den', 'dem', 'des',
+    'ein', 'eine', 'einer', 'eines', 'einem', 'einen',
+    'in', 'im', 'an', 'am', 'auf', 'für', 'von', 'vom', 'zu', 'zum', 'zur',
+    'mit', 'bei', 'beim', 'nach', 'aus', 'über', 'unter', 'vor', 'hinter',
+    'und', 'oder', 'sowie', 'als', 'wie',
+    'the', 'a', 'of', 'on', 'at', 'to', 'for', 'from', 'with',
+    'by', 'about', 'into', 'and', 'or', 'as',
+  };
 
   /// Returns `true` if [title] is a known short greeting (e.g. "Hallo", "Hi").
   static bool isShortGreeting(String text) =>
@@ -298,7 +308,7 @@ class SessionTitleGenerator {
     if (maxWords <= 0) return '';
     final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (words.length <= maxWords) return words.join(' ');
-    return words.take(maxWords).join(' ');
+    return _trimDanglingStopWords(words.take(maxWords).toList()).join(' ');
   }
 
   static String _capitalizeFirst(String text) {
@@ -309,20 +319,37 @@ class SessionTitleGenerator {
   static String _clampLengthAtWordBoundary(String text, int maxLength) {
     if (text.length <= maxLength) return text;
     final words = text.split(' ');
-    final buf = StringBuffer();
+    final kept = <String>[];
+    var currentLen = 0;
+    var truncated = false;
     for (final w in words) {
-      if (buf.isEmpty) {
+      if (kept.isEmpty) {
         if (w.length > maxLength) {
           return w.substring(0, maxLength).trimRight();
         }
-        buf.write(w);
-      } else if (buf.length + 1 + w.length <= maxLength) {
-        buf.write(' ');
-        buf.write(w);
+        kept.add(w);
+        currentLen = w.length;
+      } else if (currentLen + 1 + w.length <= maxLength) {
+        kept.add(w);
+        currentLen += 1 + w.length;
       } else {
+        truncated = true;
         break;
       }
     }
-    return buf.toString().replaceAll(RegExp(r'[\.\?!,:;]+$'), '').trim();
+    final finalWords = truncated ? _trimDanglingStopWords(kept) : kept;
+    return finalWords
+        .join(' ')
+        .replaceAll(RegExp(r'[\.\?!,:;]+$'), '')
+        .trim();
+  }
+
+  static List<String> _trimDanglingStopWords(List<String> words) {
+    final trimmed = List<String>.from(words);
+    while (trimmed.length > 2 &&
+        _danglingTrailingWords.contains(trimmed.last.toLowerCase())) {
+      trimmed.removeLast();
+    }
+    return trimmed;
   }
 }

@@ -41,6 +41,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _searchFocusNode = FocusNode();
   int _currentSearchIndex = 0;
   final Map<int, GlobalKey> _messageKeys = {};
+  bool _scrollScheduled = false;
+  bool _scrollForce = false;
+  bool _scrollAnimate = false;
 
   @override
   void initState() {
@@ -61,17 +64,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.dispose();
   }
 
-  void _scrollToBottom({bool force = false}) {
+  void _scrollToBottom({bool force = false, bool animate = true}) {
+    _scrollForce = _scrollForce || force;
+    _scrollAnimate = _scrollAnimate || animate;
+    if (_scrollScheduled) return;
+    _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        final position = _scrollController.position;
-        final isNearBottom = (position.maxScrollExtent - position.pixels) <= 80;
-        if (force || isNearBottom) {
+      _scrollScheduled = false;
+      final doForce = _scrollForce;
+      final doAnimate = _scrollAnimate;
+      _scrollForce = false;
+      _scrollAnimate = false;
+      if (!mounted || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      final isNearBottom = (position.maxScrollExtent - position.pixels) <= 80;
+      if (doForce || isNearBottom) {
+        if (doAnimate) {
           _scrollController.animateTo(
             position.maxScrollExtent,
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeOut,
           );
+        } else if (position.maxScrollExtent > position.pixels) {
+          _scrollController.jumpTo(position.maxScrollExtent);
         }
       }
     });
@@ -256,9 +271,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final allChatStates = ref.watch(chatProvider);
-    final chatState = allChatStates[widget.sessionId] ?? ChatState.initial();
-    final visibleMessages = chatState.messages
+    final chatSlice = ref.watch(
+      chatProvider.select((states) {
+        final s = states[widget.sessionId];
+        return (
+          messages: s?.messages ?? const <ChatMessage>[],
+          isProcessing: s?.isProcessing ?? false,
+          streamedForSearch:
+              _searchQuery.isNotEmpty ? (s?.streamedContent ?? '') : '',
+        );
+      }),
+    );
+    final visibleMessages = chatSlice.messages
         .where((m) => !m.isSystem && !m.isHidden)
         .toList();
 
@@ -283,8 +307,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         }
       }
 
-      if (chatState.isProcessing && chatState.streamedContent.isNotEmpty) {
-        final rawText = chatState.streamedContent.replaceAll(
+      if (chatSlice.isProcessing && chatSlice.streamedForSearch.isNotEmpty) {
+        final rawText = chatSlice.streamedForSearch.replaceAll(
           RegExp(r'[*_`#~>\[\]()!]'),
           '',
         );
@@ -317,23 +341,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             .firstOrNull
         : null;
 
-    // Auto-scroll on new content
-    ref.listen(chatProvider, (prev, next) {
-      final prevState = prev?[widget.sessionId];
-      final nextState = next[widget.sessionId];
-      if (nextState == null) return;
-
-      final hasNewMessage =
-          nextState.messages.length > (prevState?.messages.length ?? 0);
-      final isStreaming = nextState.streamedContent.length >
-          (prevState?.streamedContent.length ?? 0);
-
-      if (hasNewMessage) {
-        _scrollToBottom(force: true);
-      } else if (isStreaming) {
-        _scrollToBottom(force: false);
-      }
-    });
+    // Auto-scroll on new messages (animated) or streaming growth (instant jump).
+    ref.listen(
+      chatProvider.select((states) {
+        final s = states[widget.sessionId];
+        return (
+          messageCount: s?.messages.length ?? 0,
+          streamLength: s?.streamedContent.length ?? 0,
+        );
+      }),
+      (prev, next) {
+        if (next.messageCount > (prev?.messageCount ?? 0)) {
+          _scrollToBottom(force: true, animate: true);
+        } else if (next.streamLength > (prev?.streamLength ?? 0)) {
+          _scrollToBottom(force: false, animate: false);
+        }
+      },
+    );
 
     final contentColumn = Column(
       children: [
@@ -624,31 +648,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               controller: _scrollController,
               padding: const EdgeInsets.all(24),
               itemCount:
-                  visibleMessages.length + (chatState.isProcessing ? 1 : 0),
+                  visibleMessages.length + (chatSlice.isProcessing ? 1 : 0),
               itemBuilder: (context, index) {
                 _messageKeys[index] ??= GlobalKey();
                 final key = _messageKeys[index];
 
                 if (index == visibleMessages.length) {
-                  final agentId = currentSession?.agentId;
                   final streamingTarget = resolveSessionTarget(
                     session: currentSession,
                     config: ref.read(configProvider),
                   );
 
-                  return Container(
-                    key: key,
-                    child: MessageBubble(
-                      role: 'assistant',
-                      content: chatState.streamedContent,
-                      isStreaming: true,
-                      metadata: {
-                        'agentId': agentId,
-                        'model': ?streamingTarget.model,
-                        'provider': ?streamingTarget.provider,
-                      },
-                      activity: chatState.activity,
+                  return RepaintBoundary(
+                    child: _StreamingMessageItem(
+                      containerKey: key,
                       sessionId: widget.sessionId,
+                      agentId: currentSession?.agentId,
+                      model: streamingTarget.model,
+                      provider: streamingTarget.provider,
                       searchQuery: _searchQuery,
                       matchStartIndex: messageMatchOffsets[index] ?? 0,
                       activeMatchIndex: _currentSearchIndex,
@@ -657,21 +674,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 }
                 final m = visibleMessages[index];
                 final isLatest =
-                    !chatState.isProcessing &&
+                    !chatSlice.isProcessing &&
                     index == visibleMessages.length - 1;
-                return Container(
-                  key: key,
-                  child: MessageBubble(
-                    role: m.role,
-                    content: m.content,
-                    metadata: m.metadata,
-                    timestamp: m.timestamp,
-                    attachments: m.attachments,
-                    sessionId: widget.sessionId,
-                    searchQuery: _searchQuery,
-                    matchStartIndex: messageMatchOffsets[index] ?? 0,
-                    activeMatchIndex: _currentSearchIndex,
-                    isLatestMessage: isLatest,
+                return RepaintBoundary(
+                  child: Container(
+                    key: key,
+                    child: MessageBubble(
+                      role: m.role,
+                      content: m.content,
+                      metadata: m.metadata,
+                      timestamp: m.timestamp,
+                      attachments: m.attachments,
+                      sessionId: widget.sessionId,
+                      searchQuery: _searchQuery,
+                      matchStartIndex: messageMatchOffsets[index] ?? 0,
+                      activeMatchIndex: _currentSearchIndex,
+                      isLatestMessage: isLatest,
+                    ),
                   ),
                 );
               },
@@ -684,7 +703,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           controller: _textController,
           onSend: _sendMessage,
           onStop: _stopProcessing,
-          isProcessing: chatState.isProcessing,
+          isProcessing: chatSlice.isProcessing,
           sessionId: widget.sessionId,
           onImmediateCommand: (cmd) => _sendMessage(cmd, const []),
         ),
@@ -712,6 +731,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         },
       },
       child: Focus(autofocus: true, child: contentColumn),
+    );
+  }
+}
+
+class _StreamingMessageItem extends ConsumerWidget {
+  const _StreamingMessageItem({
+    required this.containerKey,
+    required this.sessionId,
+    required this.agentId,
+    required this.model,
+    required this.provider,
+    required this.searchQuery,
+    required this.matchStartIndex,
+    required this.activeMatchIndex,
+  });
+
+  final Key? containerKey;
+  final String sessionId;
+  final String? agentId;
+  final String? model;
+  final String? provider;
+  final String searchQuery;
+  final int matchStartIndex;
+  final int activeMatchIndex;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final streaming = ref.watch(
+      chatProvider.select((states) {
+        final s = states[sessionId];
+        return (
+          content: s?.streamedContent ?? '',
+          activity: s?.activity,
+        );
+      }),
+    );
+
+    return Container(
+      key: containerKey,
+      child: MessageBubble(
+        role: 'assistant',
+        content: streaming.content,
+        isStreaming: true,
+        metadata: {
+          'agentId': agentId,
+          'model': ?model,
+          'provider': ?provider,
+        },
+        activity: streaming.activity,
+        sessionId: sessionId,
+        searchQuery: searchQuery,
+        matchStartIndex: matchStartIndex,
+        activeMatchIndex: activeMatchIndex,
+      ),
     );
   }
 }

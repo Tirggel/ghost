@@ -22,6 +22,8 @@ import 'memory.dart';
 import 'rag_memory.dart';
 import 'ontology/ontology_store_service.dart';
 import 'providers/factory.dart';
+import 'providers/http_client_pool.dart';
+import 'providers/openai.dart';
 import 'session_title_generator.dart';
 import 'skills.dart';
 import 'slash_commands.dart';
@@ -87,6 +89,7 @@ class AgentManager {
       config: config,
       storage: storage,
       ontology: ontologyStoreService,
+      skillManager: skillManager,
       workspaceDir: workspaceDir,
     );
   }
@@ -139,44 +142,52 @@ class AgentManager {
 
   /// Initialize default agent and all custom agents.
   Future<void> initialize() async {
-    // 1. Initialize default AI provider
-    final defaultProvider = await ProviderFactory.create(
+    // Launch System-1 Python/ONNX daemon early so it warms up in parallel
+    // with provider, store, and skill initialization.
+    if (config.security.system1Middleware) {
+      unawaited(System1Service.instance.start());
+    }
+
+    // Initialize independent subsystems concurrently.
+    final defaultProviderFuture = ProviderFactory.create(
       model: config.agent.model,
       provider: config.agent.provider,
       storage: storage,
     );
-
-    // 1.5. Initialize MemoryEngine
-    await memoryEngine.initialize(
+    final memoryFuture = memoryEngine.initialize(
       agentModel: config.agent.model,
       agentProvider: config.agent.provider,
     );
-    await ragMemoryEngine.initialize();
-    await ontologyStoreService.initialize(sharedStore: ragMemoryEngine.store);
-    await ontologyStoreService.syncUserProfile(config.user);
+    final ragAndOntologyFuture = ragMemoryEngine.initialize().then((_) async {
+      await ontologyStoreService.initialize(sharedStore: ragMemoryEngine.store);
+      await ontologyStoreService.syncUserProfile(config.user);
+    });
+    final skillsFuture = skillManager
+        .initialize()
+        .then((_) => skillManager.loadSkillsWithContent());
+    final designSystemFuture = designSystemManager.initialize().then((_) async {
+      if (config.agent.designSystem.isEmpty) return '';
+      final ds =
+          await designSystemManager.getDesignSystem(config.agent.designSystem);
+      return ds?.content ?? '';
+    });
+
+    final defaultProvider = await defaultProviderFuture;
+    await Future.wait([memoryFuture, ragAndOntologyFuture]);
 
     if (config.memory.ragEnabled && config.memory.workspaceRagEnabled) {
       unawaited(ragMemoryEngine.syncWorkspaceRag(workspaceDir));
     }
 
-    // 1.6. Initialize SkillManager
-    await skillManager.initialize();
-    await designSystemManager.initialize();
-
-    final skillEntries = await skillManager.loadSkillsWithContent();
+    final skillEntries = await skillsFuture;
     final allInstalledSlugs = skillEntries.map((e) => e.skill.slug).toList();
 
-    // 1.7. Run one-time idempotent opt-out migration for existing agents
+    // Run one-time idempotent opt-out migration for existing agents
     await _runSkillsOptOutMigrationIfNeeded(allInstalledSlugs);
 
     final defaultAllowedSkills =
         config.agent.resolveAllowedSkills(allInstalledSlugs);
-
-    String defaultDesignSystemContent = '';
-    if (config.agent.designSystem.isNotEmpty) {
-      final ds = await designSystemManager.getDesignSystem(config.agent.designSystem);
-      defaultDesignSystemContent = ds?.content ?? '';
-    }
+    final defaultDesignSystemContent = await designSystemFuture;
 
     defaultAgent = Agent(
       id: 'default-agent',
@@ -200,15 +211,13 @@ class AgentManager {
       coding: codingRuntime,
     );
 
-    // 2.5. Initialize System-1 Middleware if enabled
-    if (config.security.system1Middleware) {
-      unawaited(System1Service.instance.start());
-    }
+    // Initialize custom agents & sync ontology concurrently-safe
+    await reloadCustomAgents(
+      config.customAgents,
+      preloadedSkillSlugs: allInstalledSlugs,
+    );
 
-    // 3. Initialize custom agents
-    await reloadCustomAgents(config.customAgents);
-
-    // 3.5. Synchronize all installed skills & agent permissions into the Ontology Graph
+    // Synchronize all installed skills & agent permissions into the Ontology Graph
     await syncOntologySkillsAndPermissions(preloadedEntries: skillEntries);
 
     // 4. Listen for skill changes to sync ontology & rebuild prompts
@@ -231,7 +240,10 @@ class AgentManager {
   }
 
   /// Reload the list of custom agents (stops old crons, starts new ones)
-  Future<void> reloadCustomAgents(List<CustomAgentConfig> agentConfigs) async {
+  Future<void> reloadCustomAgents(
+    List<CustomAgentConfig> agentConfigs, {
+    List<String>? preloadedSkillSlugs,
+  }) async {
     // Stop all current tasks
     for (final task in _cronTasks.values) {
       await task.cancel();
@@ -277,35 +289,48 @@ class AgentManager {
       }
     }
 
-    final allInstalledSlugs =
+    final allInstalledSlugs = preloadedSkillSlugs ??
         (await skillManager.loadSkills()).map((s) => s.slug).toList();
 
-    for (final agentConfig in agentConfigs) {
-      try {
-        final provider = await ProviderFactory.create(
-          model: agentConfig.model ?? config.agent.model,
-          provider: agentConfig.provider ?? config.agent.provider,
-          storage: storage,
-        );
-
-        String dsContent = '';
-        if (agentConfig.designSystem.isNotEmpty) {
-          final ds = await designSystemManager.getDesignSystem(agentConfig.designSystem);
-          dsContent = ds?.content ?? '';
+    final preparedAgents = await Future.wait(
+      agentConfigs.map((agentConfig) async {
+        try {
+          final providerFuture = ProviderFactory.create(
+            model: agentConfig.model ?? config.agent.model,
+            provider: agentConfig.provider ?? config.agent.provider,
+            storage: storage,
+          );
+          final dsFuture = agentConfig.designSystem.isNotEmpty
+              ? designSystemManager
+                  .getDesignSystem(agentConfig.designSystem)
+                  .then((ds) => ds?.content ?? '')
+              : Future<String>.value('');
+          final provider = await providerFuture;
+          final dsContent = await dsFuture;
+          return (config: agentConfig, provider: provider, dsContent: dsContent);
+        } catch (e) {
+          _log.severe('Failed to prepare custom agent ${agentConfig.name}: $e');
+          return null;
         }
+      }),
+    );
 
+    for (final prepared in preparedAgents) {
+      if (prepared == null) continue;
+      final agentConfig = prepared.config;
+      try {
         final allowedSkills =
             agentConfig.resolveAllowedSkills(allInstalledSlugs);
 
         final finalPrompt = config.buildSystemPrompt(
           workspaceDir: workspaceDir,
-          designSystemContent: dsContent,
+          designSystemContent: prepared.dsContent,
         );
 
         final agent = Agent(
           id: agentConfig.id,
           name: agentConfig.name,
-          provider: provider,
+          provider: prepared.provider,
           sessionManager: sessionManager,
           toolRegistry: toolRegistry,
           storage: storage,
@@ -1006,11 +1031,13 @@ class AgentManager {
         ),
       ];
 
+      final isReasoningProvider =
+          activeProvider is OpenAIProvider && activeProvider.isReasoningModel;
       final response = await activeProvider
           .chat(
             messages: messages,
             systemPrompt: titlingSystemPrompt,
-            maxTokens: 32,
+            maxTokens: isReasoningProvider ? 256 : 128,
           )
           .timeout(const Duration(seconds: 8));
 
@@ -1379,5 +1406,6 @@ class AgentManager {
     _configChangedController.close();
     activeRunTracker.dispose();
     System1Service.instance.dispose();
+    ProviderHttpPool.close();
   }
 }

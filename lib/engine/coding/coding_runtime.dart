@@ -6,12 +6,16 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
 
 import '../agent/ontology/ontology_models.dart';
 import '../agent/ontology/ontology_store_service.dart';
 import '../agent/providers/factory.dart';
+import '../agent/skills.dart';
+import '../models/skill.dart';
 import '../config/config.dart';
 import '../config/secure_storage.dart';
 import '../models/provider.dart';
@@ -38,6 +42,7 @@ class CodingRuntime implements CodingToolHooks {
     required this.config,
     required this.storage,
     required this.ontology,
+    this.skillManager,
     McpClientManager? mcpManager,
     McpToolBridge? bridge,
     EndpointProbe? probe,
@@ -63,6 +68,7 @@ class CodingRuntime implements CodingToolHooks {
   GhostConfig config;
   final SecureStorage storage;
   final OntologyStoreService ontology;
+  final SkillManager? skillManager;
 
   late final EndpointProbe _probe;
   late final CodingRouter _router;
@@ -289,8 +295,12 @@ class CodingRuntime implements CodingToolHooks {
     await _mcpManager.closeServer(canonicalKey);
   }
 
-  /// Resolves an MCP server by canonical key, suffix or label.
-  Future<McpServerConfig?> resolveMcpServer(String query) async {
+  /// Resolves an MCP server by canonical key, suffix, label, or installed
+  /// skill slug/name (respecting per-agent `DARF_NUTZEN` permissions).
+  Future<McpServerConfig?> resolveMcpServer(
+    String query, {
+    String? agentId,
+  }) async {
     final clean = query.trim().toLowerCase();
     if (clean.isEmpty) return null;
     for (final node in ontology.getNodesByType(CodingEntityTypes.mcpServer)) {
@@ -303,7 +313,50 @@ class CodingRuntime implements CodingToolHooks {
         }
       } catch (_) {}
     }
+
+    if (skillManager != null) {
+      final skills = await skillManager!.loadSkills();
+      for (final skill in skills) {
+        if (!skill.hasMcp || (skill.mcpCommand?.trim().isEmpty ?? true)) {
+          continue;
+        }
+        final slugLower = skill.slug.toLowerCase();
+        final nameLower = skill.name.trim().toLowerCase();
+        if (slugLower == clean ||
+            nameLower == clean ||
+            'skillmcp:$slugLower' == clean) {
+          if (agentId != null &&
+              agentId.isNotEmpty &&
+              ontology.isInitialized &&
+              ontology.resolveAuthorizedSkill(agentId, skill.slug) == null) {
+            return null;
+          }
+          return _mcpConfigForSkill(skill);
+        }
+      }
+    }
     return null;
+  }
+
+  McpServerConfig? _mcpConfigForSkill(Skill skill) {
+    final raw = skill.mcpCommand?.trim() ?? '';
+    if (raw.isEmpty || skillManager == null) return null;
+    final parts = raw.split(RegExp(r'\s+'));
+    final executable = parts.first;
+    final args = parts.sublist(1);
+    final skillDir = p.join(skillManager!.skillsDir, skill.slug);
+    final localExec = File(p.join(skillDir, executable));
+    final command = localExec.existsSync() ? localExec.path : executable;
+    return McpServerConfig(
+      canonicalKey: 'skillmcp:${skill.slug}',
+      label: skill.name,
+      transport: McpTransport.stdio,
+      command: command,
+      args: args,
+      cwd: skillDir,
+      allowedTools: const ['*'],
+      forwardVaultEnv: true,
+    );
   }
 
   /// Direct `mcp_call` execution against a configured server.

@@ -244,6 +244,7 @@ class OntologyStoreService {
   Box<OntologyRelationDef>? _relationBox;
   Box<OntologyNode>? _nodeBox;
   Box<OntologyEdge>? _edgeBox;
+  Map<String, OntologyRelationDef>? _relationDefCache;
   bool _initialized = false;
 
   static const String primaryUserKey = 'user:primary';
@@ -329,7 +330,12 @@ class OntologyStoreService {
     if (!_initialized || _nodeBox == null) return const [];
     final clean = entityType.trim();
     if (clean.isEmpty) return const [];
-    return _nodeBox!.getAll().where((n) => n.entityType == clean).toList();
+    final q = _nodeBox!.query(OntologyNode_.entityType.equals(clean)).build();
+    try {
+      return q.find();
+    } finally {
+      q.close();
+    }
   }
 
   /// Returns the node with [canonicalKey] or `null`.
@@ -426,7 +432,17 @@ class OntologyStoreService {
     _relationBox = null;
     _nodeBox = null;
     _edgeBox = null;
+    _relationDefCache = null;
     _initialized = false;
+  }
+
+  Map<String, OntologyRelationDef> _getRelationDefCacheSync() {
+    if (_relationDefCache != null) return _relationDefCache!;
+    final map = <String, OntologyRelationDef>{
+      for (final r in _relationBox!.getAll()) r.predicate: r,
+    };
+    _relationDefCache = map;
+    return map;
   }
 
   /// Idempotently seeds default T-Box relation rules on startup and cleans up
@@ -452,6 +468,7 @@ class OntologyStoreService {
       }
       _cleanupHeisstSelfEdgesSync();
     });
+    _relationDefCache = null;
   }
 
   /// Defines or updates an explicit T-Box relation rule.
@@ -468,7 +485,7 @@ class OntologyStoreService {
       throw ArgumentError.value(predicate, 'predicate', 'Predicate must not be empty');
     }
 
-    return _store!.runInTransaction(TxMode.write, () {
+    final def = _store!.runInTransaction(TxMode.write, () {
       final existing = _findRelationDefSync(normPred);
       final def = existing ??
           OntologyRelationDef(
@@ -487,6 +504,8 @@ class OntologyStoreService {
       _relationBox!.put(def);
       return def;
     });
+    _relationDefCache = null;
+    return def;
   }
 
   /// Synchronizes the configured primary user profile to the `user:primary` anchor node.
@@ -751,13 +770,11 @@ class OntologyStoreService {
       );
     }
 
-    // Cache node & relation definitions for fast lookup during BFS
+    // Seed on-demand node cache with root nodes & use cached T-Box relation map.
     final nodeCache = <int, OntologyNode>{
-      for (final n in _nodeBox!.getAll()) n.obxId: n,
+      for (final r in rootNodes) r.obxId: r,
     };
-    final relDefCache = <String, OntologyRelationDef>{
-      for (final r in _relationBox!.getAll()) r.predicate: r,
-    };
+    final relDefCache = _getRelationDefCacheSync();
 
     final directFacts = <OntologyTriple>[];
     final inferredFacts = <OntologyTriple>[];
@@ -791,6 +808,7 @@ class OntologyStoreService {
         current.currentNode.obxId,
         minConfidence: minConfidence,
       );
+      _loadNodesByIdsSync(outgoing.map((e) => e.objectId), nodeCache);
 
       for (final edge in outgoing) {
         if (totalCollected() >= maxResults) break;
@@ -885,6 +903,7 @@ class OntologyStoreService {
           current.currentNode.obxId,
           minConfidence: minConfidence,
         );
+        _loadNodesByIdsSync(incoming.map((e) => e.subjectId), nodeCache);
         for (final edge in incoming) {
           if (totalCollected() >= maxResults) break;
           if (!visitedEdgeIds.add(edge.obxId)) continue;
@@ -973,10 +992,22 @@ class OntologyStoreService {
 
     final textLower = normalizedText.toLowerCase();
     final textSlugBounded = '_${_slugify(normalizedText)}_';
-    final allNodes = _nodeBox!
-        .getAll()
-        .where((n) => !excludeEntityTypes.contains(n.entityType))
-        .toList();
+    final List<OntologyNode> allNodes;
+    if (excludeEntityTypes.isEmpty) {
+      allNodes = _nodeBox!.getAll();
+    } else {
+      Condition<OntologyNode>? cond;
+      for (final excluded in excludeEntityTypes) {
+        final c = OntologyNode_.entityType.notEquals(excluded);
+        cond = cond == null ? c : (cond & c);
+      }
+      final q = _nodeBox!.query(cond).build();
+      try {
+        allNodes = q.find();
+      } finally {
+        q.close();
+      }
+    }
 
     // Sort longest labels first so specific multi-part entities match before substrings
     allNodes.sort((a, b) => b.label.length.compareTo(a.label.length));
@@ -1450,6 +1481,7 @@ class OntologyStoreService {
       }
     });
 
+    _relationDefCache = null;
     await _seedDefaultRelations();
     _log.info(
       'Imported ontology backup: ${rawRelations.length} relations, ${rawNodes.length} nodes, ${rawEdges.length} edges',
@@ -1468,6 +1500,7 @@ class OntologyStoreService {
       _nodeBox!.removeAll();
       _relationBox!.removeAll();
     });
+    _relationDefCache = null;
 
     if (reseedDefaults) {
       await _seedDefaultRelations();
@@ -1621,10 +1654,8 @@ class OntologyStoreService {
       }
 
       // 4. Prune uninstalled Skill nodes and all incident edges
-      final allNodes = _nodeBox!.getAll();
-      for (final node in allNodes) {
-        if (node.entityType == 'Skill' &&
-            !activeSkillKeys.contains(node.canonicalKey)) {
+      for (final node in getNodesByType('Skill')) {
+        if (!activeSkillKeys.contains(node.canonicalKey)) {
           _deleteNodeAndEdgesSync(node.obxId);
         }
       }
@@ -1700,11 +1731,18 @@ class OntologyStoreService {
     }
 
     _store!.runInTransaction(TxMode.write, () {
-      final nodeCache = <int, OntologyNode>{
-        for (final n in _nodeBox!.getAll()) n.obxId: n,
-      };
-      final allSkillsCount = totalInstalledSkills ??
-          nodeCache.values.where((n) => n.entityType == 'Skill').length;
+      final int allSkillsCount;
+      if (totalInstalledSkills != null) {
+        allSkillsCount = totalInstalledSkills;
+      } else {
+        final sq = _nodeBox!.query(OntologyNode_.entityType.equals('Skill')).build();
+        try {
+          allSkillsCount = sq.count();
+        } finally {
+          sq.close();
+        }
+      }
+      final nodeCache = <int, OntologyNode>{};
 
       final existingAgent = _findNodeByKeySync(agentCanonicalKey(agentId));
       final existingMeta = existingAgent?.metadata ?? const <String, dynamic>{};
@@ -1763,6 +1801,7 @@ class OntologyStoreService {
         final allowedSkillEdges = _getOutgoingEdgesSync(existingAgent.obxId)
             .where((e) => e.predicate == predicateCanUseSkill)
             .toList();
+        _loadNodesByIdsSync(allowedSkillEdges.map((e) => e.objectId), nodeCache);
 
         final domainSkillCounts = <String, int>{};
         var totalCategorized = 0;
@@ -1773,7 +1812,9 @@ class OntologyStoreService {
 
           String? rawCategory;
           final domainEdges = _getOutgoingEdgesSync(skillNode.obxId)
-              .where((e) => e.predicate == predicateSkillDomain);
+              .where((e) => e.predicate == predicateSkillDomain)
+              .toList();
+          _loadNodesByIdsSync(domainEdges.map((e) => e.objectId), nodeCache);
           for (final de in domainEdges) {
             final domNode = nodeCache[de.objectId];
             if (domNode != null) {
@@ -1857,9 +1898,7 @@ class OntologyStoreService {
     final agentNode = _findNodeByKeySync(agentCanonicalKey(agentId));
     if (agentNode == null) return const [];
 
-    final nodeCache = <int, OntologyNode>{
-      for (final n in _nodeBox!.getAll()) n.obxId: n,
-    };
+    final nodeCache = <int, OntologyNode>{agentNode.obxId: agentNode};
     return _extractAgentCompetenciesSync(agentNode, nodeCache);
   }
 
@@ -1932,9 +1971,7 @@ class OntologyStoreService {
   /// Returns all canonical domain keys currently present as `Domain` nodes.
   Set<String> getKnownDomainKeys() {
     if (!_initialized || _nodeBox == null) return const {};
-    return _nodeBox!
-        .getAll()
-        .where((n) => n.entityType == 'Domain')
+    return getNodesByType('Domain')
         .map((n) => AgentDomainTaxonomy.canonicalDomainKey(n.label))
         .where((k) => k != 'general')
         .toSet();
@@ -1953,7 +1990,9 @@ class OntologyStoreService {
         .toSet();
 
     final out = _getOutgoingEdgesSync(agentNode.obxId)
-        .where((e) => e.predicate == predicateHasCompetency);
+        .where((e) => e.predicate == predicateHasCompetency)
+        .toList();
+    _loadNodesByIdsSync(out.map((e) => e.objectId), nodeCache);
 
     final list = <AgentCompetency>[];
     final seen = <String>{};
@@ -2001,10 +2040,8 @@ class OntologyStoreService {
     }
     final validKeys = activeAgentIds.map(agentCanonicalKey).toSet();
     _store!.runInTransaction(TxMode.write, () {
-      final allNodes = _nodeBox!.getAll();
-      for (final node in allNodes) {
-        if (node.entityType == 'Agent' &&
-            !validKeys.contains(node.canonicalKey)) {
+      for (final node in getNodesByType('Agent')) {
+        if (!validKeys.contains(node.canonicalKey)) {
           _deleteNodeAndEdgesSync(node.obxId);
         }
       }
@@ -2020,11 +2057,11 @@ class OntologyStoreService {
     final agentNode = _findNodeByKeySync(agentCanonicalKey(agentId));
     if (agentNode == null) return const [];
 
-    final nodeCache = <int, OntologyNode>{
-      for (final n in _nodeBox!.getAll()) n.obxId: n,
-    };
     final outgoing = _getOutgoingEdgesSync(agentNode.obxId)
-        .where((e) => e.predicate == predicateCanUseSkill);
+        .where((e) => e.predicate == predicateCanUseSkill)
+        .toList();
+    final nodeCache = <int, OntologyNode>{};
+    _loadNodesByIdsSync(outgoing.map((e) => e.objectId), nodeCache);
 
     final summaries = <SkillOntologySummary>[];
     final seenSlugs = <String>{};
@@ -2081,9 +2118,9 @@ class OntologyStoreService {
     final slug = clean.startsWith('skill:') ? clean.substring(6) : clean;
 
     if (_findNodeByKeySync(skillCanonicalKey(slug)) != null) return true;
-    return _nodeBox!.getAll().any(
-          (n) => n.entityType == 'Skill' && n.label.trim().toLowerCase() == slug,
-        );
+    return getNodesByType('Skill').any(
+      (n) => n.label.trim().toLowerCase() == slug,
+    );
   }
 
   /// Returns whether the skill [slug] requires HITL via `ERFORDERT_HITL` edge or metadata.
@@ -2105,9 +2142,7 @@ class OntologyStoreService {
     final rootNode = _findNodeByKeySync(skillCanonicalKey(slug));
     if (rootNode == null) return const [];
 
-    final nodeCache = <int, OntologyNode>{
-      for (final n in _nodeBox!.getAll()) n.obxId: n,
-    };
+    final nodeCache = <int, OntologyNode>{rootNode.obxId: rootNode};
     final visitedIds = <int>{rootNode.obxId};
     final result = <String>[];
     final queue = Queue<({int nodeId, int depth})>()
@@ -2118,7 +2153,9 @@ class OntologyStoreService {
       if (current.depth >= maxDepth) continue;
 
       final outgoing = _getOutgoingEdgesSync(current.nodeId)
-          .where((e) => e.predicate == predicateRequiresSkill);
+          .where((e) => e.predicate == predicateRequiresSkill)
+          .toList();
+      _loadNodesByIdsSync(outgoing.map((e) => e.objectId), nodeCache);
       for (final edge in outgoing) {
         final target = nodeCache[edge.objectId];
         if (target == null || target.entityType != 'Skill') continue;
@@ -2150,7 +2187,29 @@ class OntologyStoreService {
     return clean;
   }
 
+  void _loadNodesByIdsSync(
+    Iterable<int> ids,
+    Map<int, OntologyNode> cache,
+  ) {
+    final missing = <int>[];
+    final seen = <int>{};
+    for (final id in ids) {
+      if (id > 0 && !cache.containsKey(id) && seen.add(id)) {
+        missing.add(id);
+      }
+    }
+    if (missing.isEmpty) return;
+    final fetched = _nodeBox!.getMany(missing);
+    for (final node in fetched) {
+      if (node != null) {
+        cache[node.obxId] = node;
+      }
+    }
+  }
+
   OntologyRelationDef? _findRelationDefSync(String normPredicate) {
+    final cached = _relationDefCache?[normPredicate];
+    if (cached != null) return cached;
     final q = _relationBox!
         .query(OntologyRelationDef_.predicate.equals(normPredicate))
         .build();
@@ -2166,17 +2225,24 @@ class OntologyStoreService {
     final exactKeyNode = _findNodeByKeySync(candidateKey);
     if (exactKeyNode != null) return exactKeyNode.canonicalKey;
 
-    // Also reuse an existing node with identical case-insensitive label (e.g. primary user or generic Entity)
-    final allNodes = _nodeBox!.getAll();
-    final labelLower = label.trim().toLowerCase();
-    for (final node in allNodes) {
-      if (node.label.trim().toLowerCase() == labelLower) {
-        if (node.entityType == entityType ||
-            node.entityType == 'Entity' ||
-            entityType == 'Entity' ||
-            node.canonicalKey == primaryUserKey) {
-          return node.canonicalKey;
-        }
+    // Also reuse an existing node with identical case-insensitive label (indexed lookup).
+    final cleanLabel = label.trim();
+    if (cleanLabel.isEmpty) return candidateKey;
+    final q = _nodeBox!
+        .query(OntologyNode_.label.equals(cleanLabel, caseSensitive: false))
+        .build();
+    final List<OntologyNode> labelMatches;
+    try {
+      labelMatches = q.find();
+    } finally {
+      q.close();
+    }
+    for (final node in labelMatches) {
+      if (node.entityType == entityType ||
+          node.entityType == 'Entity' ||
+          entityType == 'Entity' ||
+          node.canonicalKey == primaryUserKey) {
+        return node.canonicalKey;
       }
     }
     return candidateKey;
@@ -2280,9 +2346,11 @@ class OntologyStoreService {
     }
     if (heisstEdges.isEmpty) return;
 
-    final nodeCache = <int, OntologyNode>{
-      for (final n in _nodeBox!.getAll()) n.obxId: n,
-    };
+    final nodeCache = <int, OntologyNode>{};
+    _loadNodesByIdsSync(
+      heisstEdges.expand((e) => [e.subjectId, e.objectId]),
+      nodeCache,
+    );
 
     final toRemoveIds = <int>[];
     for (final edge in heisstEdges) {
@@ -2456,28 +2524,48 @@ class OntologyStoreService {
     final byKey = _findNodeByKeySync(clean);
     if (byKey != null) return [byKey];
 
-    final allNodes = _nodeBox!.getAll();
-    final lower = clean.toLowerCase();
     final slug = _slugify(clean);
 
-    // 2. Exact case-insensitive label match
-    final exactLabels = allNodes
-        .where((n) => n.label.trim().toLowerCase() == lower)
-        .toList();
+    // 2. Exact case-insensitive label match (indexed)
+    final exactQ = _nodeBox!
+        .query(OntologyNode_.label.equals(clean, caseSensitive: false))
+        .build();
+    final List<OntologyNode> exactLabels;
+    try {
+      exactLabels = exactQ.find();
+    } finally {
+      exactQ.close();
+    }
     if (exactLabels.isNotEmpty) return exactLabels;
 
     // 3. Slug suffix match on canonicalKey (e.g. "zuerich" matches "place:zuerich")
-    final slugMatches = allNodes.where((n) {
-      final parts = n.canonicalKey.split(':');
-      return parts.length == 2 && parts[1] == slug;
-    }).toList();
-    if (slugMatches.isNotEmpty) return slugMatches;
+    if (slug.isNotEmpty) {
+      final slugQ = _nodeBox!
+          .query(OntologyNode_.canonicalKey.endsWith(':$slug'))
+          .build();
+      final List<OntologyNode> slugCandidates;
+      try {
+        slugCandidates = slugQ.find();
+      } finally {
+        slugQ.close();
+      }
+      final slugMatches = slugCandidates.where((n) {
+        final parts = n.canonicalKey.split(':');
+        return parts.length == 2 && parts[1] == slug;
+      }).toList();
+      if (slugMatches.isNotEmpty) return slugMatches;
+    }
 
-    // 4. Fallback substring match on label
-    return allNodes
-        .where((n) => n.label.toLowerCase().contains(lower))
-        .take(3)
-        .toList();
+    // 4. Fallback substring match on label (bounded)
+    final subQ = _nodeBox!
+        .query(OntologyNode_.label.contains(clean, caseSensitive: false))
+        .build()
+      ..limit = 3;
+    try {
+      return subQ.find();
+    } finally {
+      subQ.close();
+    }
   }
 
   List<OntologyEdge> _getOutgoingEdgesSync(

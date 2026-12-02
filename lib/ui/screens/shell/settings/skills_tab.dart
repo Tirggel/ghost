@@ -24,6 +24,20 @@ class SkillsTab extends ConsumerStatefulWidget {
 }
 
 class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
+  String? _activeAction;
+
+  Future<void> _runAction(
+    String action,
+    Future<void> Function() task, {
+    String? successMessage,
+  }) async {
+    if (mounted) setState(() => _activeAction = action);
+    try {
+      await handleSave(task, successMessage: successMessage);
+    } finally {
+      if (mounted) setState(() => _activeAction = null);
+    }
+  }
 
   Future<void> _downloadFromGithub() async {
     final urlController = TextEditingController();
@@ -64,7 +78,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
     );
 
     if (confirmed == true && urlController.text.isNotEmpty) {
-      await handleSave(() async {
+      await _runAction('download', () async {
         await ref
             .read(configProvider.notifier)
             .downloadSkillFromGithub(urlController.text);
@@ -89,7 +103,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
 
     if (result == null) return;
 
-    await handleSave(() async {
+    await _runAction('install', () async {
       final file = result!.files.single;
       List<int>? bytes = file.bytes;
 
@@ -105,7 +119,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
   }
 
   Future<void> _backupSkills() async {
-    await handleSave(() async {
+    await _runAction('backup', () async {
       final data = await ref.read(configProvider.notifier).backupSkills();
       if (data == null) return;
 
@@ -123,7 +137,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
   }
 
   Future<void> _restoreSkills() async {
-    await handleSave(() async {
+    await _runAction('restore', () async {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
@@ -179,24 +193,43 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
             AppActionButton(
               label: 'settings.skills.install',
               icon: Icons.upload_file,
-              onPressed: isSaveLoading ? null : _installSkill,
-              isLoading: isSaveLoading,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _installSkill();
+                    },
+              isLoading: _activeAction == 'install',
               isPrimary: true,
             ),
             AppActionButton(
               label: 'settings.skills.download_url',
               icon: Icons.cloud_download,
-              onPressed: isSaveLoading ? null : _downloadFromGithub,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _downloadFromGithub();
+                    },
+              isLoading: _activeAction == 'download',
             ),
             AppActionButton(
               label: 'settings.skills.backup',
               icon: Icons.backup,
-              onPressed: isSaveLoading ? null : _backupSkills,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _backupSkills();
+                    },
+              isLoading: _activeAction == 'backup',
             ),
             AppActionButton(
               label: 'settings.skills.restore',
               icon: Icons.restore,
-              onPressed: isSaveLoading ? null : _restoreSkills,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _restoreSkills();
+                    },
+              isLoading: _activeAction == 'restore',
             ),
           ],
         ),

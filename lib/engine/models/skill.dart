@@ -43,8 +43,9 @@ class Skill {
   final String securityLevel;
   final List<String> requiredSkills;
 
-  /// Critical / financial / security skills keep both gates active.
-  bool get governanceLocked => SkillPolicy.isGovernanceLocked(
+  /// Critical / financial / security skills trigger a confirmation prompt
+  /// before disabling their gates in the UI.
+  bool get isSensitive => SkillPolicy.isSensitiveSkill(
         category: category,
         securityLevel: securityLevel,
       );

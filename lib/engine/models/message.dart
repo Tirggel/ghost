@@ -51,6 +51,7 @@ class Message {
     if (role == 'system') return false;
     if (content.trim() == '__HITL_DECLINED__') return false;
     if (metadata['hitl_declined'] == true) return false;
+    if (metadata['hitl_confirmed'] == true) return false;
     return true;
   }
 

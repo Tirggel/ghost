@@ -8,6 +8,19 @@ import '../../../providers/chat_provider.dart';
 import 'session_model_dialog.dart';
 import '../../widgets/app_dialogs.dart';
 
+/// Formats [timestamp] as a compact relative time label (`now`, `51m`, `2h`,
+/// `12d`, `1y`) matching the sidebar chat list style.
+String formatCompactRelativeTime(DateTime? timestamp, {DateTime? now}) {
+  if (timestamp == null) return '';
+  final ref = now ?? DateTime.now();
+  final diff = ref.difference(timestamp.toLocal());
+  if (diff.isNegative || diff.inSeconds < 60) return 'now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m';
+  if (diff.inHours < 24) return '${diff.inHours}h';
+  if (diff.inDays < 365) return '${diff.inDays}d';
+  return '${diff.inDays ~/ 365}y';
+}
+
 class SessionItem extends ConsumerStatefulWidget {
   const SessionItem({
     super.key,
@@ -35,27 +48,19 @@ class _SessionItemState extends ConsumerState<SessionItem> {
   @override
   Widget build(BuildContext context) {
     final messageCount = (widget.data['messageCount'] as int?) ?? 0;
-    final model = widget.data['model'] as String?;
-    final provider = widget.data['provider'] as String?;
-    final agentName = widget.data['agentName'] as String?;
     final channelType = widget.data['channelType'] as String?;
-    final modelShort = model == null
-        ? null
-        : (model.contains('/') ? model.split('/').last : model);
-
-    String subtitle;
-    if (widget.isPending) {
-      subtitle = 'chat.new_conversation'.tr();
-    } else if (messageCount == 0) {
-      subtitle = 'chat.empty_session'.tr();
-    } else {
-      subtitle = 'chat.messages_count'.tr(
-        namedArgs: {
-          'count': messageCount.toString(),
-          'suffix': messageCount == 1 ? '' : 's',
-        },
-      );
-    }
+    final rawTitle = widget.data['title'] as String?;
+    final lastActiveRaw = widget.data['lastActiveAt'] as String?;
+    final createdAtRaw = widget.data['createdAt'] as String?;
+    final timestamp = (lastActiveRaw != null
+            ? DateTime.tryParse(lastActiveRaw)
+            : null) ??
+        (createdAtRaw != null ? DateTime.tryParse(createdAtRaw) : null);
+    final isNewEmpty = widget.isPending ||
+        (messageCount == 0 && (rawTitle == null || rawTitle.trim().isEmpty));
+    final timeLabel = formatCompactRelativeTime(
+      timestamp ?? (isNewEmpty ? DateTime.now() : null),
+    );
 
     final config = ref.watch(configProvider);
     String? cronTitle;
@@ -69,18 +74,15 @@ class _SessionItemState extends ConsumerState<SessionItem> {
       }
     }
 
-    String displayTitle =
-        widget.data['title'] as String? ??
-        cronTitle ??
-        agentName ??
-        config.identity.name;
-
-    if (displayTitle.isEmpty ||
-        displayTitle == config.identity.name &&
-            widget.data['title'] == null &&
-            agentName == null &&
-            cronTitle == null) {
-      final shortId = widget.id.length >= 8 ? widget.id.substring(0, 8) : widget.id;
+    final shortId = widget.id.length >= 8 ? widget.id.substring(0, 8) : widget.id;
+    String displayTitle;
+    if (rawTitle != null && rawTitle.trim().isNotEmpty) {
+      displayTitle = rawTitle.trim();
+    } else if (cronTitle != null) {
+      displayTitle = cronTitle;
+    } else if (isNewEmpty) {
+      displayTitle = 'common.new_chat'.tr();
+    } else {
       displayTitle = '${'chat.session_label'.tr()} $shortId';
     }
 
@@ -100,150 +102,95 @@ class _SessionItemState extends ConsumerState<SessionItem> {
 
     final highlight = widget.isActive || _isHovered;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppConstants.sidebarItemOuterPadding,
-        vertical: 1,
-      ),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _isHovered = true),
-        onExit: (_) => setState(() => _isHovered = false),
-        child: Material(
-          color: AppColors.transparent,
-          borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(
-              AppConstants.buttonBorderRadius,
-            ),
-            onTap: widget.onTap,
-            child: Stack(
-              children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  decoration: BoxDecoration(
-                    color: highlight
-                        ? AppColors.primary.withValues(alpha: 0.1)
-                        : AppColors.transparent,
-                    borderRadius: BorderRadius.circular(
-                      AppConstants.buttonBorderRadius,
-                    ),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppConstants.sidebarItemInnerPadding,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        widget.isPending
-                            ? Icons.hourglass_empty_rounded
-                            : Icons.chat_bubble_outline_rounded,
-                        size: 16,
-                        color: highlight ? AppColors.white : AppColors.textDim,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              displayTitle,
-                              style: TextStyle(
-                                fontSize: AppConstants.fontSizeSidebarLabel,
-                                fontWeight: widget.isActive
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                                color: highlight
-                                    ? AppColors.white
-                                    : AppColors.textDim,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 1),
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    subtitle,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: AppColors.textDim.withValues(
-                                        alpha: 0.7,
-                                      ),
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                    maxLines: 1,
-                                  ),
-                                ),
-                                if (modelShort != null) ...[
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: highlight
-                                            ? AppColors.white.withValues(
-                                                alpha: 0.2,
-                                              )
-                                            : AppColors.white.withValues(
-                                                alpha: 0.1,
-                                              ),
-                                        borderRadius: BorderRadius.circular(
-                                          AppConstants.borderRadiusSmall,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        provider != null
-                                            ? '$provider: $modelShort'
-                                            : modelShort,
-                                        style: TextStyle(
-                                          fontSize: 9,
-                                          color: highlight
-                                              ? AppColors.white
-                                              : AppColors.textDim,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (!widget.isPending)
-                            _ModelPickerButton(
-                              sessionId: widget.id,
-                              sessionData: widget.data,
-                            ),
-                          if (!widget.isPending)
-                            _DeleteButton(
-                              sessionId: widget.id,
-                              onDeleted: widget.onDeleted,
-                            ),
-                        ],
-                      ),
-                    ],
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          splashColor: AppColors.primary.withValues(alpha: 0.08),
+          highlightColor: Colors.transparent,
+          child: Stack(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                margin: const EdgeInsets.only(
+                  left: AppConstants.sidebarPaddingHorizontal,
+                ),
+                padding: const EdgeInsets.fromLTRB(
+                  8,
+                  5,
+                  AppConstants.sidebarPaddingHorizontal - 4,
+                  5,
+                ),
+                decoration: BoxDecoration(
+                  color: highlight
+                      ? AppColors.primary.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                  border: const Border(
+                    left: BorderSide(color: AppColors.border, width: 1),
                   ),
                 ),
-                if (highlight)
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    child: Container(width: 2, color: AppColors.primary),
-                  ),
-              ],
-            ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isNewEmpty
+                          ? Icons.chat_bubble_outline
+                          : Icons.chat_bubble_outline_rounded,
+                      size: 12,
+                      color: highlight ? AppColors.primary : AppColors.textDim,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        displayTitle,
+                        style: TextStyle(
+                          color: widget.isActive
+                              ? AppColors.primary
+                              : (_isHovered
+                                  ? AppColors.white
+                                  : AppColors.textDim),
+                          fontSize: 11,
+                          fontWeight: widget.isActive
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (!widget.isPending && _isHovered) ...[
+                      const SizedBox(width: 4),
+                      _DeleteButton(
+                        sessionId: widget.id,
+                        onDeleted: widget.onDeleted,
+                      ),
+                      _ModelPickerButton(
+                        sessionId: widget.id,
+                        sessionData: widget.data,
+                      ),
+                    ] else if (timeLabel.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        timeLabel,
+                        style: const TextStyle(
+                          color: AppColors.textDim,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (widget.isActive)
+                Positioned(
+                  left: AppConstants.sidebarPaddingHorizontal,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(width: 2, color: AppColors.primary),
+                ),
+            ],
           ),
         ),
       ),
@@ -251,49 +198,49 @@ class _SessionItemState extends ConsumerState<SessionItem> {
   }
 }
 
-class _DeleteButton extends ConsumerWidget {
+class _DeleteButton extends ConsumerStatefulWidget {
   const _DeleteButton({required this.sessionId, required this.onDeleted});
   final String sessionId;
   final VoidCallback onDeleted;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return IconButton(
-      icon: const Icon(Icons.delete_outline_rounded, size: 16),
-      style:
-          IconButton.styleFrom(
-            foregroundColor: AppColors.white,
-            padding: const EdgeInsets.all(4),
-            minimumSize: Size.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            overlayColor: Colors.transparent,
-          ).copyWith(
-            foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
-              if (states.contains(WidgetState.hovered)) {
-                return AppColors.error;
-              }
-              return AppColors.white;
-            }),
-          ),
+  ConsumerState<_DeleteButton> createState() => _DeleteButtonState();
+}
 
-      onPressed: () async {
-        final confirmed = await AppAlertDialog.showConfirmation(
-          context: context,
-          title: 'chat.delete_session_title'.tr(),
-          content: 'chat.delete_session_content'.tr(),
-          confirmLabel: 'common.delete'.tr(),
-          isDestructive: true,
-        );
+class _DeleteButtonState extends ConsumerState<_DeleteButton> {
+  bool _isHovered = false;
 
-        if (confirmed == true) {
-          ref.read(chatProvider.notifier).removeSession(sessionId);
-          unawaited(
-            ref.read(sessionsProvider.notifier).deleteSession(sessionId),
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: IconButton(
+        icon: const Icon(Icons.delete_outline_rounded, size: 12),
+        color: _isHovered ? AppColors.error : AppColors.textDim,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+        onPressed: () async {
+          final confirmed = await AppAlertDialog.showConfirmation(
+            context: context,
+            title: 'chat.delete_session_title'.tr(),
+            content: 'chat.delete_session_content'.tr(),
+            confirmLabel: 'common.delete'.tr(),
+            isDestructive: true,
           );
-          onDeleted();
-        }
-      },
-      tooltip: 'chat.delete_session_tooltip'.tr(),
+
+          if (confirmed == true) {
+            ref.read(chatProvider.notifier).removeSession(widget.sessionId);
+            unawaited(
+              ref
+                  .read(sessionsProvider.notifier)
+                  .deleteSession(widget.sessionId),
+            );
+            widget.onDeleted();
+          }
+        },
+        tooltip: 'chat.delete_session_tooltip'.tr(),
+      ),
     );
   }
 }
@@ -311,6 +258,8 @@ class _ModelPickerButton extends ConsumerStatefulWidget {
 }
 
 class _ModelPickerButtonState extends ConsumerState<_ModelPickerButton> {
+  bool _isHovered = false;
+
   void _showPicker() {
     showDialog<void>(
       context: context,
@@ -324,25 +273,17 @@ class _ModelPickerButtonState extends ConsumerState<_ModelPickerButton> {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: const Icon(Icons.smart_toy_outlined, size: 16),
-      style:
-          IconButton.styleFrom(
-            foregroundColor: AppColors.white,
-            padding: const EdgeInsets.all(4),
-            minimumSize: Size.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            overlayColor: Colors.transparent,
-          ).copyWith(
-            foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
-              if (states.contains(WidgetState.hovered)) {
-                return Colors.greenAccent;
-              }
-              return AppColors.white;
-            }),
-          ),
-      onPressed: _showPicker,
-      tooltip: 'chat.change_model_tooltip'.tr(),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: IconButton(
+        icon: const Icon(Icons.smart_toy_outlined, size: 12),
+        color: _isHovered ? Colors.greenAccent : AppColors.textDim,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+        onPressed: _showPicker,
+        tooltip: 'chat.change_model_tooltip'.tr(),
+      ),
     );
   }
 }

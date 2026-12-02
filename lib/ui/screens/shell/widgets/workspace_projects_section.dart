@@ -15,6 +15,7 @@ import '../../../../providers/gateway_provider.dart';
 import '../../../../providers/shell_provider.dart';
 import '../../../widgets/app_dialogs.dart';
 import '../../../widgets/app_snackbar.dart';
+import '../session_item.dart';
 import 'create_project_dialog.dart';
 
 class WorkspaceProjectsSection extends ConsumerStatefulWidget {
@@ -35,6 +36,7 @@ class WorkspaceProjectsSection extends ConsumerStatefulWidget {
 class _WorkspaceProjectsSectionState
     extends ConsumerState<WorkspaceProjectsSection> {
   final ScrollController _scrollController = ScrollController();
+  String? _hoveredProjectId;
 
   @override
   void dispose() {
@@ -438,15 +440,24 @@ class _WorkspaceProjectsSectionState
                             activeWorkspaceId,
                           );
 
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _WorkspaceProjectTile(
-                            project: project,
-                            isActive: isActive,
-                            isExpanded: isExpanded,
-                            sessionCount: projectSessions.length,
+                      return MouseRegion(
+                        onEnter: (_) =>
+                            setState(() => _hoveredProjectId = project.id),
+                        onExit: (_) {
+                          if (_hoveredProjectId == project.id) {
+                            setState(() => _hoveredProjectId = null);
+                          }
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _WorkspaceProjectTile(
+                              project: project,
+                              isActive: isActive,
+                              isExpanded: isExpanded,
+                              isGroupHovered: _hoveredProjectId == project.id,
+                              sessionCount: projectSessions.length,
                             onTap: () => _selectProject(project),
                             onToggleExpand: () => ref
                                 .read(shellProvider.notifier)
@@ -478,7 +489,8 @@ class _WorkspaceProjectsSectionState
                                 ),
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       );
                     },
                   ),
@@ -536,6 +548,7 @@ class _WorkspaceProjectTile extends StatefulWidget {
     required this.onToggleExpand,
     required this.onNewChat,
     required this.onContextMenu,
+    this.isGroupHovered = false,
     this.onRemove,
   });
 
@@ -548,6 +561,7 @@ class _WorkspaceProjectTile extends StatefulWidget {
   final VoidCallback onNewChat;
   final VoidCallback? onRemove;
   final void Function(Offset globalPosition) onContextMenu;
+  final bool isGroupHovered;
 
   @override
   State<_WorkspaceProjectTile> createState() => _WorkspaceProjectTileState();
@@ -751,48 +765,50 @@ class _WorkspaceProjectTileState extends State<_WorkspaceProjectTile> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        MouseRegion(
-                          onEnter: (_) =>
-                              setState(() => _newChatHovered = true),
-                          onExit: (_) =>
-                              setState(() => _newChatHovered = false),
-                          child: IconButton(
-                            key: ValueKey('workspace_new_chat_${p.id}'),
-                            icon: const Icon(Icons.add, size: 14),
-                            color: _newChatHovered
-                                ? AppColors.primary
-                                : AppColors.textDim,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 20,
-                              minHeight: 20,
-                            ),
-                            tooltip: 'workspaces.new_chat_in_project'.tr(),
-                            onPressed: widget.onNewChat,
-                          ),
-                        ),
-                        if (widget.onRemove != null && _isHovered) ...[
+                        if (_isHovered || widget.isGroupHovered) ...[
+                          const SizedBox(width: 4),
                           MouseRegion(
                             onEnter: (_) =>
-                                setState(() => _removeHovered = true),
+                                setState(() => _newChatHovered = true),
                             onExit: (_) =>
-                                setState(() => _removeHovered = false),
+                                setState(() => _newChatHovered = false),
                             child: IconButton(
-                              key: ValueKey('workspace_remove_${p.id}'),
-                              icon: const Icon(Icons.close, size: 13),
-                              color: _removeHovered
-                                  ? AppColors.error
+                              key: ValueKey('workspace_new_chat_${p.id}'),
+                              icon: const Icon(Icons.add, size: 14),
+                              color: _newChatHovered
+                                  ? AppColors.primary
                                   : AppColors.textDim,
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
                                 minWidth: 20,
                                 minHeight: 20,
                               ),
-                              tooltip: 'workspaces.remove_from_list'.tr(),
-                              onPressed: widget.onRemove,
+                              tooltip: 'workspaces.new_chat_in_project'.tr(),
+                              onPressed: widget.onNewChat,
                             ),
                           ),
+                          if (widget.onRemove != null) ...[
+                            MouseRegion(
+                              onEnter: (_) =>
+                                  setState(() => _removeHovered = true),
+                              onExit: (_) =>
+                                  setState(() => _removeHovered = false),
+                              child: IconButton(
+                                key: ValueKey('workspace_remove_${p.id}'),
+                                icon: const Icon(Icons.close, size: 13),
+                                color: _removeHovered
+                                    ? AppColors.error
+                                    : AppColors.textDim,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 20,
+                                  minHeight: 20,
+                                ),
+                                tooltip: 'workspaces.remove_from_list'.tr(),
+                                onPressed: widget.onRemove,
+                              ),
+                            ),
+                          ],
                         ],
                       ],
                     ),
@@ -838,15 +854,6 @@ class _ProjectSessionTileState extends State<_ProjectSessionTile> {
   bool _renameHovered = false;
   bool _deleteHovered = false;
 
-  String _compactAgentLabel(String? rawAgentName) {
-    if (rawAgentName == null || rawAgentName.trim().isEmpty) return '';
-    final trimmed = rawAgentName.trim();
-    if (trimmed.endsWith(' Agent') && trimmed.length > 6) {
-      return trimmed.substring(0, trimmed.length - 6).trim();
-    }
-    return trimmed;
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
@@ -858,7 +865,9 @@ class _ProjectSessionTileState extends State<_ProjectSessionTile> {
         : (isNewEmpty
             ? 'common.new_chat'.tr()
             : '${'chat.session_label'.tr()} $shortId');
-    final agentLabel = _compactAgentLabel(s.agentName);
+    final timeLabel = formatCompactRelativeTime(
+      s.lastActiveAt ?? s.createdAt ?? (isNewEmpty ? DateTime.now() : null),
+    );
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
@@ -879,10 +888,10 @@ class _ProjectSessionTileState extends State<_ProjectSessionTile> {
               AnimatedContainer(
                 duration: const Duration(milliseconds: 150),
                 margin: const EdgeInsets.only(
-                  left: AppConstants.sidebarPaddingHorizontal + 10,
+                  left: AppConstants.sidebarPaddingHorizontal,
                 ),
                 padding: const EdgeInsets.fromLTRB(
-                  10,
+                  8,
                   5,
                   AppConstants.sidebarPaddingHorizontal - 4,
                   5,
@@ -906,72 +915,24 @@ class _ProjectSessionTileState extends State<_ProjectSessionTile> {
                     ),
                     const SizedBox(width: 7),
                     Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              title,
-                              style: TextStyle(
-                                color: widget.isActive
-                                    ? AppColors.primary
-                                    : (_isHovered
-                                        ? AppColors.white
-                                        : AppColors.textDim),
-                                fontSize: 11,
-                                fontWeight: widget.isActive
-                                    ? FontWeight.w700
-                                    : FontWeight.normal,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (agentLabel.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.background,
-                                border: Border.all(
-                                  color: AppColors.border,
-                                  width: 0.5,
-                                ),
-                              ),
-                              child: Text(
-                                agentLabel,
-                                style: const TextStyle(
-                                  color: AppColors.textDim,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          color: widget.isActive
+                              ? AppColors.primary
+                              : (_isHovered
+                                  ? AppColors.white
+                                  : AppColors.textDim),
+                          fontSize: 11,
+                          fontWeight: widget.isActive
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (_isHovered || widget.isActive) ...[
+                    if (_isHovered) ...[
                       const SizedBox(width: 4),
-                      MouseRegion(
-                        onEnter: (_) => setState(() => _renameHovered = true),
-                        onExit: (_) => setState(() => _renameHovered = false),
-                        child: IconButton(
-                          key: ValueKey('workspace_session_rename_${s.id}'),
-                          icon: const Icon(Icons.edit_outlined, size: 12),
-                          color: _renameHovered
-                              ? AppColors.primary
-                              : AppColors.textDim,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 18,
-                            minHeight: 18,
-                          ),
-                          tooltip: 'workspaces.rename_session'.tr(),
-                          onPressed: widget.onRename,
-                        ),
-                      ),
                       MouseRegion(
                         onEnter: (_) => setState(() => _deleteHovered = true),
                         onExit: (_) => setState(() => _deleteHovered = false),
@@ -986,11 +947,39 @@ class _ProjectSessionTileState extends State<_ProjectSessionTile> {
                               : AppColors.textDim,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
-                            minWidth: 18,
-                            minHeight: 18,
+                            minWidth: 20,
+                            minHeight: 20,
                           ),
                           tooltip: 'workspaces.delete_session'.tr(),
                           onPressed: widget.onDelete,
+                        ),
+                      ),
+                      MouseRegion(
+                        onEnter: (_) => setState(() => _renameHovered = true),
+                        onExit: (_) => setState(() => _renameHovered = false),
+                        child: IconButton(
+                          key: ValueKey('workspace_session_rename_${s.id}'),
+                          icon: const Icon(Icons.edit_outlined, size: 12),
+                          color: _renameHovered
+                              ? AppColors.primary
+                              : AppColors.textDim,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 20,
+                            minHeight: 20,
+                          ),
+                          tooltip: 'workspaces.rename_session'.tr(),
+                          onPressed: widget.onRename,
+                        ),
+                      ),
+                    ] else if (timeLabel.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        timeLabel,
+                        style: const TextStyle(
+                          color: AppColors.textDim,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
@@ -999,7 +988,7 @@ class _ProjectSessionTileState extends State<_ProjectSessionTile> {
               ),
               if (widget.isActive)
                 Positioned(
-                  left: AppConstants.sidebarPaddingHorizontal + 10,
+                  left: AppConstants.sidebarPaddingHorizontal,
                   top: 0,
                   bottom: 0,
                   child: Container(width: 2, color: AppColors.primary),

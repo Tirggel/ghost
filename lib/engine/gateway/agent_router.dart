@@ -79,6 +79,7 @@ class AgentRouter {
         final targetAgentId = params?['agentId'] as String?;
         final workspaceId = params?['workspaceId'] as String?;
         final workspaceDir = params?['workspaceDir'] as String?;
+        final hitlConfirmed = params?['hitlConfirmed'] as bool? ?? false;
 
         // Resolve session
         final reqSessionId = params?['sessionId'] as String?;
@@ -123,7 +124,7 @@ class AgentRouter {
           session.workspaceName = resolvedWsMeta.name;
         }
 
-        // Add user message to history (skip internal HITL sentinel — agent handles it)
+        // Add user message to history (skip internal HITL decline sentinel — agent handles it)
         if (content.trim() != '__HITL_DECLINED__') {
           await sessionManager.addMessage(
             sessionId: session.id,
@@ -137,6 +138,7 @@ class AgentRouter {
               'model': ?model,
               'provider': ?provider,
               'agentId': ?targetAgentId,
+              if (hitlConfirmed) 'hitl_confirmed': true,
               if (session.workspaceId != null)
                 'workspaceId': session.workspaceId,
               if (session.workspaceName != null)

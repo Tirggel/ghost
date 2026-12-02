@@ -33,6 +33,7 @@ class FolderItem extends StatefulWidget {
 }
 
 class _FolderItemState extends State<FolderItem> {
+  bool _isGroupHovered = false;
   bool _isHovered = false;
   bool _newChatHovered = false;
   bool _deleteHovered = false;
@@ -42,9 +43,17 @@ class _FolderItemState extends State<FolderItem> {
     final highlight = widget.isHighlighted || _isHovered;
     final keySlug = widget.agentKey ?? widget.agentName;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isGroupHovered = true),
+      onExit: (_) => setState(() {
+        _isGroupHovered = false;
+        _isHovered = false;
+        _newChatHovered = false;
+        _deleteHovered = false;
+      }),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         // Monolith Agent Tree Header
         MouseRegion(
           onEnter: (_) => setState(() => _isHovered = true),
@@ -146,54 +155,58 @@ class _FolderItemState extends State<FolderItem> {
                             ],
                           ),
                         ),
-                        if (widget.onNewChat != null) ...[
-                          const SizedBox(width: 4),
-                          MouseRegion(
-                            onEnter: (_) =>
-                                setState(() => _newChatHovered = true),
-                            onExit: (_) =>
-                                setState(() => _newChatHovered = false),
-                            child: IconButton(
-                              key: ValueKey('agent_new_chat_$keySlug'),
-                              icon: const Icon(Icons.add, size: 14),
-                              color: _newChatHovered
-                                  ? AppColors.primary
-                                  : AppColors.textDim,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 20,
-                                minHeight: 20,
+                        if (_isGroupHovered) ...[
+                          if (widget.onNewChat != null) ...[
+                            const SizedBox(width: 4),
+                            MouseRegion(
+                              onEnter: (_) =>
+                                  setState(() => _newChatHovered = true),
+                              onExit: (_) =>
+                                  setState(() => _newChatHovered = false),
+                              child: IconButton(
+                                key: ValueKey('agent_new_chat_$keySlug'),
+                                icon: const Icon(Icons.add, size: 14),
+                                color: _newChatHovered
+                                    ? AppColors.primary
+                                    : AppColors.textDim,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 20,
+                                  minHeight: 20,
+                                ),
+                                tooltip: 'sidebar.new_chat_with_agent'.tr(),
+                                onPressed: widget.onNewChat,
                               ),
-                              tooltip: 'sidebar.new_chat_with_agent'.tr(),
-                              onPressed: widget.onNewChat,
                             ),
-                          ),
-                        ],
-                        if (widget.onDelete != null &&
-                            widget.sessionCount > 0) ...[
-                          MouseRegion(
-                            onEnter: (_) =>
-                                setState(() => _deleteHovered = true),
-                            onExit: (_) =>
-                                setState(() => _deleteHovered = false),
-                            child: IconButton(
-                              key: ValueKey('agent_delete_folder_$keySlug'),
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                size: 13,
+                          ],
+                          if (widget.onDelete != null &&
+                              widget.sessionCount > 0) ...[
+                            if (widget.onNewChat == null)
+                              const SizedBox(width: 4),
+                            MouseRegion(
+                              onEnter: (_) =>
+                                  setState(() => _deleteHovered = true),
+                              onExit: (_) =>
+                                  setState(() => _deleteHovered = false),
+                              child: IconButton(
+                                key: ValueKey('agent_delete_folder_$keySlug'),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 13,
+                                ),
+                                color: _deleteHovered
+                                    ? AppColors.error
+                                    : AppColors.textDim,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 20,
+                                  minHeight: 20,
+                                ),
+                                tooltip: 'sidebar.delete_folder_tooltip'.tr(),
+                                onPressed: widget.onDelete,
                               ),
-                              color: _deleteHovered
-                                  ? AppColors.error
-                                  : AppColors.textDim,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 20,
-                                minHeight: 20,
-                              ),
-                              tooltip: 'sidebar.delete_folder_tooltip'.tr(),
-                              onPressed: widget.onDelete,
                             ),
-                          ),
+                          ],
                         ],
                       ],
                     ),
@@ -212,14 +225,12 @@ class _FolderItemState extends State<FolderItem> {
         ),
         // Folder content (Sessions)
         if (!widget.isCollapsed && widget.children.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: 8.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: widget.children,
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: widget.children,
           ),
-      ],
+        ],
+      ),
     );
   }
 }

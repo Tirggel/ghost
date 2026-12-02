@@ -24,6 +24,22 @@ class SessionTarget {
   final bool isPinned;
 
   bool get isEmpty => provider == null && model == null;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionTarget &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          model == other.model &&
+          isPinned == other.isPinned;
+
+  @override
+  int get hashCode => Object.hash(provider, model, isPinned);
+
+  @override
+  String toString() =>
+      'SessionTarget(provider: $provider, model: $model, isPinned: $isPinned)';
 }
 
 /// Resolves the provider/model for [session].

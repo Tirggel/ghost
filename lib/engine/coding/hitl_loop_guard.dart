@@ -36,8 +36,9 @@ class HitlLoopGuard {
 /// Tracks repeated identical tool failures within one turn.
 ///
 /// A small model that retries the same broken call (e.g. `read_file` without a
-/// `path`) would otherwise burn every remaining iteration. Two identical
-/// `Tool execution failed` errors in a row stop the loop.
+/// `path`) would otherwise burn every remaining iteration. When the same failure
+/// signature occurs in [maxIdenticalFailures] consecutive iterations, the loop
+/// stops.
 class ToolFailureLoopGuard {
   ToolFailureLoopGuard({this.maxIdenticalFailures = 2});
 
@@ -45,11 +46,12 @@ class ToolFailureLoopGuard {
 
   String? _lastSignature;
   int _identicalFailures = 0;
+  final Map<String, int> _iterationStreaks = {};
 
   String? get lastSignature => _lastSignature;
   int get identicalFailures => _identicalFailures;
 
-  /// Records a failure signature; returns true once the limit is reached.
+  /// Records a single failure signature; returns true once the limit is reached.
   bool recordFailure(String signature) {
     if (signature == _lastSignature) {
       _identicalFailures++;
@@ -60,15 +62,59 @@ class ToolFailureLoopGuard {
     return _identicalFailures >= maxIdenticalFailures;
   }
 
+  /// Evaluates all distinct failure signatures observed during one LLM
+  /// iteration.
+  ///
+  /// Parallel calls failing with the same signature inside one iteration count
+  /// once for that iteration, preventing a single parallel batch from triggering
+  /// the guard before the model can inspect the error. An iteration with no
+  /// failures resets all streaks. Returns the first signature whose consecutive
+  /// iteration streak reached [maxIdenticalFailures], or `null`.
+  String? recordIteration(Iterable<String> failureSignatures) {
+    final unique = failureSignatures.toSet();
+    if (unique.isEmpty) {
+      _iterationStreaks.clear();
+      _lastSignature = null;
+      _identicalFailures = 0;
+      return null;
+    }
+
+    final nextStreaks = <String, int>{};
+    String? triggered;
+    for (final sig in unique) {
+      final count = (_iterationStreaks[sig] ?? 0) + 1;
+      nextStreaks[sig] = count;
+      if (triggered == null && count >= maxIdenticalFailures) {
+        triggered = sig;
+      }
+    }
+
+    _iterationStreaks
+      ..clear()
+      ..addAll(nextStreaks);
+
+    if (triggered != null) {
+      _lastSignature = triggered;
+      _identicalFailures = _iterationStreaks[triggered]!;
+    } else if (unique.length == 1) {
+      final only = unique.first;
+      _lastSignature = only;
+      _identicalFailures = _iterationStreaks[only]!;
+    }
+    return triggered;
+  }
+
   /// Resets the streak after a successful tool call.
   void recordSuccess() {
     _lastSignature = null;
     _identicalFailures = 0;
+    _iterationStreaks.clear();
   }
 
   void reset() {
     _lastSignature = null;
     _identicalFailures = 0;
+    _iterationStreaks.clear();
   }
 }
 

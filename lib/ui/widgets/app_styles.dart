@@ -5,6 +5,8 @@
 // in both setup_wizard_screen.dart and shell_screen.dart.
 // ---------------------------------------------------------------------------
 
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart';
 export 'app_unified_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
@@ -337,10 +339,124 @@ class AppSectionLabel extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
+// AppButtonSpinner & Async Button Helpers
+// ---------------------------------------------------------------------------
+
+/// Standardized loading spinner used inside buttons during async operations.
+class AppButtonSpinner extends StatelessWidget {
+  const AppButtonSpinner({
+    this.size = 18,
+    this.strokeWidth = 2,
+    this.color = AppColors.primary,
+    super.key,
+  });
+
+  final double size;
+  final double strokeWidth;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CircularProgressIndicator(
+        strokeWidth: strokeWidth,
+        color: color,
+      ),
+    );
+  }
+}
+
+mixin _AppAsyncActionMixin<T extends StatefulWidget> on State<T> {
+  bool _pending = false;
+
+  bool isActionBusy(bool externalLoading) => externalLoading || _pending;
+
+  VoidCallback? wrapAsyncPressed(
+    FutureOr<void> Function()? onPressed, {
+    bool externalLoading = false,
+  }) {
+    if (onPressed == null || isActionBusy(externalLoading)) return null;
+    return () {
+      final result = onPressed();
+      if (result is Future) {
+        setState(() => _pending = true);
+        unawaited(
+          result.whenComplete(() {
+            if (mounted) {
+              setState(() => _pending = false);
+            }
+          }),
+        );
+      }
+    };
+  }
+}
+
+/// Standardized [IconButton] that shows a compact [AppButtonSpinner] while an
+/// async [onPressed] callback is executing.
+class AppAsyncIconButton extends StatefulWidget {
+  const AppAsyncIconButton({
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+    this.color,
+    this.spinnerColor,
+    this.spinnerSize = 16,
+    this.padding,
+    this.constraints,
+    this.style,
+    this.isLoading = false,
+    super.key,
+  });
+
+  final Widget icon;
+  final FutureOr<void> Function()? onPressed;
+  final String? tooltip;
+  final Color? color;
+  final Color? spinnerColor;
+  final double spinnerSize;
+  final EdgeInsetsGeometry? padding;
+  final BoxConstraints? constraints;
+  final ButtonStyle? style;
+  final bool isLoading;
+
+  @override
+  State<AppAsyncIconButton> createState() => _AppAsyncIconButtonState();
+}
+
+class _AppAsyncIconButtonState extends State<AppAsyncIconButton>
+    with _AppAsyncActionMixin<AppAsyncIconButton> {
+  @override
+  Widget build(BuildContext context) {
+    final busy = isActionBusy(widget.isLoading);
+    return IconButton(
+      icon: busy
+          ? AppButtonSpinner(
+              size: widget.spinnerSize,
+              strokeWidth: 1.8,
+              color: widget.spinnerColor ?? widget.color ?? AppColors.primary,
+            )
+          : widget.icon,
+      color: widget.color,
+      padding: widget.padding,
+      constraints: widget.constraints,
+      style: widget.style,
+      tooltip: widget.tooltip,
+      onPressed: wrapAsyncPressed(
+        widget.onPressed,
+        externalLoading: widget.isLoading,
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // AppSaveButton — canonical primary action button
 // ---------------------------------------------------------------------------
 
-class AppSaveButton extends StatelessWidget {
+class AppSaveButton extends StatefulWidget {
   const AppSaveButton({
     required this.label,
     required this.onPressed,
@@ -352,33 +468,36 @@ class AppSaveButton extends StatelessWidget {
   });
 
   final String label;
-  final VoidCallback? onPressed;
+  final FutureOr<void> Function()? onPressed;
   final IconData icon;
   final bool isLoading;
   final bool expand;
   final bool showLoadingAnimation;
 
   @override
+  State<AppSaveButton> createState() => _AppSaveButtonState();
+}
+
+class _AppSaveButtonState extends State<AppSaveButton>
+    with _AppAsyncActionMixin<AppSaveButton> {
+  @override
   Widget build(BuildContext context) {
     // Watch context.locale to ensure rebuild on language change
     context.locale;
+    final busy = isActionBusy(widget.isLoading);
 
     final button = ElevatedButton.icon(
-      onPressed: isLoading ? null : onPressed,
-      icon: isLoading
-          ? (showLoadingAnimation
-              ? const SizedBox(
-                  height: 18,
-                  width: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.black,
-                  ),
-                )
-              : Icon(icon, size: AppConstants.settingsIconSize))
-          : Icon(icon, size: AppConstants.settingsIconSize),
-      label: Text(label.tr().toUpperCase(),
-        style: const TextStyle(fontWeight: FontWeight.w900)),
+      onPressed: wrapAsyncPressed(
+        widget.onPressed,
+        externalLoading: widget.isLoading,
+      ),
+      icon: busy && widget.showLoadingAnimation
+          ? const AppButtonSpinner(color: AppColors.black)
+          : Icon(widget.icon, size: AppConstants.settingsIconSize),
+      label: Text(
+        widget.label.tr().toUpperCase(),
+        style: const TextStyle(fontWeight: FontWeight.w900),
+      ),
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.primary,
         foregroundColor: AppColors.black,
@@ -389,7 +508,7 @@ class AppSaveButton extends StatelessWidget {
       ),
     );
 
-    if (expand) {
+    if (widget.expand) {
       return SizedBox(width: double.infinity, child: button);
     }
     return button;
@@ -400,7 +519,7 @@ class AppSaveButton extends StatelessWidget {
 // AppActionButton — canonical general action button
 // ---------------------------------------------------------------------------
 
-class AppActionButton extends StatelessWidget {
+class AppActionButton extends StatefulWidget {
   const AppActionButton({
     required this.label,
     required this.onPressed,
@@ -408,62 +527,91 @@ class AppActionButton extends StatelessWidget {
     this.isPrimary = false,
     this.isLoading = false,
     this.expand = false,
+    this.uppercase = true,
+    this.style,
     super.key,
   });
 
   final String label;
-  final VoidCallback? onPressed;
+  final FutureOr<void> Function()? onPressed;
   final IconData? icon;
   final bool isPrimary;
   final bool isLoading;
   final bool expand;
+  final bool uppercase;
+  final ButtonStyle? style;
 
+  @override
+  State<AppActionButton> createState() => _AppActionButtonState();
+}
+
+class _AppActionButtonState extends State<AppActionButton>
+    with _AppAsyncActionMixin<AppActionButton> {
   @override
   Widget build(BuildContext context) {
     // Watch context.locale to ensure rebuild on language change
     context.locale;
+    final busy = isActionBusy(widget.isLoading);
+    final spinnerColor = widget.isPrimary ? AppColors.black : AppColors.primary;
+    final text = widget.uppercase ? widget.label.tr().toUpperCase() : widget.label.tr();
+    final labelWidget = Text(
+      text,
+      style: const TextStyle(fontWeight: FontWeight.w900),
+    );
+    final effectivePressed = wrapAsyncPressed(
+      widget.onPressed,
+      externalLoading: widget.isLoading,
+    );
 
-    final child = isLoading
-        ? const SizedBox(
-            height: 18,
-            width: 18,
-            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.black),
-          )
-        : (icon != null ? Icon(icon, size: 18) : const SizedBox());
+    final Widget? leadingIcon = busy
+        ? AppButtonSpinner(color: spinnerColor)
+        : (widget.icon != null ? Icon(widget.icon, size: 18) : null);
 
-    final labelWidget = Text(label.tr().toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w900));
+    if (widget.isPrimary) {
+      final style = widget.style ??
+          ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: AppColors.black,
+            minimumSize: const Size(120, 48),
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+          );
 
-    if (isPrimary) {
-      final style = ElevatedButton.styleFrom(
-        backgroundColor: AppColors.primary,
-        foregroundColor: AppColors.black,
-        minimumSize: const Size(120, 48),
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-      );
-
-      final btn = ElevatedButton.icon(
-        onPressed: isLoading ? null : onPressed,
-        icon: child,
-        label: labelWidget,
-        style: style,
-      );
-      return expand ? SizedBox(width: double.infinity, child: btn) : btn;
+      final btn = leadingIcon != null
+          ? ElevatedButton.icon(
+              onPressed: effectivePressed,
+              icon: leadingIcon,
+              label: labelWidget,
+              style: style,
+            )
+          : ElevatedButton(
+              onPressed: effectivePressed,
+              style: style,
+              child: labelWidget,
+            );
+      return widget.expand ? SizedBox(width: double.infinity, child: btn) : btn;
     } else {
-      final style = OutlinedButton.styleFrom(
-        backgroundColor: AppColors.background,
-        foregroundColor: AppColors.primary,
-        side: const BorderSide(color: AppColors.primary, width: 1.2),
-        minimumSize: const Size(120, 48),
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-      );
+      final style = widget.style ??
+          OutlinedButton.styleFrom(
+            backgroundColor: AppColors.background,
+            foregroundColor: AppColors.primary,
+            side: const BorderSide(color: AppColors.primary, width: 1.2),
+            minimumSize: const Size(120, 48),
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+          );
 
-      final btn = OutlinedButton.icon(
-        onPressed: isLoading ? null : onPressed,
-        icon: child,
-        label: labelWidget,
-        style: style,
-      );
-      return expand ? SizedBox(width: double.infinity, child: btn) : btn;
+      final btn = leadingIcon != null
+          ? OutlinedButton.icon(
+              onPressed: effectivePressed,
+              icon: leadingIcon,
+              label: labelWidget,
+              style: style,
+            )
+          : OutlinedButton(
+              onPressed: effectivePressed,
+              style: style,
+              child: labelWidget,
+            );
+      return widget.expand ? SizedBox(width: double.infinity, child: btn) : btn;
     }
   }
 }
@@ -472,30 +620,47 @@ class AppActionButton extends StatelessWidget {
 // AppNavButton — consistent Back/Next/Action buttons
 // ---------------------------------------------------------------------------
 
-class AppNavButton extends StatelessWidget {
+class AppNavButton extends StatefulWidget {
   const AppNavButton({
     required this.label,
     required this.onPressed,
     this.isPrimary = false,
+    this.isLoading = false,
     this.icon,
     this.backgroundColor,
     super.key,
   });
 
   final String label;
-  final VoidCallback? onPressed;
+  final FutureOr<void> Function()? onPressed;
   final bool isPrimary;
+  final bool isLoading;
   final IconData? icon;
   final Color? backgroundColor;
 
   @override
+  State<AppNavButton> createState() => _AppNavButtonState();
+}
+
+class _AppNavButtonState extends State<AppNavButton>
+    with _AppAsyncActionMixin<AppNavButton> {
+  @override
   Widget build(BuildContext context) {
     // Watch context.locale to ensure rebuild on language change
     context.locale;
+    final busy = isActionBusy(widget.isLoading);
+    final spinnerColor = widget.isPrimary ? AppColors.black : AppColors.primary;
+    final effectivePressed = wrapAsyncPressed(
+      widget.onPressed,
+      externalLoading: widget.isLoading,
+    );
+    final leadingIcon = busy
+        ? AppButtonSpinner(color: spinnerColor)
+        : (widget.icon != null ? Icon(widget.icon, size: 18) : const SizedBox());
 
-    if (isPrimary) {
+    if (widget.isPrimary) {
       final style = ElevatedButton.styleFrom(
-        backgroundColor: backgroundColor ?? AppColors.primary,
+        backgroundColor: widget.backgroundColor ?? AppColors.primary,
         foregroundColor: AppColors.black,
         minimumSize: const Size(120, 48),
         shape: const RoundedRectangleBorder(
@@ -504,15 +669,17 @@ class AppNavButton extends StatelessWidget {
       );
 
       return ElevatedButton.icon(
-        onPressed: onPressed,
-        icon: icon != null ? Icon(icon, size: 18) : const SizedBox(),
-        label: Text(label.tr().toUpperCase(), 
-          style: const TextStyle(fontWeight: FontWeight.w900)),
+        onPressed: effectivePressed,
+        icon: leadingIcon,
+        label: Text(
+          widget.label.tr().toUpperCase(),
+          style: const TextStyle(fontWeight: FontWeight.w900),
+        ),
         style: style,
       );
     } else {
       final style = OutlinedButton.styleFrom(
-        backgroundColor: backgroundColor ?? AppColors.background,
+        backgroundColor: widget.backgroundColor ?? AppColors.background,
         foregroundColor: AppColors.primary,
         side: const BorderSide(color: AppColors.primary, width: 1.2),
         minimumSize: const Size(120, 48),
@@ -522,10 +689,12 @@ class AppNavButton extends StatelessWidget {
       );
 
       return OutlinedButton.icon(
-        onPressed: onPressed,
-        icon: icon != null ? Icon(icon, size: 18) : const SizedBox(),
-        label: Text(label.tr().toUpperCase(),
-          style: const TextStyle(fontWeight: FontWeight.w900)),
+        onPressed: effectivePressed,
+        icon: leadingIcon,
+        label: Text(
+          widget.label.tr().toUpperCase(),
+          style: const TextStyle(fontWeight: FontWeight.w900),
+        ),
         style: style,
       );
     }
@@ -550,14 +719,21 @@ class AppSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Switch(
-      value: value,
-      onChanged: onChanged,
-      activeTrackColor: AppColors.primary.withValues(alpha: 0.5),
-      activeThumbColor: AppColors.primary,
-      inactiveTrackColor: AppColors.surfaceLight,
-      inactiveThumbColor: AppColors.textDim,
-      trackOutlineColor: WidgetStateProperty.all(AppColors.transparent),
+    return SizedBox(
+      width: 36,
+      height: 20,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: Switch(
+          value: value,
+          onChanged: onChanged,
+          activeTrackColor: AppColors.primary.withValues(alpha: 0.5),
+          activeThumbColor: AppColors.primary,
+          inactiveTrackColor: AppColors.surfaceLight,
+          inactiveThumbColor: AppColors.textDim,
+          trackOutlineColor: WidgetStateProperty.all(AppColors.transparent),
+        ),
+      ),
     );
   }
 }
@@ -583,17 +759,12 @@ class AppSwitchListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
-      child: SwitchListTile(
-        value: value,
-        onChanged: onChanged,
+      child: ListTile(
+        contentPadding: contentPadding,
         title: title,
         subtitle: subtitle,
-        contentPadding: contentPadding,
-        activeTrackColor: AppColors.primary.withValues(alpha: 0.5),
-        activeThumbColor: AppColors.primary,
-        inactiveTrackColor: AppColors.surfaceLight,
-        inactiveThumbColor: AppColors.textDim,
-        trackOutlineColor: WidgetStateProperty.all(AppColors.transparent),
+        trailing: AppSwitch(value: value, onChanged: onChanged),
+        onTap: onChanged != null ? () => onChanged!(!value) : null,
       ),
     );
   }

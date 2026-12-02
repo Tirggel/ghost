@@ -1310,6 +1310,9 @@ class IntegrationsConfig {
 enum SecurityLevel { none, low, medium, high }
 
 class SecurityConfig {
+  static const int defaultMaxToolIterations = 100;
+  static const int unlimitedMaxToolIterationsCap = 500;
+
   const SecurityConfig({
     this.level = SecurityLevel.none,
     this.humanInTheLoop = false,
@@ -1317,6 +1320,7 @@ class SecurityConfig {
     this.restrictNetwork = false,
     this.promptAnalyzers = false,
     this.system1Middleware = true,
+    this.maxToolIterations = defaultMaxToolIterations,
   });
 
   factory SecurityConfig.fromJson(Map<String, dynamic> json) {
@@ -1330,6 +1334,8 @@ class SecurityConfig {
       restrictNetwork: json['restrictNetwork'] as bool? ?? false,
       promptAnalyzers: json['promptAnalyzers'] as bool? ?? false,
       system1Middleware: json['system1Middleware'] as bool? ?? true,
+      maxToolIterations:
+          (json['maxToolIterations'] as num?)?.toInt() ?? defaultMaxToolIterations,
     );
   }
 
@@ -1339,6 +1345,7 @@ class SecurityConfig {
   final bool restrictNetwork;
   final bool promptAnalyzers;
   final bool system1Middleware;
+  final int maxToolIterations;
 
   Map<String, dynamic> toJson() => {
         'level': level.name,
@@ -1347,6 +1354,7 @@ class SecurityConfig {
         'restrictNetwork': restrictNetwork,
         'promptAnalyzers': promptAnalyzers,
         'system1Middleware': system1Middleware,
+        'maxToolIterations': maxToolIterations,
       };
 
   SecurityConfig copyWith({
@@ -1356,6 +1364,7 @@ class SecurityConfig {
     bool? restrictNetwork,
     bool? promptAnalyzers,
     bool? system1Middleware,
+    int? maxToolIterations,
   }) {
     return SecurityConfig(
       level: level ?? this.level,
@@ -1364,6 +1373,7 @@ class SecurityConfig {
       restrictNetwork: restrictNetwork ?? this.restrictNetwork,
       promptAnalyzers: promptAnalyzers ?? this.promptAnalyzers,
       system1Middleware: system1Middleware ?? this.system1Middleware,
+      maxToolIterations: maxToolIterations ?? this.maxToolIterations,
     );
   }
 }

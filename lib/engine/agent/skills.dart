@@ -848,8 +848,7 @@ class SkillManager {
   /// Updates the per-skill HITL / System-1 governance toggles.
   ///
   /// The flags are persisted in the skill's own `_meta.json` so they survive
-  /// restarts, backups and re-syncs of the ontology graph. Locked skills
-  /// (critical / finance / security) cannot opt out of either gate.
+  /// restarts, backups and re-syncs of the ontology graph.
   Future<Skill> updateSkillPolicy(
     String slug, {
     bool? hitlExempt,
@@ -874,13 +873,6 @@ class SkillManager {
     }
     if (current == null) {
       throw Exception('Skill "$slug" could not be read.');
-    }
-    if (current.governanceLocked &&
-        (hitlExempt == true || system1Exempt == true)) {
-      throw Exception(
-        'Skill "$slug" is a ${current.securityLevel}/${current.category} '
-        'skill — HITL and System-1 checks cannot be disabled for it.',
-      );
     }
 
     final metaFile = File(p.join(skillDir.path, '_meta.json'));

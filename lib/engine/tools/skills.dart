@@ -170,6 +170,9 @@ class LoadSkillTool extends Tool {
       }
       if (diskSkill?.hasMcp == true && diskSkill?.mcpCommand != null) {
         buffer.writeln('MCP command: ${diskSkill!.mcpCommand}');
+        buffer.writeln(
+          'Invoke tools via `mcp_call(server: "$slug", tool: "<tool_name>", arguments: {...})`',
+        );
       }
       if (allDeps.isNotEmpty) {
         buffer.writeln(

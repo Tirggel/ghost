@@ -305,6 +305,58 @@ class System1Service {
     return null;
   }
 
+  /// Batch rating decision for multiple hypotheses against one [premise].
+  /// Falls back to sequential [score] calls if an older daemon does not
+  /// recognize `score_batch`.
+  Future<List<double?>?> scoreBatch({
+    required String premise,
+    required List<String> hypotheses,
+    Duration timeout = const Duration(milliseconds: 800),
+  }) async {
+    if (hypotheses.isEmpty) return const [];
+    if (hypotheses.length == 1) {
+      final single = await score(
+        premise: premise,
+        hypothesis: hypotheses.first,
+        timeout: timeout,
+      );
+      return single == null ? null : [single];
+    }
+
+    final res = await _sendRequest(
+      {
+        'method': 'score_batch',
+        'premise': premise,
+        'hypotheses': hypotheses,
+      },
+      timeout: timeout,
+    );
+
+    if (res != null && res['status'] == 'ok' && res['scores'] is List) {
+      return (res['scores'] as List)
+          .map((e) => e is num ? e.toDouble() : null)
+          .toList();
+    }
+
+    // Fallback if an already-running older daemon rejected score_batch.
+    if (res != null &&
+        res['status'] == 'error' &&
+        (res['error']?.toString().contains('Unknown method') ?? false)) {
+      final fallback = <double?>[];
+      for (final hypothesis in hypotheses) {
+        fallback.add(
+          await score(
+            premise: premise,
+            hypothesis: hypothesis,
+            timeout: timeout,
+          ),
+        );
+      }
+      return fallback;
+    }
+    return null;
+  }
+
   /// Choice: Categorical option selection from a list of strings.
   /// Returns `null` if the model or daemon is unavailable.
   Future<ChoiceResult?> choice({

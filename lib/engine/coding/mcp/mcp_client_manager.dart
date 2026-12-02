@@ -147,6 +147,7 @@ class McpClientManager {
     // in the agent). Only an explicit `allowedTools` list narrows them here;
     // the generic `mcp_call` path enforces read-only-only access itself.
     if (config.allowedTools.isNotEmpty &&
+        !config.allowedTools.contains('*') &&
         !config.allowedTools.contains(tool)) {
       return McpCallOutcome(
         text: 'MCP tool "$tool" is not allowlisted on ${config.label}.',
@@ -332,9 +333,13 @@ class McpClientManager {
     return p.join(workspaceDir, cwd);
   }
 
-  /// Vault keys are forwarded selectively; never the whole vault environment.
+  /// Vault keys are forwarded selectively for coding MCP servers; authorized
+  /// installed skill MCP servers with `forwardVaultEnv` receive the vault env.
   Future<Map<String, String>> _buildEnvironment(McpServerConfig config) async {
     final full = await ExecTools.buildVaultEnvironment(storage);
+    if (config.forwardVaultEnv) {
+      return full;
+    }
     final result = <String, String>{};
     for (final key in const [
       'PATH',

@@ -84,7 +84,7 @@ class _FilesystemTabState extends ConsumerState<FilesystemTab> with SettingsSave
           onSubmitted: (_) {},
         ),
         const SizedBox(height: AppConstants.settingsElementSpacing),
-        OutlinedButton.icon(
+        AppActionButton(
           onPressed: () async {
             _controller.clear();
             await ref.read(configProvider.notifier).updateAgentWorkspace('');
@@ -92,12 +92,13 @@ class _FilesystemTabState extends ConsumerState<FilesystemTab> with SettingsSave
               AppSnackBar.showSuccess(context, 'settings.workspace.reset_done'.tr());
             }
           },
-          icon: const Icon(Icons.refresh, size: 18),
+          icon: Icons.refresh,
+          label: 'settings.workspace.reset',
+          uppercase: false,
           style: OutlinedButton.styleFrom(
             foregroundColor: AppColors.textDim,
             side: const BorderSide(color: AppColors.border),
           ),
-          label: Text('settings.workspace.reset'.tr()),
         ),
       ],
     );

@@ -40,7 +40,7 @@ class _SettingsSideNavTileState extends State<SettingsSideNavTile> {
             children: [
               AnimatedContainer(
                 duration: const Duration(milliseconds: 150),
-                height: 48,
+                height: 36,
                 decoration: BoxDecoration(
                   color: highlight ? AppColors.surface : Colors.transparent,
                   borderRadius: BorderRadius.circular(

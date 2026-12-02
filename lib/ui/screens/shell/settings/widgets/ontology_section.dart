@@ -541,39 +541,43 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
                 spacing: 10,
                 runSpacing: 10,
                 children: [
-                  ElevatedButton.icon(
+                  AppActionButton(
                     onPressed: widget.ontologyEnabled ? _backupOntology : null,
-                    icon: const Icon(Icons.download, size: 18),
-                    label: Text('settings.memory.backup'.tr()),
-                    style: ElevatedButton.styleFrom(
+                    icon: Icons.download,
+                    label: 'settings.memory.backup',
+                    uppercase: false,
+                    style: OutlinedButton.styleFrom(
                       backgroundColor: AppColors.border,
                       foregroundColor: AppColors.textMain,
+                      side: BorderSide.none,
                     ),
                   ),
-                  ElevatedButton.icon(
+                  AppActionButton(
                     onPressed: widget.ontologyEnabled ? _restoreOntology : null,
-                    icon: const Icon(Icons.upload, size: 18),
-                    label: Text('settings.memory.restore'.tr()),
-                    style: ElevatedButton.styleFrom(
+                    icon: Icons.upload,
+                    label: 'settings.memory.restore',
+                    uppercase: false,
+                    style: OutlinedButton.styleFrom(
                       backgroundColor: AppColors.border,
                       foregroundColor: AppColors.textMain,
+                      side: BorderSide.none,
                     ),
                   ),
-                  ElevatedButton.icon(
+                  AppActionButton(
                     onPressed:
                         widget.ontologyEnabled ? _openDatasetDialog : null,
-                    icon: const Icon(Icons.model_training, size: 18),
-                    label: Text(
-                      'settings.memory.ontology_dataset_button'.tr(),
-                    ),
-                    style: ElevatedButton.styleFrom(
+                    icon: Icons.model_training,
+                    label: 'settings.memory.ontology_dataset_button',
+                    uppercase: false,
+                    style: OutlinedButton.styleFrom(
                       backgroundColor: AppColors.border,
                       foregroundColor: AppColors.textMain,
+                      side: BorderSide.none,
                     ),
                   ),
                 ],
               ),
-              ElevatedButton.icon(
+              AppActionButton(
                 onPressed: widget.ontologyEnabled
                     ? () async {
                         final cleared = await widget.onClearOntology();
@@ -590,11 +594,13 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
                         await _loadOntologyData();
                       }
                     : null,
-                icon: const Icon(Icons.delete_forever, size: 18),
-                label: Text('settings.memory.ontology_reset_button'.tr()),
-                style: ElevatedButton.styleFrom(
+                icon: Icons.delete_forever,
+                label: 'settings.memory.ontology_reset_button',
+                uppercase: false,
+                style: OutlinedButton.styleFrom(
                   backgroundColor: AppColors.border,
                   foregroundColor: AppColors.textMain,
+                  side: BorderSide.none,
                 ).copyWith(
                   backgroundColor: WidgetStateProperty.resolveWith<Color?>((
                     states,

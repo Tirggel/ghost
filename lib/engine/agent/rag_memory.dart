@@ -3,10 +3,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:logging/logging.dart';
 // ignore: unnecessary_import
 import 'package:objectbox/objectbox.dart';
-import 'dart:math' as math;
 import 'package:uuid/uuid.dart';
 import 'package:path/path.dart' as p;
 import 'pdf/pdf_extractor.dart';
@@ -64,6 +65,7 @@ class RAGMemoryEngine {
 
   Store? _store;
   Box<RAGChunk>? _box;
+  List<_RagIndexEntry>? _indexCache;
   bool _initialized = false;
   bool _syncing = false;
 
@@ -96,6 +98,7 @@ class RAGMemoryEngine {
     _store?.close();
     _store = null;
     _box = null;
+    _indexCache = null;
     _initialized = false;
   }
 
@@ -134,18 +137,33 @@ class RAGMemoryEngine {
     }
 
     final chunks = _chunkText(text, config.chunkSize, config.chunkOverlap);
-    for (final chunkText in chunks) {
-      try {
-        final embedding = await provider.embed(chunkText, model: config.embeddingModel);
-        final chunk = RAGChunk(
+    if (chunks.isEmpty) return;
+
+    final embeddings = await _embedChunksBounded(
+      chunks,
+      provider,
+      model: config.embeddingModel,
+    );
+    final encodedMeta = jsonEncode(metadata);
+    final toInsert = <RAGChunk>[];
+    for (int i = 0; i < chunks.length; i++) {
+      final emb = embeddings[i];
+      if (emb == null) continue;
+      toInsert.add(
+        RAGChunk(
           uuid: _uuid.v4(),
-          text: chunkText,
-          metadataJson: jsonEncode(metadata),
-          embedding: embedding,
-        );
-        _box?.put(chunk);
-      } catch (e) {
-        _log.warning('Failed to generate embedding for RAG chunk: $e');
+          text: chunks[i],
+          metadataJson: encodedMeta,
+          embedding: emb,
+        ),
+      );
+    }
+    if (toInsert.isNotEmpty && _box != null) {
+      _box!.putMany(toInsert);
+      if (_indexCache != null) {
+        for (final c in toInsert) {
+          _indexCache!.add(_entryFromChunk(c));
+        }
       }
     }
   }
@@ -166,41 +184,50 @@ class RAGMemoryEngine {
         const Duration(seconds: 3),
         onTimeout: () => throw TimeoutException('RAG embedding timed out after 3s'),
       );
-      
-      final queryBoxResult = _box!.getAll();
+      final qVec = _normalizeToFloat32(queryEmbedding);
+      if (qVec == null) return [];
+
+      final entries = _ensureIndexLoaded();
+      if (entries.isEmpty) return [];
+
       final canonicalWs = (workspacePath != null && workspacePath.trim().isNotEmpty)
           ? p.canonicalize(workspacePath.trim())
           : null;
-      
-      final candidates = queryBoxResult.where((c) {
-        final meta = c.metadata;
-        if (category != null && meta['category'] != category) {
-          return false;
+
+      // Maintain only top-5 matches (> 0.5) in a single O(N) pass without
+      // decoding JSON metadata or sorting all entries.
+      const int topK = 5;
+      final top = <({String text, double score})>[];
+
+      for (final entry in entries) {
+        if (category != null && entry.category != category) continue;
+        if (canonicalWs != null &&
+            entry.source == 'workspace_rag' &&
+            entry.canonicalWorkspacePath != null &&
+            entry.canonicalWorkspacePath != canonicalWs) {
+          continue;
         }
-        if (canonicalWs != null && meta['source'] == 'workspace_rag') {
-          final chunkWs = meta['workspacePath'] as String?;
-          if (chunkWs != null && chunkWs.isNotEmpty) {
-            return p.canonicalize(chunkWs) == canonicalWs;
+        final vec = entry.unitEmbedding;
+        if (vec == null || vec.length != qVec.length) continue;
+
+        final score = _dotFloat32(qVec, vec);
+        if (score <= 0.5) continue;
+
+        if (top.length < topK) {
+          top.add((text: entry.text, score: score));
+          if (top.length == topK) {
+            top.sort((a, b) => b.score.compareTo(a.score));
           }
+        } else if (score > top.last.score) {
+          top[topK - 1] = (text: entry.text, score: score);
+          top.sort((a, b) => b.score.compareTo(a.score));
         }
-        return true;
-      }).toList();
+      }
 
-      if (candidates.isEmpty) return [];
-
-      final scored = candidates.map((c) {
-        final score = _cosineSimilarity(queryEmbedding, c.embedding ?? []);
-        return MapEntry(c, score);
-      }).toList();
-
-      scored.sort((a, b) => b.value.compareTo(a.value));
-
-      return scored
-          .where((e) => e.value > 0.5)
-          .take(5)
-          .map((e) => e.key.text)
-          .toList();
-
+      if (top.length > 1 && top.length < topK) {
+        top.sort((a, b) => b.score.compareTo(a.score));
+      }
+      return top.map((e) => e.text).toList();
     } catch (e) {
       _log.warning('RAG query failed: $e');
       return [];
@@ -255,20 +282,98 @@ class RAGMemoryEngine {
     return chunks;
   }
 
-  double _cosineSimilarity(List<double> a, List<double> b) {
+  List<_RagIndexEntry> _ensureIndexLoaded() {
+    if (_indexCache != null) return _indexCache!;
+    if (_box == null) return const [];
+    final all = _box!.getAll();
+    final built = <_RagIndexEntry>[];
+    for (final chunk in all) {
+      built.add(_entryFromChunk(chunk));
+    }
+    _indexCache = built;
+    return built;
+  }
+
+  _RagIndexEntry _entryFromChunk(RAGChunk chunk) {
+    Map<String, dynamic> meta = const {};
+    try {
+      final decoded = jsonDecode(chunk.metadataJson);
+      if (decoded is Map) {
+        meta = Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+
+    final rawWs = meta['workspacePath'] as String?;
+    final canonicalWs = (rawWs != null && rawWs.trim().isNotEmpty)
+        ? p.canonicalize(rawWs.trim())
+        : null;
+
+    return _RagIndexEntry(
+      obxId: chunk.obxId,
+      text: chunk.text,
+      category: meta['category'] as String?,
+      source: meta['source'] as String?,
+      canonicalWorkspacePath: canonicalWs,
+      filePath: meta['filePath'] as String?,
+      modifiedTime: (meta['modifiedTime'] as num?)?.toInt(),
+      unitEmbedding: _normalizeToFloat32(chunk.embedding),
+    );
+  }
+
+  void _removeObxIdsFromIndex(Set<int> removedIds) {
+    if (_indexCache == null || removedIds.isEmpty) return;
+    _indexCache!.removeWhere((e) => removedIds.contains(e.obxId));
+  }
+
+  Future<List<List<double>?>> _embedChunksBounded(
+    List<String> chunks,
+    AIModelProvider provider, {
+    required String model,
+    int maxConcurrency = 4,
+  }) async {
+    final results = List<List<double>?>.filled(chunks.length, null);
+    var nextIndex = 0;
+    final workers = math.min(maxConcurrency, chunks.length);
+
+    Future<void> worker() async {
+      while (true) {
+        final idx = nextIndex++;
+        if (idx >= chunks.length) break;
+        try {
+          results[idx] = await provider.embed(chunks[idx], model: model);
+        } catch (e) {
+          _log.warning('Failed to generate embedding for RAG chunk: $e');
+        }
+      }
+    }
+
+    await Future.wait(List.generate(workers, (_) => worker()));
+    return results;
+  }
+
+  static Float32List? _normalizeToFloat32(List<double>? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    double normSq = 0.0;
+    for (int i = 0; i < raw.length; i++) {
+      final v = raw[i];
+      normSq += v * v;
+    }
+    if (normSq <= 0.0) return null;
+    final invNorm = 1.0 / math.sqrt(normSq);
+    final out = Float32List(raw.length);
+    for (int i = 0; i < raw.length; i++) {
+      out[i] = raw[i] * invNorm;
+    }
+    return out;
+  }
+
+  static double _dotFloat32(Float32List a, Float32List b) {
     if (a.isEmpty || b.isEmpty || a.length != b.length) return 0.0;
     double dotProduct = 0.0;
-    double normA = 0.0;
-    double normB = 0.0;
     for (int i = 0; i < a.length; i++) {
-      final ai = a[i];
-      final bi = b[i];
-      dotProduct += ai * bi;
-      normA += ai * ai;
-      normB += bi * bi;
+      dotProduct += a[i] * b[i];
     }
-    if (normA <= 0.0 || normB <= 0.0) return 0.0;
-    return dotProduct / (math.sqrt(normA) * math.sqrt(normB));
+    return dotProduct;
   }
 
   Future<String> backup() async {
@@ -295,6 +400,7 @@ class RAGMemoryEngine {
         embedding: (item['embedding'] as List<dynamic>?)?.map((e) => (e as num).toDouble()).toList(),
       )).toList();
       _box!.putMany(chunks);
+      _indexCache = null;
       _log.info('Restored ${chunks.length} chunks to RAG memory');
     } catch (e) {
       _log.severe('RAG Restore failed: $e');
@@ -306,6 +412,7 @@ class RAGMemoryEngine {
   Future<void> clear() async {
     if (_box == null) return;
     _box!.removeAll();
+    _indexCache = [];
     _log.info('Cleared all chunks from RAG memory');
   }
 
@@ -363,27 +470,21 @@ class RAGMemoryEngine {
       }
 
       // Get existing chunks for "workspace_rag" belonging to this workspace
-      final allChunks = _box!.getAll();
-      final workspaceChunks = allChunks.where((c) {
-        try {
-          final meta = c.metadata;
-          if (meta['source'] != 'workspace_rag') return false;
-          final chunkWs = meta['workspacePath'] as String?;
-          return chunkWs == null || p.canonicalize(chunkWs) == canonicalWorkspace;
-        } catch (_) {
-          return false;
-        }
+      // directly from the pre-parsed in-memory index.
+      final workspaceEntries = _ensureIndexLoaded().where((e) {
+        if (e.source != 'workspace_rag') return false;
+        return e.canonicalWorkspacePath == null ||
+            e.canonicalWorkspacePath == canonicalWorkspace;
       }).toList();
 
       // Find the modified time of the files stored in the DB
       final dbFilesModifiedTime = <String, int>{};
-      final chunksByFile = <String, List<RAGChunk>>{};
-      for (final chunk in workspaceChunks) {
-        final meta = chunk.metadata;
-        final filePath = meta['filePath'] as String?;
-        final modifiedTime = meta['modifiedTime'] as int?;
+      final chunkIdsByFile = <String, List<int>>{};
+      for (final entry in workspaceEntries) {
+        final filePath = entry.filePath;
+        final modifiedTime = entry.modifiedTime;
         if (filePath != null && modifiedTime != null) {
-          chunksByFile.putIfAbsent(filePath, () => []).add(chunk);
+          chunkIdsByFile.putIfAbsent(filePath, () => []).add(entry.obxId);
           final currentMax = dbFilesModifiedTime[filePath] ?? 0;
           if (modifiedTime > currentMax) {
             dbFilesModifiedTime[filePath] = modifiedTime;
@@ -426,15 +527,16 @@ class RAGMemoryEngine {
         );
       }
 
-      // 2. Index new/modified files (smallest first)
+      // 2. Index new/modified files (smallest first, batch putMany per file)
       for (final item in filesToIndex) {
         final filePath = item['filePath'] as String;
         final mTime = item['mTime'] as int;
 
         // Delete any existing chunks for this file first
-        final existing = chunksByFile[filePath];
-        if (existing != null && existing.isNotEmpty) {
-          _box!.removeMany(existing.map((c) => c.obxId).toList());
+        final existingIds = chunkIdsByFile[filePath];
+        if (existingIds != null && existingIds.isNotEmpty) {
+          _box!.removeMany(existingIds);
+          _removeObxIdsFromIndex(existingIds.toSet());
         }
 
         final file = File(p.join(ragDir.path, filePath));
@@ -444,20 +546,39 @@ class RAGMemoryEngine {
           if (text.trim().isEmpty) continue;
 
           final chunks = _chunkText(text, config.chunkSize, config.chunkOverlap);
-          for (final chunkText in chunks) {
-            final embedding = await provider.embed(chunkText, model: config.embeddingModel);
-            final chunk = RAGChunk(
-              uuid: _uuid.v4(),
-              text: chunkText,
-              metadataJson: jsonEncode({
-                'source': 'workspace_rag',
-                'workspacePath': canonicalWorkspace,
-                'filePath': filePath,
-                'modifiedTime': mTime,
-              }),
-              embedding: embedding,
+          if (chunks.isEmpty) continue;
+
+          final embeddings = await _embedChunksBounded(
+            chunks,
+            provider,
+            model: config.embeddingModel,
+          );
+          final encodedMeta = jsonEncode({
+            'source': 'workspace_rag',
+            'workspacePath': canonicalWorkspace,
+            'filePath': filePath,
+            'modifiedTime': mTime,
+          });
+          final newChunks = <RAGChunk>[];
+          for (int i = 0; i < chunks.length; i++) {
+            final emb = embeddings[i];
+            if (emb == null) continue;
+            newChunks.add(
+              RAGChunk(
+                uuid: _uuid.v4(),
+                text: chunks[i],
+                metadataJson: encodedMeta,
+                embedding: emb,
+              ),
             );
-            _box!.put(chunk);
+          }
+          if (newChunks.isNotEmpty) {
+            _box!.putMany(newChunks);
+            if (_indexCache != null) {
+              for (final c in newChunks) {
+                _indexCache!.add(_entryFromChunk(c));
+              }
+            }
           }
         } catch (e) {
           _log.severe('Failed to index workspace file $filePath: $e');
@@ -504,39 +625,33 @@ class RAGMemoryEngine {
 
   void _cleanAllWorkspaceRagChunks() {
     if (_box == null) return;
-    final allChunks = _box!.getAll();
-    final toDelete = <int>[];
-    for (final chunk in allChunks) {
-      try {
-        final meta = chunk.metadata;
-        if (meta['source'] == 'workspace_rag') {
-          toDelete.add(chunk.obxId);
-        }
-      } catch (_) {}
-    }
+    final entries = _ensureIndexLoaded();
+    final toDelete = entries
+        .where((e) => e.source == 'workspace_rag')
+        .map((e) => e.obxId)
+        .toList();
     if (toDelete.isNotEmpty) {
       _box!.removeMany(toDelete);
+      _removeObxIdsFromIndex(toDelete.toSet());
       _log.info('Removed all (${toDelete.length}) workspace RAG chunks');
     }
   }
 
   void _cleanWorkspaceRagChunksForWorkspace(String canonicalWorkspace) {
     if (_box == null) return;
-    final allChunks = _box!.getAll();
-    final toDelete = <int>[];
-    for (final chunk in allChunks) {
-      try {
-        final meta = chunk.metadata;
-        if (meta['source'] == 'workspace_rag') {
-          final chunkWs = meta['workspacePath'] as String?;
-          if (chunkWs == null || p.canonicalize(chunkWs) == canonicalWorkspace) {
-            toDelete.add(chunk.obxId);
-          }
-        }
-      } catch (_) {}
-    }
+    final entries = _ensureIndexLoaded();
+    final toDelete = entries
+        .where(
+          (e) =>
+              e.source == 'workspace_rag' &&
+              (e.canonicalWorkspacePath == null ||
+                  e.canonicalWorkspacePath == canonicalWorkspace),
+        )
+        .map((e) => e.obxId)
+        .toList();
     if (toDelete.isNotEmpty) {
       _box!.removeMany(toDelete);
+      _removeObxIdsFromIndex(toDelete.toSet());
       _log.info(
         'Removed ${toDelete.length} workspace RAG chunks for $canonicalWorkspace',
       );
@@ -550,28 +665,45 @@ class RAGMemoryEngine {
     if (_box == null) return;
     final canonicalWs =
         workspacePath != null ? p.canonicalize(workspacePath) : null;
-    final allChunks = _box!.getAll();
-    final toDelete = <int>[];
-    for (final chunk in allChunks) {
-      try {
-        final meta = chunk.metadata;
-        if (meta['source'] == 'workspace_rag') {
-          final chunkWs = meta['workspacePath'] as String?;
+    final entries = _ensureIndexLoaded();
+    final toDelete = entries
+        .where((e) {
+          if (e.source != 'workspace_rag') return false;
           if (canonicalWs != null &&
-              chunkWs != null &&
-              p.canonicalize(chunkWs) != canonicalWs) {
-            continue;
+              e.canonicalWorkspacePath != null &&
+              e.canonicalWorkspacePath != canonicalWs) {
+            return false;
           }
-          final filePath = meta['filePath'] as String?;
-          if (filePath == null || filesToDelete.contains(filePath)) {
-            toDelete.add(chunk.obxId);
-          }
-        }
-      } catch (_) {}
-    }
+          return e.filePath == null || filesToDelete.contains(e.filePath);
+        })
+        .map((e) => e.obxId)
+        .toList();
     if (toDelete.isNotEmpty) {
       _box!.removeMany(toDelete);
+      _removeObxIdsFromIndex(toDelete.toSet());
       _log.info('Removed ${toDelete.length} workspace RAG chunks');
     }
   }
+}
+
+class _RagIndexEntry {
+  const _RagIndexEntry({
+    required this.obxId,
+    required this.text,
+    required this.category,
+    required this.source,
+    required this.canonicalWorkspacePath,
+    required this.filePath,
+    required this.modifiedTime,
+    required this.unitEmbedding,
+  });
+
+  final int obxId;
+  final String text;
+  final String? category;
+  final String? source;
+  final String? canonicalWorkspacePath;
+  final String? filePath;
+  final int? modifiedTime;
+  final Float32List? unitEmbedding;
 }

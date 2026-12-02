@@ -8,6 +8,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'app_markdown_styles.dart';
+import 'app_styles.dart';
 import 'code_block_widget.dart';
 import '../../providers/gateway_provider.dart';
 import '../../core/models/session_target.dart';
@@ -485,11 +486,12 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: ElevatedButton.icon(
+                              child: AppActionButton(
                                 onPressed: () => _sendConfirmation('ja'),
-                                icon: const Icon(Icons.check, size: 18),
-                                label: Text('settings.security.hitl_yes'.tr()),
-                                style: ElevatedButton.styleFrom(
+                                icon: Icons.check,
+                                label: 'settings.security.hitl_yes',
+                                uppercase: false,
+                                style: OutlinedButton.styleFrom(
                                   backgroundColor: AppColors.primary.withValues(
                                     alpha: 0.2,
                                   ),
@@ -501,10 +503,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                                     borderRadius: BorderRadius.circular(
                                       AppConstants.borderRadiusSmall,
                                     ),
-                                    side: BorderSide(
-                                      color: AppColors.primary.withValues(
-                                        alpha: 0.3,
-                                      ),
+                                  ),
+                                  side: BorderSide(
+                                    color: AppColors.primary.withValues(
+                                      alpha: 0.3,
                                     ),
                                   ),
                                   elevation: 0,
@@ -513,11 +515,12 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: ElevatedButton.icon(
+                              child: AppActionButton(
                                 onPressed: () => _sendConfirmation('no'),
-                                icon: const Icon(Icons.close, size: 18),
-                                label: Text('settings.security.hitl_no'.tr()),
-                                style: ElevatedButton.styleFrom(
+                                icon: Icons.close,
+                                label: 'settings.security.hitl_no',
+                                uppercase: false,
+                                style: OutlinedButton.styleFrom(
                                   backgroundColor: AppColors.error.withValues(
                                     alpha: 0.2,
                                   ),
@@ -529,10 +532,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                                     borderRadius: BorderRadius.circular(
                                       AppConstants.borderRadiusSmall,
                                     ),
-                                    side: BorderSide(
-                                      color: AppColors.error.withValues(
-                                        alpha: 0.3,
-                                      ),
+                                  ),
+                                  side: BorderSide(
+                                    color: AppColors.error.withValues(
+                                      alpha: 0.3,
                                     ),
                                   ),
                                   elevation: 0,
@@ -705,16 +708,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
       return;
     }
 
-    // JA pressed: reset hitl state, then send confirmation to agent
+    // JA pressed: reset hitl state, then send confirmation silently to agent
     hitlNotifier.reset(sid);
 
     final notifier = ref.read(chatProvider.notifier);
-    notifier.addMessageEntry(sid, {
-      'role': 'user',
-      'content': answer,
-      'timestamp': DateTime.now().toIso8601String(),
-      'attachments': [],
-    });
     notifier.setProcessing(sid, true);
 
     final sessions = ref.read(sessionsProvider);
@@ -732,8 +729,11 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
         'model': target.isPinned ? target.model : null,
         'provider': target.isPinned ? target.provider : null,
         'attachments': [],
+        'hitlConfirmed': true,
       });
-    } catch (_) {}
+    } catch (_) {
+      notifier.setProcessing(sid, false);
+    }
   }
 
   Widget _buildErrorRecoveryButton() {
@@ -790,7 +790,7 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: ElevatedButton.icon(
+                child: AppActionButton(
                   onPressed: () async {
                     const text = 'continue';
                     final notifier = ref.read(chatProvider.notifier);
@@ -824,9 +824,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                       });
                     } catch (_) {}
                   },
-                  icon: const Icon(Icons.play_arrow_outlined, size: 18),
-                  label: const Text('Weiter'),
-                  style: ElevatedButton.styleFrom(
+                  icon: Icons.play_arrow_outlined,
+                  label: 'Weiter',
+                  uppercase: false,
+                  style: OutlinedButton.styleFrom(
                     backgroundColor: AppColors.primary.withValues(alpha: 0.2),
                     foregroundColor: AppColors.primary,
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -834,9 +835,9 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                       borderRadius: BorderRadius.circular(
                         AppConstants.borderRadiusSmall,
                       ),
-                      side: BorderSide(
-                        color: AppColors.primary.withValues(alpha: 0.3),
-                      ),
+                    ),
+                    side: BorderSide(
+                      color: AppColors.primary.withValues(alpha: 0.3),
                     ),
                     elevation: 0,
                   ),

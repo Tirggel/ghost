@@ -6,9 +6,12 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
+import '../../infra/errors.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
+import 'http_client_pool.dart';
 import 'model_capability_resolver.dart';
+import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.GeminiProvider');
 
@@ -17,10 +20,16 @@ class GeminiProvider extends AIModelProvider {
   GeminiProvider({
     required this.apiKey,
     required this.model,
-  });
+    this.baseUrl = 'https://generativelanguage.googleapis.com/v1beta',
+    http.Client? httpClient,
+  }) : _httpClient = httpClient;
 
   final String apiKey;
   final String model;
+  final String baseUrl;
+  final http.Client? _httpClient;
+
+  http.Client get _client => _httpClient ?? ProviderHttpPool.shared;
 
   @override
   String get providerId => 'google';
@@ -59,7 +68,21 @@ class GeminiProvider extends AIModelProvider {
   }) async {
     final normalizedModel =
         model.startsWith('models/') ? model : 'models/$model';
-    final interceptingClient = _InterceptingHttpClient(http.Client());
+    final history = _convertToGeminiHistory(messages);
+
+    if (onPartialResponse != null) {
+      return _streamChat(
+        normalizedModel: normalizedModel,
+        history: history,
+        systemPrompt: systemPrompt,
+        maxTokens: maxTokens,
+        temperature: temperature,
+        tools: tools,
+        onPartialResponse: onPartialResponse,
+      );
+    }
+
+    final interceptingClient = _InterceptingHttpClient(_client);
 
     try {
       final generativeModel = GenerativeModel(
@@ -68,10 +91,8 @@ class GeminiProvider extends AIModelProvider {
         httpClient: interceptingClient,
         systemInstruction:
             systemPrompt != null ? Content.system(systemPrompt) : null,
-        tools: tools != null ? [_buildTools(tools)] : null,
+        tools: (tools != null && tools.isNotEmpty) ? [_buildTools(tools)] : null,
       );
-
-      final history = _convertToGeminiHistory(messages);
 
       final response = await generativeModel.generateContent(
         history,
@@ -176,6 +197,185 @@ class GeminiProvider extends AIModelProvider {
     }
   }
 
+  Future<AIResponse> _streamChat({
+    required String normalizedModel,
+    required List<Content> history,
+    required String? systemPrompt,
+    required int maxTokens,
+    required double temperature,
+    required List<ToolDefinition>? tools,
+    required void Function(String chunk) onPartialResponse,
+  }) async {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    final uri = Uri.parse(
+      '$cleanBase/$normalizedModel:streamGenerateContent?alt=sse&key=$apiKey',
+    );
+    final body = <String, dynamic>{
+      'contents': history.map((c) => c.toJson()).toList(),
+      'generationConfig': GenerationConfig(
+        maxOutputTokens: maxTokens,
+        temperature: temperature,
+      ).toJson(),
+      if (tools != null && tools.isNotEmpty)
+        'tools': [_buildTools(tools).toJson()],
+      if (systemPrompt != null && systemPrompt.isNotEmpty)
+        'systemInstruction': Content.system(systemPrompt).toJson(),
+    };
+
+    final coalescer = StreamChunkCoalescer(onPartialResponse);
+    final visibleBuffer = StringBuffer();
+    final reasoningBuffer = StringBuffer();
+    final rawCalls = <({String name, Map<String, dynamic> args, String? sig})>[];
+    String? extractedThoughtSignature;
+    String? stopReason;
+    int inputTokens = 0;
+    int outputTokens = 0;
+    bool hasUsage = false;
+
+    try {
+      final request = http.Request('POST', uri)
+        ..headers.addAll({
+          'content-type': 'application/json',
+          'Accept': 'text/event-stream',
+        })
+        ..body = jsonEncode(body);
+
+      final streamedResponse = await _client.send(request).timeout(
+        const Duration(seconds: 180),
+        onTimeout: () => throw TimeoutException(
+          'Request to Google Gemini ($model) timed out after 180s',
+        ),
+      );
+
+      if (streamedResponse.statusCode != 200) {
+        final errorBody = await streamedResponse.stream.bytesToString();
+        _log.severe(
+          'Gemini API error: ${streamedResponse.statusCode} - $errorBody',
+        );
+        throw ProviderError(
+          'Gemini API error (${streamedResponse.statusCode}): $errorBody',
+          provider: providerId,
+        );
+      }
+
+      await for (final line in streamedResponse.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        final payload = trimmed.substring(5).trim();
+        if (payload.isEmpty || payload == '[DONE]') continue;
+
+        Map<String, dynamic> data;
+        try {
+          final decoded = jsonDecode(payload);
+          if (decoded is! Map<String, dynamic>) continue;
+          data = decoded;
+        } catch (_) {
+          continue;
+        }
+
+        final usage = data['usageMetadata'];
+        if (usage is Map) {
+          inputTokens = (usage['promptTokenCount'] as num?)?.toInt() ?? inputTokens;
+          outputTokens =
+              (usage['candidatesTokenCount'] as num?)?.toInt() ?? outputTokens;
+          hasUsage = true;
+        }
+
+        final candidates = data['candidates'] as List<dynamic>?;
+        if (candidates == null || candidates.isEmpty) {
+          final feedback = data['promptFeedback'];
+          if (feedback is Map && feedback['blockReason'] != null) {
+            throw ProviderError(
+              'Gemini response blocked (${feedback['blockReason']}): '
+              '${feedback['blockReasonMessage'] ?? ''}',
+              provider: providerId,
+            );
+          }
+          continue;
+        }
+
+        final first = candidates.first;
+        if (first is! Map) continue;
+        if (first['finishReason'] != null) {
+          stopReason = first['finishReason']?.toString();
+        }
+        final content = first['content'];
+        final parts = content is Map ? content['parts'] as List<dynamic>? : null;
+        if (parts == null) continue;
+
+        for (final part in parts) {
+          if (part is! Map) continue;
+          final rawPartSig =
+              part['thoughtSignature'] ?? part['thought_signature'];
+          final fc = part['functionCall'];
+          final rawFcSig = fc is Map
+              ? (fc['thoughtSignature'] ?? fc['thought_signature'])
+              : null;
+          final partSig = (rawPartSig is String && rawPartSig.isNotEmpty)
+              ? rawPartSig
+              : (rawFcSig is String && rawFcSig.isNotEmpty ? rawFcSig : null);
+          if (extractedThoughtSignature == null && partSig != null) {
+            extractedThoughtSignature = partSig;
+          }
+
+          final text = part['text'] as String?;
+          if (text != null && text.isNotEmpty) {
+            if (part['thought'] == true) {
+              reasoningBuffer.write(text);
+            } else {
+              visibleBuffer.write(text);
+              coalescer.add(text);
+            }
+          }
+
+          if (fc is Map) {
+            final name = fc['name']?.toString() ?? '';
+            if (name.isNotEmpty) {
+              final rawArgs = fc['args'];
+              final args = rawArgs is Map
+                  ? Map<String, dynamic>.from(rawArgs)
+                  : <String, dynamic>{};
+              rawCalls.add((name: name, args: args, sig: partSig));
+            }
+          }
+        }
+      }
+
+      final baseMicros = DateTime.now().microsecondsSinceEpoch;
+      final toolCalls = <ToolCall>[];
+      for (int idx = 0; idx < rawCalls.length; idx++) {
+        final call = rawCalls[idx];
+        final sig =
+            call.sig ?? (idx == 0 ? extractedThoughtSignature : null);
+        toolCalls.add(
+          ToolCall(
+            id: 'gemini-$baseMicros-$idx',
+            name: call.name,
+            arguments: call.args,
+            thoughtSignature: sig,
+          ),
+        );
+      }
+
+      return AIResponse(
+        content: visibleBuffer.toString(),
+        reasoningContent:
+            reasoningBuffer.isNotEmpty ? reasoningBuffer.toString() : null,
+        toolCalls: toolCalls,
+        stopReason: stopReason,
+        usage: hasUsage
+            ? TokenUsage(inputTokens: inputTokens, outputTokens: outputTokens)
+            : null,
+      );
+    } finally {
+      coalescer.close();
+    }
+  }
+
   @override
   Future<List<double>> embed(String text, {String? model}) async {
     final embedModel = model ?? 'text-embedding-004';
@@ -183,7 +383,7 @@ class GeminiProvider extends AIModelProvider {
     final url = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:embedContent?key=$apiKey');
 
-    final response = await http.post(
+    final response = await _client.post(
       url,
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
@@ -217,7 +417,7 @@ class GeminiProvider extends AIModelProvider {
     // because it doesn't depend on a specific model permission.
     final url = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey');
-    final response = await http.get(url);
+    final response = await _client.get(url);
 
     if (response.statusCode != 200) {
       final error = jsonDecode(response.body);
@@ -227,11 +427,15 @@ class GeminiProvider extends AIModelProvider {
   }
 
   /// Lists available models for this provider.
-  static Future<List<String>> listModels(String apiKey) async {
+  static Future<List<String>> listModels(
+    String apiKey, {
+    http.Client? httpClient,
+  }) async {
     try {
       final url = Uri.parse(
           'https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey');
-      final response = await http.get(url);
+      final client = httpClient ?? ProviderHttpPool.shared;
+      final response = await client.get(url);
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -478,7 +682,7 @@ class _InterceptingHttpClient extends http.BaseClient {
 
   @override
   void close() {
-    _inner.close();
+    // Do NOT close _inner: it is shared via ProviderHttpPool for Keep-Alive.
     super.close();
   }
 }

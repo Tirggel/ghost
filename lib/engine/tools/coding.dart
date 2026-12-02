@@ -223,10 +223,11 @@ class McpCallTool extends Tool {
 
   @override
   String get description =>
-      'Call a specific tool on a configured MCP server (stdio or Streamable '
-      'HTTP). Use `ghost_lookup_docs` for documentation; this tool is for '
-      'explicit analyzer/linter/automation calls. Calls are scored by System-1 '
-      'and require user confirmation when HITL is enabled.';
+      'Call a specific tool on a configured MCP server (coding servers like '
+      '"mcpserver:dart" or installed MCP skills by slug like '
+      '"yahoo-finance-aktien-analyst" / "binance"). Use `ghost_lookup_docs` '
+      'for documentation. Calls are scored by System-1 and require user '
+      'confirmation when HITL is active.';
 
   @override
   Map<String, dynamic> get inputSchema => {
@@ -235,7 +236,8 @@ class McpCallTool extends Tool {
           'server': {
             'type': 'string',
             'description':
-                'MCP server canonical key or label (e.g. "mcpserver:dart").',
+                'MCP server key, label, or installed MCP skill slug (e.g. '
+                    '"mcpserver:dart" or "yahoo-finance-aktien-analyst").',
           },
           'tool': {
             'type': 'string',
@@ -266,11 +268,14 @@ class McpCallTool extends Tool {
       );
     }
 
-    final config = await runtime.resolveMcpServer(serverQuery);
+    final config = await runtime.resolveMcpServer(
+      serverQuery,
+      agentId: context.agentId,
+    );
     if (config == null) {
       return ToolResult.error(
-        'Unknown MCP server "$serverQuery". Inspect the Ontology Explorer '
-        '(entity type "McpServer") for the configured servers.',
+        'Unknown MCP server "$serverQuery". Check installed MCP skills '
+        '(by slug) or configured McpServer nodes in the Ontology Explorer.',
       );
     }
 

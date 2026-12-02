@@ -90,15 +90,29 @@ class OntologyNode {
   DateTime updatedAt;
 
   @Transient()
+  String? _cachedMetadataJson;
+
+  @Transient()
+  Map<String, dynamic>? _cachedMetadata;
+
+  @Transient()
   Map<String, dynamic> get metadata {
-    if (metadataJson.trim().isEmpty) return const {};
+    if (_cachedMetadata != null && _cachedMetadataJson == metadataJson) {
+      return _cachedMetadata!;
+    }
+    _cachedMetadataJson = metadataJson;
+    if (metadataJson.trim().isEmpty) {
+      return _cachedMetadata = const {};
+    }
     try {
       final decoded = jsonDecode(metadataJson);
       if (decoded is Map) {
-        return Map<String, dynamic>.from(decoded);
+        return _cachedMetadata = Map<String, dynamic>.unmodifiable(
+          Map<String, dynamic>.from(decoded),
+        );
       }
     } catch (_) {}
-    return const {};
+    return _cachedMetadata = const {};
   }
 
   Map<String, dynamic> toJson() => {
@@ -380,7 +394,7 @@ class SkillOntologySummary {
   final String category;
   final bool requiresHitl;
 
-  /// Per-skill opt-outs (see `SkillPolicy`); locked skills ignore them.
+  /// Per-skill opt-outs (see `SkillPolicy`).
   final bool hitlExempt;
   final bool system1Exempt;
 
@@ -390,8 +404,9 @@ class SkillOntologySummary {
   final bool hasPython;
   final bool hasNode;
 
-  /// Critical / financial / security skills keep both gates active.
-  bool get governanceLocked => SkillPolicy.isGovernanceLocked(
+  /// Critical / financial / security skills require confirmation in the UI
+  /// before disabling their gates.
+  bool get isSensitive => SkillPolicy.isSensitiveSkill(
         category: category,
         securityLevel: securityLevel,
       );
@@ -423,10 +438,6 @@ class SkillOntologySummary {
 
     final category = (meta['category'] as String?) ?? 'general';
     final securityLevel = (meta['securityLevel'] as String?) ?? 'standard';
-    final locked = SkillPolicy.isGovernanceLocked(
-      category: category,
-      securityLevel: securityLevel,
-    );
 
     return SkillOntologySummary(
       slug: slug,
@@ -435,8 +446,8 @@ class SkillOntologySummary {
       category: category,
       requiresHitl:
           requiresHitlOverride ?? (meta['requiresHitl'] as bool? ?? false),
-      hitlExempt: !locked && SkillPolicy.parseFlag(meta['hitlExempt']),
-      system1Exempt: !locked && SkillPolicy.parseFlag(meta['system1Exempt']),
+      hitlExempt: SkillPolicy.parseFlag(meta['hitlExempt']),
+      system1Exempt: SkillPolicy.parseFlag(meta['system1Exempt']),
       securityLevel: securityLevel,
       dependencies: dependenciesOverride ?? rawDeps,
       hasMcp: meta['hasMcp'] as bool? ?? false,

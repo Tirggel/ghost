@@ -26,6 +26,20 @@ class DesignSystemsTab extends ConsumerStatefulWidget {
 }
 
 class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with SettingsSaveMixin {
+  String? _activeAction;
+
+  Future<void> _runAction(
+    String action,
+    Future<void> Function() task, {
+    String? successMessage,
+  }) async {
+    if (mounted) setState(() => _activeAction = action);
+    try {
+      await handleSave(task, successMessage: successMessage);
+    } finally {
+      if (mounted) setState(() => _activeAction = null);
+    }
+  }
 
   Future<void> _downloadFromUrl() async {
     final urlController = TextEditingController();
@@ -66,7 +80,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
     );
 
     if (confirmed == true && urlController.text.isNotEmpty) {
-      await handleSave(() async {
+      await _runAction('download', () async {
         await ref
             .read(configProvider.notifier)
             .addDesignSystemFromUrl(urlController.text);
@@ -91,7 +105,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
 
     if (result == null) return;
 
-    await handleSave(() async {
+    await _runAction('install', () async {
       final file = result!.files.single;
       final extension = file.extension?.toLowerCase();
 
@@ -124,7 +138,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
   }
 
   Future<void> _backupDesignSystems() async {
-    await handleSave(() async {
+    await _runAction('backup', () async {
       final data = await ref.read(configProvider.notifier).backupDesignSystems();
       if (data == null) return;
 
@@ -142,7 +156,7 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
   }
 
   Future<void> _restoreDesignSystems() async {
-    await handleSave(() async {
+    await _runAction('restore', () async {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
@@ -202,24 +216,43 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
             AppActionButton(
               label: 'settings.design_systems.install',
               icon: Icons.upload_file,
-              onPressed: isSaveLoading ? null : _installDesignSystem,
-              isLoading: isSaveLoading,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _installDesignSystem();
+                    },
+              isLoading: _activeAction == 'install',
               isPrimary: true,
             ),
             AppActionButton(
               label: 'settings.design_systems.download_url',
               icon: Icons.cloud_download,
-              onPressed: isSaveLoading ? null : _downloadFromUrl,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _downloadFromUrl();
+                    },
+              isLoading: _activeAction == 'download',
             ),
             AppActionButton(
               label: 'settings.design_systems.backup',
               icon: Icons.backup,
-              onPressed: isSaveLoading ? null : _backupDesignSystems,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _backupDesignSystems();
+                    },
+              isLoading: _activeAction == 'backup',
             ),
             AppActionButton(
               label: 'settings.design_systems.restore',
               icon: Icons.restore,
-              onPressed: isSaveLoading ? null : _restoreDesignSystems,
+              onPressed: isSaveLoading || _activeAction != null
+                  ? null
+                  : () {
+                      _restoreDesignSystems();
+                    },
+              isLoading: _activeAction == 'restore',
             ),
           ],
         ),

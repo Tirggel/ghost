@@ -12,6 +12,7 @@
 // to the online fallback CodingAgent instead of blocking the turn.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
@@ -161,32 +162,43 @@ class CodingRouter {
     }
 
     try {
-      final entries = root.list(recursive: true, followLinks: false);
-      await for (final entity in entries) {
-        if (entity is! File) continue;
-        final relative = p.relative(entity.path, from: workspaceDir);
-        if (_isIgnored(relative)) continue;
+      // Explicit BFS walk so ignored directories (.git, node_modules, build,
+      // .dart_tool, .venv, ...) are pruned before descending into them.
+      final queue = Queue<({Directory dir, int depth})>()
+        ..add((dir: root, depth: 0));
 
-        final depth = p.split(relative).length;
-        if (depth > maxScanDepth) continue;
+      while (queue.isNotEmpty && fileCount < maxScanFiles) {
+        final current = queue.removeFirst();
+        if (current.depth >= maxScanDepth) continue;
 
-        fileCount++;
-        if (fileCount > maxScanFiles) break;
+        await for (final entity
+            in current.dir.list(recursive: false, followLinks: false)) {
+          if (fileCount >= maxScanFiles) break;
+          final name = p.basename(entity.path);
+          if (entity is Directory) {
+            if (_ignoredSegments.contains(name)) continue;
+            if (current.depth + 1 < maxScanDepth) {
+              queue.add((dir: entity, depth: current.depth + 1));
+            }
+            continue;
+          }
+          if (entity is! File) continue;
 
-        final name = p.basename(relative);
-        final lower = name.toLowerCase();
-        if (_manifests.contains(lower)) {
-          primaryManifest ??= lower;
-          final language = _manifestLanguage(lower);
+          fileCount++;
+          final lower = name.toLowerCase();
+          if (_manifests.contains(lower)) {
+            primaryManifest ??= lower;
+            final language = _manifestLanguage(lower);
+            if (language != null) {
+              counts[language] = (counts[language] ?? 0) + 1;
+            }
+          }
+
+          final extension = p.extension(lower);
+          final language = CodingLanguage.fromExtension(extension);
           if (language != null) {
             counts[language] = (counts[language] ?? 0) + 1;
           }
-        }
-
-        final extension = p.extension(lower);
-        final language = CodingLanguage.fromExtension(extension);
-        if (language != null) {
-          counts[language] = (counts[language] ?? 0) + 1;
         }
       }
     } catch (e) {
@@ -244,11 +256,6 @@ class CodingRouter {
     'target',
     '.next',
   };
-
-  bool _isIgnored(String relative) {
-    final segments = p.split(relative);
-    return segments.any(_ignoredSegments.contains);
-  }
 
   String? _manifestLanguage(String manifest) {
     switch (manifest) {
@@ -368,7 +375,8 @@ class CodingRouter {
 
     final estimatedTokens = (prompt.length / 4).ceil();
     final evaluated = <Map<String, dynamic>>[];
-    final usable = <_Candidate>[];
+    final probeCandidates = <_Candidate>[];
+    final probeIndexByCandidate = <int, int>{};
 
     for (final candidate in candidates) {
       final endpoint = candidate.endpoint;
@@ -384,12 +392,29 @@ class CodingRouter {
         evaluated.add(_evaluate(candidate, 'prompt too large for ctx'));
         continue;
       }
-      final online = await probe.isOnline(endpoint, storage: storage);
+      probeIndexByCandidate[probeCandidates.length] = evaluated.length;
+      evaluated.add(_evaluate(candidate, 'pending'));
+      probeCandidates.add(candidate);
+    }
+
+    final probeResults = probeCandidates.isEmpty
+        ? const <bool>[]
+        : await Future.wait(
+            probeCandidates.map(
+              (c) => probe.isOnline(c.endpoint, storage: storage),
+            ),
+          );
+
+    final usable = <_Candidate>[];
+    for (int i = 0; i < probeCandidates.length; i++) {
+      final candidate = probeCandidates[i];
+      final online = probeResults[i];
+      final evalIdx = probeIndexByCandidate[i]!;
       if (!online) {
-        evaluated.add(_evaluate(candidate, 'endpoint offline'));
+        evaluated[evalIdx] = _evaluate(candidate, 'endpoint offline');
         continue;
       }
-      evaluated.add(_evaluate(candidate, 'available'));
+      evaluated[evalIdx] = _evaluate(candidate, 'available');
       usable.add(candidate);
     }
 

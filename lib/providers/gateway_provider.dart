@@ -1339,9 +1339,9 @@ final designSystemsProvider = FutureProvider<List<dynamic>>((ref) async {
 final currentModelCapabilitiesProvider = FutureProvider<ModelCapabilityInfo>((
   ref,
 ) async {
-  final config = ref.watch(configProvider);
-  final provider = config.agent.provider;
-  final model = config.agent.model;
+  final (provider, model) = ref.watch(
+    configProvider.select((c) => (c.agent.provider, c.agent.model)),
+  );
 
   if (provider == null || model == null || provider.isEmpty || model.isEmpty) {
     return ModelCapabilityInfo.unknown('no model configured');

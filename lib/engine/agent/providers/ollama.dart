@@ -17,8 +17,11 @@ import '../../infra/errors.dart';
 import '../../models/message.dart';
 import '../../models/provider.dart';
 import '../../coding/inference_endpoint.dart';
+import 'envelope_stream_extractor.dart';
+import 'http_client_pool.dart';
 import 'schema_adapter.dart';
 import 'model_capability_resolver.dart';
+import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.OllamaProvider');
 
@@ -38,8 +41,10 @@ class OllamaProvider implements AIModelProvider, FimCapable {
     String? displayName,
     String? providerId,
     this.adapter = const ToolSchemaAdapter(),
+    http.Client? httpClient,
   })  : _displayName = displayName,
-        _providerId = providerId ?? 'ollama';
+        _providerId = providerId ?? 'ollama',
+        _httpClient = httpClient;
 
   final String baseUrl;
   final String apiKey;
@@ -55,6 +60,9 @@ class OllamaProvider implements AIModelProvider, FimCapable {
   final ToolSchemaAdapter adapter;
   final String? _displayName;
   final String _providerId;
+  final http.Client? _httpClient;
+
+  http.Client get _client => _httpClient ?? ProviderHttpPool.shared;
 
   final String model;
 
@@ -151,24 +159,14 @@ class OllamaProvider implements AIModelProvider, FimCapable {
     void Function(String chunk) onPartialResponse,
     SchemaMode mode,
   ) async {
-    final client = http.Client();
+    final client = _client;
+    final coalescer = StreamChunkCoalescer(onPartialResponse);
+    final extractor = EnvelopeContentStreamExtractor();
     final contentBuffer = StringBuffer();
     final reasoningBuffer = StringBuffer();
     final toolCalls = <ToolCall>[];
     TokenUsage? usage;
     String? finishReason;
-
-    final flushBuffer = StringBuffer();
-    Timer? flushTimer;
-
-    void flush() {
-      flushTimer?.cancel();
-      flushTimer = null;
-      if (flushBuffer.isEmpty) return;
-      final chunk = flushBuffer.toString();
-      flushBuffer.clear();
-      onPartialResponse(chunk);
-    }
 
     try {
       final request = http.Request('POST', Uri.parse('$_base/api/chat'))
@@ -215,28 +213,28 @@ class OllamaProvider implements AIModelProvider, FimCapable {
 
         final message = data['message'];
         if (message is Map) {
-          final content = message['content'];
-          if (content is String && content.isNotEmpty) {
-            contentBuffer.write(content);
-            flushBuffer.write(content);
-            if (flushBuffer.length >= 25 ||
-                content.contains('\n') ||
-                content.endsWith('. ')) {
-              flush();
-            } else {
-              flushTimer ??= Timer(const Duration(milliseconds: 25), flush);
-            }
-          }
-          final thinking = message['thinking'];
-          if (thinking is String && thinking.isNotEmpty) {
-            reasoningBuffer.write(thinking);
-          }
           final calls = message['tool_calls'];
           if (calls is List) {
             for (final call in calls) {
               final parsed = _parseToolCall(call);
               if (parsed != null) toolCalls.add(parsed);
             }
+          }
+          final content = message['content'];
+          if (content is String && content.isNotEmpty) {
+            contentBuffer.write(content);
+            if (mode == SchemaMode.nativeTools || toolCalls.isNotEmpty) {
+              coalescer.add(content);
+            } else {
+              final visibleDelta = extractor.addChunk(content);
+              if (visibleDelta.isNotEmpty) {
+                coalescer.add(visibleDelta);
+              }
+            }
+          }
+          final thinking = message['thinking'];
+          if (thinking is String && thinking.isNotEmpty) {
+            reasoningBuffer.write(thinking);
           }
         }
 
@@ -269,9 +267,7 @@ class OllamaProvider implements AIModelProvider, FimCapable {
         stopReason: finishReason,
       );
     } finally {
-      flushTimer?.cancel();
-      flush();
-      client.close();
+      coalescer.close();
     }
   }
 
@@ -467,7 +463,7 @@ class OllamaProvider implements AIModelProvider, FimCapable {
     Duration? timeout,
   }) async {
     final uri = Uri.parse('$_base$path');
-    final response = await http
+    final response = await _client
         .post(
           uri,
           headers: {
@@ -504,7 +500,7 @@ class OllamaProvider implements AIModelProvider, FimCapable {
   Future<bool> isAvailable() async {
     if (baseUrl.trim().isEmpty) return false;
     try {
-      final response = await http
+      final response = await _client
           .get(Uri.parse('$_base/api/tags'))
           .timeout(const Duration(milliseconds: 500));
       return response.statusCode == 200;
@@ -515,7 +511,7 @@ class OllamaProvider implements AIModelProvider, FimCapable {
 
   @override
   Future<void> testConnection() async {
-    final response = await http
+    final response = await _client
         .get(Uri.parse('$_base/api/tags'))
         .timeout(const Duration(seconds: 5));
     if (response.statusCode != 200) {
@@ -529,13 +525,16 @@ class OllamaProvider implements AIModelProvider, FimCapable {
   /// Lists installed models via `/api/tags`.
   static Future<List<String>> listModels({
     String baseUrl = 'http://localhost:11434',
+    http.Client? httpClient,
   }) async {
     var url = baseUrl.trim();
     while (url.endsWith('/')) {
       url = url.substring(0, url.length - 1);
     }
-    final response =
-        await http.get(Uri.parse('$url/api/tags')).timeout(const Duration(seconds: 5));
+    final client = httpClient ?? ProviderHttpPool.shared;
+    final response = await client
+        .get(Uri.parse('$url/api/tags'))
+        .timeout(const Duration(seconds: 5));
     if (response.statusCode != 200) return const [];
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     final models = data['models'];

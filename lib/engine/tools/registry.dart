@@ -252,6 +252,12 @@ class ToolRegistry {
     return profileAllow.contains(toolName);
   }
 
+  /// Check if a tool is blocked when Network Isolation (`restrictNetwork`) is active.
+  static bool isBlockedByNetworkIsolation(String toolName) {
+    final webTools = ToolGroups.groups['group:web'] ?? const [];
+    return webTools.contains(toolName);
+  }
+
   /// Execute a tool by name with policy enforcement.
   Future<ToolResult> execute(
     String toolName,
@@ -267,15 +273,12 @@ class ToolRegistry {
     }
 
     // Check Network Isolation
-    if (context.restrictNetwork) {
-      final webTools = ToolGroups.groups['group:web'] ?? [];
-      if (webTools.contains(toolName)) {
-        throw ToolError(
-          'Tool "$toolName" is blocked by Network Isolation policy',
-          toolName: toolName,
-          code: 'NETWORK_RESTRICTED',
-        );
-      }
+    if (context.restrictNetwork && isBlockedByNetworkIsolation(toolName)) {
+      throw ToolError(
+        'Tool "$toolName" is blocked by Network Isolation policy',
+        toolName: toolName,
+        code: 'NETWORK_RESTRICTED',
+      );
     }
 
     final tool = _tools[toolName];
@@ -307,9 +310,13 @@ class ToolRegistry {
   Set<String> get toolNames => _tools.keys.toSet();
 
   /// Get definitions for all allowed tools (for model context).
-  List<Map<String, dynamic>> getToolDefinitions() {
+  List<Map<String, dynamic>> getToolDefinitions({bool restrictNetwork = false}) {
     return _tools.entries
-        .where((e) => isAllowed(e.key))
+        .where(
+          (e) =>
+              isAllowed(e.key) &&
+              !(restrictNetwork && isBlockedByNetworkIsolation(e.key)),
+        )
         .map(
           (e) => {
             'name': e.value.name,

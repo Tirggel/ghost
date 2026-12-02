@@ -8,10 +8,11 @@
 //                and the smart HITL intent check).
 //
 // The opt-outs are persisted per skill in its own `_meta.json`
-// ([SkillPolicyKeys.hitlExempt] / [SkillPolicyKeys.system1Exempt]) so that a
-// deactivated skill (e.g. a simple weather lookup) can act without pausing for
-// confirmation. Critical, financial and security skills are locked and can
-// never opt out.
+// ([SkillPolicyKeys.hitlExempt] / [SkillPolicyKeys.system1Exempt]) so that any
+// skill (e.g. weather or market data lookups) can act without pausing for
+// confirmation. Sensitive skills (critical, financial, security) show a
+// confirmation dialog in the UI before disabling either gate, and mutating
+// payment/order tools keep their runtime safety net regardless of opt-outs.
 
 /// Metadata keys persisted in a skill's `_meta.json`.
 class SkillPolicyKeys {
@@ -28,42 +29,39 @@ class SkillPolicyKeys {
 class SkillPolicy {
   const SkillPolicy._();
 
-  /// Skill categories that must always keep both gates active.
-  static const Set<String> lockedCategories = {'finance', 'security'};
+  /// Skill categories classified as sensitive (prompts for confirmation before
+  /// disabling HITL / System-1 in the UI).
+  static const Set<String> sensitiveCategories = {'finance', 'security'};
 
-  /// Security level that must always keep both gates active.
-  static const String lockedSecurityLevel = 'critical';
+  /// Security level classified as sensitive.
+  static const String sensitiveSecurityLevel = 'critical';
 
-  /// Critical, financial and security skills may not opt out of the runtime
-  /// gates — the UI disables their toggles and the agent ignores flags that
-  /// were written directly into `_meta.json`.
-  static bool isGovernanceLocked({
+  /// Returns `true` when disabling HITL or System-1 on this skill warrants an
+  /// explicit confirmation prompt in the UI.
+  static bool isSensitiveSkill({
     required String category,
     required String securityLevel,
   }) {
     final cat = category.trim().toLowerCase();
     final level = securityLevel.trim().toLowerCase();
-    return lockedCategories.contains(cat) || level == lockedSecurityLevel;
+    return sensitiveCategories.contains(cat) || level == sensitiveSecurityLevel;
   }
 
-  /// Resolves the exemptions that actually apply to one skill.
-  ///
-  /// Locked skills always return `false` for both exemptions, regardless of
-  /// what their metadata claims.
-  static ({bool hitlExempt, bool system1Exempt, bool locked}) forSkill({
+  /// Resolves the exemptions that apply to one skill.
+  static ({bool hitlExempt, bool system1Exempt, bool sensitive}) forSkill({
     required String category,
     required String securityLevel,
     required bool hitlExempt,
     required bool system1Exempt,
   }) {
-    final locked = isGovernanceLocked(
+    final sensitive = isSensitiveSkill(
       category: category,
       securityLevel: securityLevel,
     );
     return (
-      hitlExempt: !locked && hitlExempt,
-      system1Exempt: !locked && system1Exempt,
-      locked: locked,
+      hitlExempt: hitlExempt,
+      system1Exempt: system1Exempt,
+      sensitive: sensitive,
     );
   }
 

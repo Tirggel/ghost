@@ -43,14 +43,23 @@ final chatProvider = NotifierProvider<ChatNotifier, Map<String, ChatState>>(() {
 });
 
 class ChatNotifier extends Notifier<Map<String, ChatState>> {
-  final Map<String, StreamSubscription<dynamic>> _subs = {};
+  StreamSubscription<dynamic>? _gatewaySub;
+  final Map<String, StringBuffer> _streamBuffers = {};
+  final Map<String, Timer> _flushTimers = {};
 
   @override
   Map<String, ChatState> build() {
+    _gatewaySub?.cancel();
+    _gatewaySub =
+        ref.read(gatewayClientProvider).messages.listen(_onGatewayMessage);
     ref.onDispose(() {
-      for (final sub in _subs.values) {
-        sub.cancel();
+      _gatewaySub?.cancel();
+      _gatewaySub = null;
+      for (final timer in _flushTimers.values) {
+        timer.cancel();
       }
+      _flushTimers.clear();
+      _streamBuffers.clear();
     });
     return {};
   }
@@ -59,26 +68,69 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
     return state[sessionId] ?? ChatState.initial();
   }
 
+  void _clearStreamBuffer(String sessionId) {
+    _flushTimers.remove(sessionId)?.cancel();
+    _streamBuffers.remove(sessionId);
+  }
+
+  void _flushStreamBuffer(String sessionId) {
+    _flushTimers.remove(sessionId)?.cancel();
+    final buffer = _streamBuffers.remove(sessionId);
+    if (buffer == null || buffer.isEmpty) return;
+    final current = state[sessionId];
+    if (current == null) return;
+    state = {
+      ...state,
+      sessionId: current.copyWith(
+        isProcessing: true,
+        streamedContent: '${current.streamedContent}${buffer.toString()}',
+      ),
+    };
+  }
+
+  void _handleStreamChunk(String sessionId, String chunk) {
+    if (chunk.isEmpty) return;
+    final current = state[sessionId];
+    if (current == null) return;
+
+    // Emit the very first chunk immediately so UI TTFT stays at 0 ms.
+    if (current.streamedContent.isEmpty && _flushTimers[sessionId] == null) {
+      state = {
+        ...state,
+        sessionId: current.copyWith(
+          isProcessing: true,
+          streamedContent: chunk,
+        ),
+      };
+      return;
+    }
+
+    _streamBuffers.putIfAbsent(sessionId, () => StringBuffer()).write(chunk);
+    _flushTimers[sessionId] ??= Timer(
+      const Duration(milliseconds: 32),
+      () => _flushStreamBuffer(sessionId),
+    );
+  }
+
   void removeSession(String sessionId) {
-    _subs[sessionId]?.cancel();
-    _subs.remove(sessionId);
+    _clearStreamBuffer(sessionId);
     state = Map.fromEntries(state.entries.where((e) => e.key != sessionId));
   }
 
   void removeSessions(Iterable<String> sessionIds) {
     final idSet = sessionIds.toSet();
     for (final id in idSet) {
-      _subs[id]?.cancel();
-      _subs.remove(id);
+      _clearStreamBuffer(id);
     }
     state = Map.fromEntries(state.entries.where((e) => !idSet.contains(e.key)));
   }
 
   void clearAllSessions() {
-    for (final sub in _subs.values) {
-      sub.cancel();
+    for (final timer in _flushTimers.values) {
+      timer.cancel();
     }
-    _subs.clear();
+    _flushTimers.clear();
+    _streamBuffers.clear();
     state = {};
   }
 
@@ -86,41 +138,37 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
     if (state.containsKey(sessionId)) return;
 
     state = {...state, sessionId: ChatState.initial()};
-
-    _listenToStreams(sessionId);
     _loadHistory(sessionId);
   }
 
-  void _listenToStreams(String sessionId) {
-    _subs[sessionId]?.cancel();
-    _subs[sessionId] = ref.read(gatewayClientProvider).messages.listen((msg) {
-      if (msg['method'] == 'agent.stream' &&
-          msg['params']['sessionId'] == sessionId) {
-        final current = _getState(sessionId);
-        state = {
-          ...state,
-          sessionId: current.copyWith(
-            isProcessing: true,
-            streamedContent:
-                current.streamedContent + (msg['params']['chunk'] as String),
-          ),
-        };
-      } else if (msg['method'] == 'agent.activity' &&
-          msg['params']['sessionId'] == sessionId) {
-        final current = _getState(sessionId);
-        final activity = msg['params']['activity'] as String?;
-        state = {
-          ...state,
-          sessionId: current.copyWith(
-            activity: activity?.isEmpty ?? false ? null : activity,
-            clearActivity: activity?.isEmpty ?? true,
-          ),
-        };
-      } else if (msg['method'] == 'agent.response' &&
-          msg['params']['sessionId'] == sessionId) {
-        final current = _getState(sessionId);
-        final messageData = msg['params']['message'] as Map<String, dynamic>;
-        final message = ChatMessage.fromJson(messageData);
+  void _onGatewayMessage(dynamic msg) {
+    if (msg is! Map) return;
+    final params = msg['params'];
+    if (params is! Map) return;
+    final sessionId = params['sessionId'] as String?;
+    if (sessionId == null || !state.containsKey(sessionId)) return;
+
+    final method = msg['method'];
+    if (method == 'agent.stream') {
+      final chunk = params['chunk'] as String? ?? '';
+      _handleStreamChunk(sessionId, chunk);
+    } else if (method == 'agent.activity') {
+      final current = _getState(sessionId);
+      final activity = params['activity'] as String?;
+      final normalized = (activity == null || activity.isEmpty) ? null : activity;
+      if (normalized == current.activity) return;
+      state = {
+        ...state,
+        sessionId: current.copyWith(
+          activity: normalized,
+          clearActivity: normalized == null,
+        ),
+      };
+    } else if (method == 'agent.response') {
+      _clearStreamBuffer(sessionId);
+      final current = _getState(sessionId);
+      final messageData = params['message'] as Map<String, dynamic>;
+      final message = ChatMessage.fromJson(messageData);
 
         // --- Deep Token Usage Extraction ---
         try {
@@ -197,14 +245,13 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
         };
         // Refresh sessions list
         ref.read(sessionsProvider.notifier).refresh();
-      } else if (msg['method'] == 'agent.session_updated' &&
-          msg['params']['sessionId'] == sessionId) {
+      } else if (method == 'agent.session_updated') {
         // Refresh history to get the system message for rename
         _loadHistory(sessionId);
-      } else if (msg['method'] == 'agent.error' &&
-          msg['params']['sessionId'] == sessionId) {
+      } else if (method == 'agent.error') {
+        _clearStreamBuffer(sessionId);
         final current = _getState(sessionId);
-        final rawError = msg['params']['error'] as String?;
+        final rawError = params['error'] as String?;
         String displayError = rawError ?? 'Unknown error';
 
         // Cleanup provider errors (e.g. OpenAI/OpenRouter rate limits)
@@ -278,6 +325,7 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
           ...state,
           sessionId: current.copyWith(
             isProcessing: false,
+            streamedContent: '',
             clearActivity: true,
             messages: [
               ...current.messages,
@@ -290,7 +338,6 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
           ),
         };
       }
-    });
   }
 
   Future<void> _loadHistory(String sessionId) async {
@@ -328,6 +375,7 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
   }
 
   void stop(String sessionId) async {
+    _clearStreamBuffer(sessionId);
     try {
       await ref.read(gatewayClientProvider).call('agent.stop', {
         'sessionId': sessionId,
@@ -335,7 +383,11 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
       final current = _getState(sessionId);
       state = {
         ...state,
-        sessionId: current.copyWith(isProcessing: false, clearActivity: true),
+        sessionId: current.copyWith(
+          isProcessing: false,
+          streamedContent: '',
+          clearActivity: true,
+        ),
       };
     } catch (_) {}
   }

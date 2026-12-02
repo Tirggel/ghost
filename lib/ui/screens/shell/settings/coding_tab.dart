@@ -395,13 +395,14 @@ class _CodingTabState extends ConsumerState<CodingTab>
         children: [
           _statusChip(statusLabel, statusColor),
           const SizedBox(width: 4),
-          IconButton(
+          AppAsyncIconButton(
             tooltip: 'settings.coding.probe'.tr(),
             icon: const Icon(
               Icons.refresh_rounded,
               size: AppConstants.settingsIconSize,
               color: AppColors.textDim,
             ),
+            spinnerColor: AppColors.primary,
             onPressed: () => _probeOne('${endpoint['key']}'),
           ),
           IconButton(

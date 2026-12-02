@@ -145,8 +145,12 @@ class _KanbanTaskDetailDialogState
     final config = ref.watch(configProvider);
     final agents = config.customAgents;
 
-    final chatStates = ref.watch(chatProvider);
-    final chatState = currentTask.sessionId != null ? chatStates[currentTask.sessionId] : null;
+    final taskSessionId = currentTask.sessionId;
+    final chatState = ref.watch(
+      chatProvider.select(
+        (states) => taskSessionId != null ? states[taskSessionId] : null,
+      ),
+    );
 
     return Dialog(
       backgroundColor: AppColors.background,

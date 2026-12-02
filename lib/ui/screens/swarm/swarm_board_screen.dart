@@ -170,9 +170,10 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
                     .read(shellProvider.notifier)
                     .toggleSwarmBoardFullscreen(),
               ),
-              IconButton(
+              AppAsyncIconButton(
                 tooltip: 'common.refresh'.tr(),
                 icon: const Icon(Icons.refresh_rounded, color: AppColors.textDim),
+                spinnerColor: AppColors.primary,
                 onPressed: () => ref.read(swarmRunsProvider.notifier).refresh(),
               ),
             ],
