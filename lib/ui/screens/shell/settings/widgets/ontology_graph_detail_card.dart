@@ -121,7 +121,7 @@ class OntologyGraphDetailCard extends StatelessWidget {
                         node.entityType.toUpperCase(),
                         style: TextStyle(
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w600,
                           color: style.accentColor,
                         ),
                       ),
@@ -143,7 +143,7 @@ class OntologyGraphDetailCard extends StatelessWidget {
                           'GOVERNANCE',
                           style: TextStyle(
                             fontSize: 9.5,
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w600,
                             color: AppColors.warning,
                           ),
                         ),
@@ -253,7 +253,7 @@ class OntologyGraphDetailCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 10.5,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w600,
                         letterSpacing: 0.4,
                       ),
                     ),
@@ -311,7 +311,7 @@ class _SectionCaption extends StatelessWidget {
       text.toUpperCase(),
       style: const TextStyle(
         fontSize: 10,
-        fontWeight: FontWeight.w900,
+        fontWeight: FontWeight.w600,
         letterSpacing: 0.5,
         color: AppColors.textDim,
       ),

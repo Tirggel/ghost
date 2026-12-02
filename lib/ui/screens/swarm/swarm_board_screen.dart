@@ -80,7 +80,7 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
     bool isFullscreen,
   ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       decoration: const BoxDecoration(
         color: AppColors.background,
         border: Border(bottom: BorderSide(color: AppColors.border)),
@@ -94,15 +94,15 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.hub_outlined, color: AppColors.primary, size: 18),
-              const SizedBox(width: 10),
+              const Icon(Icons.hub_outlined, color: AppColors.primary, size: 16),
+              const SizedBox(width: 8),
               Text(
-                'swarm.title_board'.tr().toUpperCase(),
+                'swarm.title_board'.tr(),
                 style: const TextStyle(
-                  color: AppColors.primary,
+                  color: AppColors.textMain,
                   fontSize: AppConstants.fontSizeTitle,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.0,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
                 ),
               ),
               if (currentRun != null) ...[
@@ -232,7 +232,7 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
             style: const TextStyle(
               color: AppColors.textDim,
               fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
               letterSpacing: 0.8,
             ),
           ),
@@ -267,7 +267,7 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
                 style: const TextStyle(
                   color: AppColors.textDim,
                   fontSize: AppConstants.fontSizeLabelTiny,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: 0.8,
                 ),
               ),
@@ -367,7 +367,7 @@ class _StatusBadge extends StatelessWidget {
         style: TextStyle(
           color: accent,
           fontSize: AppConstants.fontSizeLabelTiny,
-          fontWeight: FontWeight.w900,
+          fontWeight: FontWeight.w600,
           letterSpacing: 0.8,
         ),
       ),
@@ -432,7 +432,7 @@ class _MemberCard extends StatelessWidget {
                 style: TextStyle(
                   color: stateColor,
                   fontSize: 10,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
@@ -495,7 +495,7 @@ class _BoardMessageCard extends StatelessWidget {
                 style: const TextStyle(
                   color: AppColors.textMain,
                   fontSize: AppConstants.fontSizeSidebarLabel,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(width: 8),
@@ -510,7 +510,7 @@ class _BoardMessageCard extends StatelessWidget {
                   style: TextStyle(
                     color: kindColor,
                     fontSize: 9,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),

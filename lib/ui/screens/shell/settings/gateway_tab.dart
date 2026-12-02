@@ -293,23 +293,22 @@ class _GatewayTabState extends ConsumerState<GatewayTab> {
     return ElevatedButton.icon(
       onPressed: _restarting ? null : _restart,
       icon: _restarting
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: AppColors.black,
-              ),
-            )
-          : const Icon(Icons.restart_alt_rounded, size: 18),
+          ? const AppButtonSpinner(color: AppColors.black)
+          : const Icon(Icons.restart_alt_rounded, size: 15),
       label: Text(
-        'settings.gateway.restart'.tr().toUpperCase(),
-        style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.0),
+        'settings.gateway.restart'.tr(),
+        style: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
       ),
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.primary,
         foregroundColor: AppColors.black,
-        minimumSize: const Size(0, 40),
+        elevation: 0,
+        minimumSize: const Size(0, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
       ),
     );
@@ -610,7 +609,7 @@ class _GatewayTabState extends ConsumerState<GatewayTab> {
                 style: const TextStyle(
                   color: AppColors.primary,
                   fontSize: 10,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: 2.0,
                 ),
               ),

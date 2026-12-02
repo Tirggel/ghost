@@ -181,7 +181,7 @@ class _KanbanTaskDetailDialogState
                     style: const TextStyle(
                       color: AppColors.primary,
                       fontSize: AppConstants.fontSizeTitle,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const Spacer(),
@@ -672,7 +672,7 @@ class _KanbanTaskDetailDialogState
                 style: const TextStyle(
                   color: AppColors.primary,
                   fontSize: 12,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: 1.0,
                 ),
               ),
@@ -753,7 +753,7 @@ class _KanbanTaskDetailDialogState
                 style: const TextStyle(
                   color: Color(0xFF10B981),
                   fontSize: 12,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: 1.0,
                 ),
               ),
@@ -835,7 +835,7 @@ class _KanbanTaskDetailDialogState
                 style: const TextStyle(
                   color: AppColors.primary,
                   fontSize: 10,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: 0.8,
                 ),
               ),

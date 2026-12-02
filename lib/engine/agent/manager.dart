@@ -34,6 +34,7 @@ import '../tasks/task.dart';
 import '../tasks/task_manager.dart';
 import '../system1/system1_service.dart';
 import '../workspace/workspace_manager.dart';
+import '../channels/security_channel_bridge.dart';
 
 final _log = Logger('Ghost.AgentManager');
 
@@ -104,6 +105,18 @@ class AgentManager {
   final String? configPath;
   final TaskManager? taskManager;
   dynamic channelManager;
+  ChannelSecurityBridge? securityBridge;
+  bool _defaultAgentReady = false;
+
+  void attachSecurityBridge(ChannelSecurityBridge bridge) {
+    securityBridge = bridge;
+    if (_defaultAgentReady) {
+      defaultAgent.securityBridge = bridge;
+    }
+    for (final agent in _customAgents.values) {
+      agent.securityBridge = bridge;
+    }
+  }
 
   final _configChangedController = StreamController<void>.broadcast();
   Stream<void> get onConfigChanged => _configChangedController.stream;
@@ -209,7 +222,9 @@ class AgentManager {
       userConfig: config.user,
       autonomousPayments: config.billing.autonomous,
       coding: codingRuntime,
+      securityBridge: securityBridge,
     );
+    _defaultAgentReady = true;
 
     // Initialize custom agents & sync ontology concurrently-safe
     await reloadCustomAgents(
@@ -347,6 +362,7 @@ class AgentManager {
           userConfig: config.user,
           autonomousPayments: config.billing.autonomous,
           coding: codingRuntime,
+          securityBridge: securityBridge,
         );
 
         _customAgents[agentConfig.id] = agent;

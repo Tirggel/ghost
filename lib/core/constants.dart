@@ -12,14 +12,14 @@ class AppConstants {
   static const String logoGhost = 'assets/icons/logo/ghost.png';
 
   // UI Constants
-  static const double settingsIconSize = 20.0;
-  static const double integrationIconSize = 30.0;
+  static const double settingsIconSize = 16.0;
+  static const double integrationIconSize = 26.0;
   static const double indicatorSizeSmall = 6.0;
-  static const double iconSizeTiny = 16.0;
-  static const double iconSizeSmall = 18.0;
-  static const double iconSizeMedium = 20.0;
-  static const double iconSizeLarge = 24.0;
-  static const double iconSizeExtraLarge = 28.0;
+  static const double iconSizeTiny = 14.0;
+  static const double iconSizeSmall = 16.0;
+  static const double iconSizeMedium = 18.0;
+  static const double iconSizeLarge = 22.0;
+  static const double iconSizeExtraLarge = 26.0;
 
   static const IconData folderIcon = Icons.folder_open;
   static const Color folderIconColor = AppColors.white;
@@ -39,44 +39,49 @@ class AppConstants {
   static const double borderRadiusSmall = 4.0;
   static const double borderRadiusDefault = 6.0;
   static const double borderRadiusLarge = 8.0;
-  static const double timestampFontSize = 10.0;
+  static const double timestampFontSize = 10.5;
   static const double buttonBorderRadius = 0.0;
 
+  // Controls & Layout (Sidebar-anchored precision)
+  static const double buttonHeight = 34.0;
+  static const double inputHeight = 36.0;
+  static const double toolbarHeight = 48.0;
+
   // Spacing
-  static const double settingsTopPadding = 10.0;
-  static const double settingsTabBottomPadding = 10.0;
+  static const double settingsTopPadding = 8.0;
+  static const double settingsTabBottomPadding = 8.0;
   static const double settingsPagePadding = 20.0;
   
   // Standard Settings Spacing (Monolith Unified)
-  static const double settingsSectionSpacing = 32.0; // Gap between sections
-  static const double settingsHeaderSpacing = 12.0;  // Gap after section header (before desc/content)
-  static const double settingsContentSpacing = 20.0; // Gap between description and interactive elements
-  static const double settingsElementSpacing = 16.0; // Gap between individual inputs/elements in a list
+  static const double settingsSectionSpacing = 24.0; // Gap between sections
+  static const double settingsHeaderSpacing = 8.0;   // Gap after section header (before desc/content)
+  static const double settingsContentSpacing = 14.0; // Gap between description and interactive elements
+  static const double settingsElementSpacing = 12.0; // Gap between individual inputs/elements in a list
 
   // Standard Spacing
   static const double spacingTiny = 4.0;
   static const double spacingSmall = 8.0;
-  static const double spacingMedium = 16.0;
-  static const double spacingLarge = 24.0;
-  static const double spacingExtraLarge = 32.0;
+  static const double spacingMedium = 14.0;
+  static const double spacingLarge = 20.0;
+  static const double spacingExtraLarge = 28.0;
 
-  static const double cardPadding = 14.0; // inner padding of selectable cards
-  static const double iconBoxSize = 36.0; // step-header icon container size
-  static const double iconBoxIconSize = 18.0; // icon inside iconBox
+  static const double cardPadding = 12.0; // inner padding of selectable cards
+  static const double iconBoxSize = 34.0; // step-header icon container size
+  static const double iconBoxIconSize = 16.0; // icon inside iconBox
 
-  // Typography scale
-  static const double fontSizeCaption = 13.0; // session subtitles, model badges
-  static const double fontSizeSmall = 13.0; // secondary info, hints
-  static const double fontSizeBody = 13.0; // labels, inputs, dropdowns
-  static const double fontSizeSubhead = 14.0; // dialog section headers
-  static const double fontSizeTitle = 16.0; // settings section headers
-  static const double fontSizeLead = 20.0; // wizard step titles
-  static const double fontSizeHeading = 22.0; // sidebar app name
+  // Typography scale (Sidebar-anchored: 12px control baseline)
+  static const double fontSizeCaption = 11.5; // session subtitles, metadata, badges
+  static const double fontSizeSmall = 12.0; // secondary info, descriptions, hints
+  static const double fontSizeBody = 13.0; // primary body copy, inputs, item titles
+  static const double fontSizeSubhead = 13.5; // card/dialog sub-section headers
+  static const double fontSizeTitle = 15.0; // settings section & toolbar headers
+  static const double fontSizeLead = 18.0; // wizard step titles
+  static const double fontSizeHeading = 20.0; // sidebar app name
   static const double fontSizeLabelTiny =
-      11.0; // All-caps section labels / small titles
+      10.5; // compact section/form labels & micro overlines
   static const double fontSizeSidebarLabel =
       12.0; // Labels in sidebar items (sessions, folders, settings)
-  static const double fontSizeDisplay = 28.0; // wizard header title
+  static const double fontSizeDisplay = 24.0; // wizard header title
 
   static const double avatarRadius = 28.0;
   static const double avatarIconSize = 28.0;

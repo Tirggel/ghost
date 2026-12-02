@@ -138,7 +138,7 @@ class _ActiveRunCard extends StatelessWidget {
               style: const TextStyle(
                 color: AppColors.textMain,
                 fontSize: AppConstants.fontSizeLabelTiny,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -187,7 +187,7 @@ class _ActiveRunCard extends StatelessWidget {
                 style: TextStyle(
                   color: statusColor,
                   fontSize: AppConstants.fontSizeLabelTiny,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               if (onStop != null) ...[

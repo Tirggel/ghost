@@ -671,7 +671,7 @@ class _CodingTabState extends ConsumerState<CodingTab>
         style: TextStyle(
           color: color,
           fontSize: AppConstants.fontSizeLabelTiny,
-          fontWeight: FontWeight.w900,
+          fontWeight: FontWeight.w600,
           letterSpacing: 0.5,
         ),
       ),
@@ -778,7 +778,7 @@ class _EndpointEditDialogState extends State<_EndpointEditDialog> {
         'settings.coding.edit'.tr(),
         style: const TextStyle(
           fontSize: AppConstants.fontSizeSubhead,
-          fontWeight: FontWeight.w900,
+          fontWeight: FontWeight.w600,
           color: AppColors.primary,
         ),
       ),

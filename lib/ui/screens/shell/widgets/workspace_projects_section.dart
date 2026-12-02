@@ -330,6 +330,7 @@ class _WorkspaceProjectsSectionState
     final wsState = ref.watch(workspacesProvider);
     final shellState = ref.watch(shellProvider);
     final sessions = ref.watch(sessionsProvider);
+    final contentMatchIds = ref.watch(sessionSearchMatchesProvider);
     final activeSessionId = shellState.activeSessionId;
     final activeWorkspaceId = wsState.activeWorkspaceId;
     final query = shellState.searchQuery.trim().toLowerCase();
@@ -381,7 +382,9 @@ class _WorkspaceProjectsSectionState
       final matchingSessions = allProjSessions.where((s) {
         final title = (s.title ?? '').toLowerCase();
         final agent = (s.agentName ?? '').toLowerCase();
-        return title.contains(query) || agent.contains(query);
+        return title.contains(query) ||
+            agent.contains(query) ||
+            contentMatchIds.contains(s.id);
       }).toList();
 
       if (projectMatches || matchingSessions.isNotEmpty) {

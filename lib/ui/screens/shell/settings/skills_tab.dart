@@ -175,14 +175,14 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
         Text(
           'settings.skills.desc'.tr(),
           style: TextStyle(
-            color: AppColors.textDim.withValues(alpha: 0.8),
-            fontSize: AppConstants.fontSizeBody,
+            color: AppColors.textDim.withValues(alpha: 0.85),
+            fontSize: AppConstants.fontSizeSmall,
           ),
         ),
         const SizedBox(height: AppConstants.settingsContentSpacing),
         Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             AppActionButton(
               label: 'settings.skills.create_new',
@@ -199,7 +199,6 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
                       _installSkill();
                     },
               isLoading: _activeAction == 'install',
-              isPrimary: true,
             ),
             AppActionButton(
               label: 'settings.skills.download_url',

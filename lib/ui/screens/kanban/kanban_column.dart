@@ -72,12 +72,12 @@ class KanbanColumn extends StatelessWidget {
                     Icon(icon, size: 14, color: accentColor),
                     const SizedBox(width: 8),
                     Text(
-                      title.tr().toUpperCase(),
+                      title.tr(),
                       style: TextStyle(
                         color: accentColor,
-                        fontSize: AppConstants.fontSizeLabelTiny,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.8,
+                        fontSize: AppConstants.fontSizeSidebarLabel,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.2,
                       ),
                     ),
                     const Spacer(),
@@ -92,8 +92,8 @@ class KanbanColumn extends StatelessWidget {
                         '${tasks.length}',
                         style: TextStyle(
                           color: accentColor,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
+                          fontSize: AppConstants.timestampFontSize,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),

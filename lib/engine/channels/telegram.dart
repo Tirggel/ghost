@@ -1,6 +1,8 @@
 // Ghost — Telegram Channel implementation.
 
 import 'dart:async';
+import 'package:teledart/model.dart'
+    show InlineKeyboardMarkup, InlineKeyboardButton;
 import 'package:teledart/teledart.dart';
 import 'package:teledart/telegram.dart';
 import 'package:logging/logging.dart';
@@ -25,7 +27,9 @@ class TelegramChannel extends Channel {
 
   TeleDart? _teledart;
   StreamSubscription<dynamic>? _subscription;
+  StreamSubscription<dynamic>? _callbackSubscription;
   void Function(Envelope envelope)? _handler;
+  void Function(ChannelActionEvent event)? _actionHandler;
   void Function(String message)? _errorHandler;
 
   @override
@@ -111,6 +115,43 @@ class TelegramChannel extends Channel {
         }
       });
 
+      _callbackSubscription = _teledart!.onCallbackQuery().listen((query) async {
+        final data = query.data;
+        final fromId = query.from.id.toString();
+        final msg = query.message;
+        final chatId = msg?.chat.id;
+        final msgId = msg?.messageId;
+        try {
+          await _teledart?.answerCallbackQuery(query.id);
+        } catch (e) {
+          _log.fine('answerCallbackQuery failed: $e');
+        }
+        if (chatId != null && msgId != null) {
+          try {
+            await _teledart?.editMessageReplyMarkup(
+              chatId: chatId,
+              messageId: msgId,
+              replyMarkup: InlineKeyboardMarkup(inlineKeyboard: const []),
+            );
+          } catch (e) {
+            _log.fine('editMessageReplyMarkup failed: $e');
+          }
+        }
+        if (data != null && data.isNotEmpty && _actionHandler != null) {
+          _actionHandler!(
+            ChannelActionEvent(
+              channelType: 'telegram',
+              senderId: fromId,
+              groupId: (chatId != null && chatId != query.from.id)
+                  ? chatId.toString()
+                  : null,
+              callbackData: data,
+              messageId: msgId?.toString(),
+            ),
+          );
+        }
+      });
+
       _log.info('Telegram bot @${user.username} connected');
     } catch (e) {
       final errorStr = e.toString();
@@ -130,6 +171,8 @@ class TelegramChannel extends Channel {
   Future<void> disconnect() async {
     await _subscription?.cancel();
     _subscription = null;
+    await _callbackSubscription?.cancel();
+    _callbackSubscription = null;
     
     if (_teledart != null) {
       _teledart!.stop();
@@ -240,8 +283,48 @@ class TelegramChannel extends Channel {
   }
 
   @override
+  Future<void> sendMessageWithActions({
+    required String peerId,
+    required String content,
+    String? groupId,
+    List<MediaAttachment>? media,
+    List<ChannelActionButton>? actions,
+  }) async {
+    if (!isConnected) throw Exception('Telegram channel not connected');
+    if (actions == null || actions.isEmpty || (media != null && media.isNotEmpty)) {
+      return sendMessage(
+        peerId: peerId,
+        content: content,
+        groupId: groupId,
+        media: media,
+      );
+    }
+
+    final dynamic chatId =
+        groupId != null ? int.parse(groupId) : int.parse(peerId);
+    final row = actions
+        .map(
+          (a) => InlineKeyboardButton(
+            text: a.label,
+            callbackData: a.callbackData,
+          ),
+        )
+        .toList();
+    await _teledart?.sendMessage(
+      chatId,
+      content,
+      replyMarkup: InlineKeyboardMarkup(inlineKeyboard: [row]),
+    );
+  }
+
+  @override
   void onMessage(void Function(Envelope envelope) handler) {
     _handler = handler;
+  }
+
+  @override
+  void onAction(void Function(ChannelActionEvent event) handler) {
+    _actionHandler = handler;
   }
 
   @override

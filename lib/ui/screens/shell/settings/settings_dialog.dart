@@ -110,7 +110,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
 
   Widget _buildContentHeader() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+      padding: const EdgeInsets.fromLTRB(20, 10, 16, 0),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [

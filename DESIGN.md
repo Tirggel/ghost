@@ -1,6 +1,6 @@
 ---
 name: Ghost Minimalist Noir (The Monolith)
-version: 1.3.0
+version: 1.4.0
 colors:
   primary: "#ffffff"
   on_primary: "#09090b"
@@ -20,32 +20,34 @@ colors:
 typography:
   fontFamily: Inter
   display:
-    fontSize: 28px
+    fontSize: 24px
     fontWeight: 700
     letterSpacing: "-0.02em"
   heading:
-    fontSize: 22px
+    fontSize: 20px
     fontWeight: 600
   lead:
-    fontSize: 20px
+    fontSize: 18px
+    fontWeight: 600
   title:
-    fontSize: 16px
+    fontSize: 15px
+    fontWeight: 600
   subhead:
-    fontSize: 14px
+    fontSize: 13.5px
+    fontWeight: 600
   body:
     fontSize: 13px
-    lineHeight: 1.6
+    lineHeight: 1.5
   small:
-    fontSize: 13px
+    fontSize: 12px
   caption:
-    fontSize: 13px
+    fontSize: 11.5px
   sidebar_label:
     fontSize: 12px
   label_tiny:
-    fontSize: 11px
-    fontWeight: 900
-    letterSpacing: "0.05em"
-    textTransform: uppercase
+    fontSize: 10.5px
+    fontWeight: 600
+    letterSpacing: "0.04em"
 rounded:
   none: 0px
   sm: 4px
@@ -54,22 +56,22 @@ rounded:
 spacing:
   tiny: 4px
   small: 8px
-  medium: 16px
-  large: 24px
-  extra_large: 32px
+  medium: 14px
+  large: 20px
+  extra_large: 28px
   # Standard Settings Spacing
-  settings_section: 32px
-  settings_header: 12px
-  settings_content: 20px
-  settings_element: 16px
+  settings_section: 24px
+  settings_header: 8px
+  settings_content: 14px
+  settings_element: 12px
 icons:
   size:
-    tiny: 16px
-    small: 18px
-    medium: 20px
-    large: 24px
-    extra_large: 28px
-    settings: 20px
+    tiny: 14px
+    small: 16px
+    medium: 18px
+    large: 22px
+    extra_large: 26px
+    settings: 16px
   colors:
     primary: "{colors.primary}"
     dim: "{colors.text_dim}"
@@ -79,24 +81,29 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.on_primary}"
+    height: 34px
     rounded: "{rounded.none}"
-    fontWeight: 900
-    textTransform: uppercase
+    fontSize: 12px
+    fontWeight: 600
   button-secondary:
-    backgroundColor: "transparent"
-    border: "1.2px solid {colors.primary}"
-    textColor: "{colors.primary}"
+    backgroundColor: "{colors.surface}"
+    border: "1px solid {colors.border}"
+    textColor: "{colors.text_main}"
+    height: 34px
     rounded: "{rounded.none}"
+    fontSize: 12px
+    fontWeight: 500
   input-field:
     backgroundColor: "{colors.background}"
     border: "1px solid {colors.border}"
+    height: 36px
     rounded: "{rounded.none}"
     focusedBorder: "1px solid {colors.primary}"
   selectable-card:
     backgroundColor: "{colors.surface}"
     hoverBackgroundColor: "{colors.surface_light}"
     activeBorderColor: "{colors.primary}"
-    padding: 14px
+    padding: 12px
   switch:
     activeTrackColor: "rgba(255, 255, 255, 0.5)"
     activeThumbColor: "{colors.primary}"
@@ -130,14 +137,16 @@ Layout sectioning should primarily be achieved through:
 
 ---
 
-## 3. Typography: The Inter Technical Scale
-We use **Inter** exclusively.
+## 3. Typography: The Inter Technical Scale (Sidebar-Anchored)
+We use **Inter** exclusively, anchored to the `12px` sidebar control baseline with calm Title/Sentence Case and restrained weights (`w400`–`w700`):
 
-*   **Display:** 28px, Bold. Wizard headers.
-*   **Heading:** 22px. Sidebar app name.
-*   **Title:** 16px. Section headers in settings.
-*   **Body:** 13px. Workhorse for messages and inputs. Line height 1.6.
-*   **Label Tiny:** 11px, Extra Bold (900). Metadata and all-caps section labels.
+*   **Display:** 24px, Bold (`w700`). Wizard headers.
+*   **Heading:** 20px, SemiBold (`w600`). App header titles.
+*   **Title:** 15px, SemiBold (`w600`). Section & toolbar headers (Title Case).
+*   **Subhead:** 13.5px, SemiBold (`w600`). Card & dialog sub-headers.
+*   **Body:** 13px. Workhorse for messages, titles, and inputs. Line height 1.5.
+*   **Sidebar / Controls / Small:** 12px. Sidebar items, sub-tabs, `34px` buttons, secondary descriptions.
+*   **Caption / Label Tiny:** 11.5px / 10.5px (`w500`–`w600`). Metadata, badges, form labels, timestamps.
 
 ---
 

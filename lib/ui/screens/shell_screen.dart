@@ -23,6 +23,7 @@ import 'shell/settings/settings_dialog.dart';
 import 'shell/widgets/new_chat_dialog.dart';
 import 'shell/widgets/main_sidebar.dart';
 import '../widgets/app_dialogs.dart';
+import '../widgets/app_styles.dart';
 
 class ShellScreen extends ConsumerStatefulWidget {
   const ShellScreen({super.key});
@@ -211,44 +212,52 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
     );
 
     if (result != null) {
-      final newId = const Uuid().v4();
       final shellNotifier = ref.read(shellProvider.notifier);
+      final sessionsNotifier = ref.read(sessionsProvider.notifier);
+      final config = ref.read(configProvider);
+      final identityName = config.identity.name;
+      final activeWorkspace = ref.read(workspacesProvider).activeProject;
+
       shellNotifier.setShowKanban(false);
       shellNotifier.setShowEmail(false);
       shellNotifier.setShowAutomations(false);
       shellNotifier.setShowSwarmBoard(false);
-      shellNotifier.setActiveSession(newId);
-
-      final config = ref.read(configProvider);
-      final identityName = config.identity.name;
-      final activeWorkspace = ref.read(workspacesProvider).activeProject;
       if (activeWorkspace != null) {
         shellNotifier.setProjectExpanded(activeWorkspace.id, true);
       }
 
-      // Optimistically add to list
-      ref
-          .read(sessionsProvider.notifier)
-          .addPendingSession(
-            ChatSession(
-              id: newId,
-              model: result['model'],
-              provider: result['provider'],
-              workspaceId: activeWorkspace?.id,
-              workspaceName: activeWorkspace?.name,
-              messageCount: 0,
-              agentName: identityName,
-              createdAt: DateTime.now(),
-              lastActiveAt: DateTime.now(),
-            ),
-          );
+      final reusable = sessionsNotifier.findReusableEmptySession(
+        agentId: 'default-agent',
+        agentName: identityName,
+        workspaceId: activeWorkspace?.id,
+      );
+      final targetId = reusable?.id ?? const Uuid().v4();
+      shellNotifier.setActiveSession(targetId);
+
+      if (reusable == null) {
+        // Optimistically add to list
+        sessionsNotifier.addPendingSession(
+          ChatSession(
+            id: targetId,
+            model: result['model'],
+            provider: result['provider'],
+            workspaceId: activeWorkspace?.id,
+            workspaceName: activeWorkspace?.name,
+            messageCount: 0,
+            agentId: 'default-agent',
+            agentName: identityName,
+            createdAt: DateTime.now(),
+            lastActiveAt: DateTime.now(),
+          ),
+        );
+      }
 
       // Persist the chosen model as the session pin, then reload the list so
       // the summary shows it (and the first turn already runs with it).
       unawaited(() async {
         try {
-          await ref.read(sessionsProvider.notifier).setSessionModel(
-            newId,
+          await sessionsNotifier.setSessionModel(
+            targetId,
             result['model']!,
             result['provider'],
           );
@@ -256,7 +265,7 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
           // Non-fatal: the agent default is used for this session.
         }
         if (mounted) {
-          await ref.read(sessionsProvider.notifier).refresh();
+          await sessionsNotifier.refresh();
         }
       }());
     }
@@ -433,58 +442,50 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
   Widget _buildEmptyState() {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 36),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.center, // Centered
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Image.asset(
               'assets/icons/logo/ghost.png',
-              height: 160,
-              width: 160,
-            ),
-            const SizedBox(height: 32),
-            Text(
-              'chat.welcome_headline'.tr().toUpperCase(),
-              style: const TextStyle(
-                fontSize: 56, // Editorial size
-                fontWeight: FontWeight.w900,
-                letterSpacing: -2.0,
-                height: 0.9,
-                color: AppColors.primary,
-              ),
-              textAlign: TextAlign.center,
+              height: 112,
+              width: 112,
             ),
             const SizedBox(height: 24),
             Text(
-              'sidebar.start_conversation'.tr(),
+              'chat.welcome_headline'.tr(),
               style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w300,
-                color: AppColors.textDim,
+                fontSize: 34.0,
+                fontWeight: FontWeight.w600,
                 letterSpacing: -0.5,
+                color: AppColors.textMain,
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 48),
-            ElevatedButton(
+            const SizedBox(height: 10),
+            Text(
+              'sidebar.start_conversation'.tr(),
+              style: const TextStyle(
+                fontSize: 16.0,
+                color: AppColors.textDim,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 28),
+            AppActionButton(
+              label: 'common.new_chat',
+              icon: Icons.add,
+              isPrimary: true,
               onPressed: _newChat,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.background,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 32,
-                  vertical: 20,
-                ),
+                foregroundColor: AppColors.black,
+                elevation: 0,
+                minimumSize: const Size(150, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                 shape: const RoundedRectangleBorder(
                   borderRadius: BorderRadius.zero,
-                ), // Brutalist corner
-              ),
-              child: Text(
-                'common.new_chat'.tr().toUpperCase(),
-                style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.5,
                 ),
               ),
             ),

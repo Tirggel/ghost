@@ -18,25 +18,38 @@ class AppTabBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: AppColors.surface,
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
       child: TabBar(
         controller: controller,
         isScrollable: isScrollable,
         tabAlignment: isScrollable ? TabAlignment.start : null,
         labelColor: AppColors.primary,
         unselectedLabelColor: AppColors.textDim,
+        labelStyle: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.2,
+        ),
         indicatorColor: AppColors.primary,
         dividerColor: AppColors.transparent,
         indicatorSize: TabBarIndicatorSize.tab,
         indicator: BoxDecoration(
-          color: AppColors.primary.withValues(alpha: 0.1),
+          color: AppColors.surface.withValues(alpha: 0.6),
           border: const Border(
-            bottom: BorderSide(color: AppColors.primary, width: 3),
+            bottom: BorderSide(color: AppColors.primary, width: 2),
           ),
         ),
         overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
           if (states.contains(WidgetState.hovered)) {
-            return AppColors.primary.withValues(alpha: 0.1);
+            return AppColors.surface.withValues(alpha: 0.5);
           }
           return null;
         }),
@@ -47,5 +60,5 @@ class AppTabBar extends StatelessWidget implements PreferredSizeWidget {
   }
 
   @override
-  Size get preferredSize => const Size.fromHeight(48.0);
+  Size get preferredSize => const Size.fromHeight(38.0);
 }

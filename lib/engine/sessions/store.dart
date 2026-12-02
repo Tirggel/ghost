@@ -37,6 +37,7 @@ class SessionStore {
   final Set<String> _hasMetaKey = {};
   final Map<String, List<String>> _msgKeysBySession = {};
   final Map<String, Map<String, dynamic>> _metaCache = {};
+  final Map<String, String> _searchTextCache = {};
 
   Future<void> _ensureOpen() async {
     if (_initialized) return;
@@ -116,6 +117,11 @@ class SessionStore {
     _hasMetaKey.add(sessionId);
     _msgKeysBySession.putIfAbsent(sessionId, () => []).add(msgKey);
     _metaCache[sessionId] = meta;
+    final cachedText = _searchTextCache[sessionId];
+    if (cachedText != null && message.isVisible && message.content.isNotEmpty) {
+      _searchTextCache[sessionId] =
+          '$cachedText\n${message.content.toLowerCase()}';
+    }
 
     _log.fine('Appended message #$seq to session $sessionId');
   }
@@ -158,6 +164,7 @@ class SessionStore {
     _hasMetaKey.add(sessionId);
     _msgKeysBySession[sessionId] = newMsgKeys;
     _metaCache[sessionId] = meta;
+    _searchTextCache.remove(sessionId);
 
     _log.fine(
       'Saved transcript (${messages.length} messages) for session $sessionId',
@@ -301,6 +308,7 @@ class SessionStore {
     _hasMetaKey.clear();
     _msgKeysBySession.clear();
     _metaCache.clear();
+    _searchTextCache.clear();
     _log.info('Deleted all $count transcripts');
   }
 
@@ -308,6 +316,44 @@ class SessionStore {
   Future<List<String>> listSessionIds() async {
     await _ensureOpen();
     return _knownSessionIds.toList();
+  }
+
+  /// Searches visible message contents across stored sessions (case-insensitive).
+  ///
+  /// Uses a per-session lowercased text cache populated lazily on demand so
+  /// repeated keystrokes avoid re-decrypting Hive entries.
+  Future<List<String>> searchSessionIds(
+    String query, {
+    Set<String>? skipSessionIds,
+    int limit = 100,
+  }) async {
+    await _ensureOpen();
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty || limit <= 0) return const [];
+
+    final matches = <String>[];
+    for (final sessionId in _knownSessionIds) {
+      if (skipSessionIds != null && skipSessionIds.contains(sessionId)) {
+        continue;
+      }
+      var text = _searchTextCache[sessionId];
+      if (text == null) {
+        final messages = await loadTranscript(sessionId);
+        final buf = StringBuffer();
+        for (final m in messages) {
+          if (!m.isVisible || m.content.isEmpty) continue;
+          if (buf.isNotEmpty) buf.write('\n');
+          buf.write(m.content.toLowerCase());
+        }
+        text = buf.toString();
+        _searchTextCache[sessionId] = text;
+      }
+      if (text.contains(needle)) {
+        matches.add(sessionId);
+        if (matches.length >= limit) break;
+      }
+    }
+    return matches;
   }
 
   /// Close the session store.
@@ -320,6 +366,7 @@ class SessionStore {
       _hasMetaKey.clear();
       _msgKeysBySession.clear();
       _metaCache.clear();
+      _searchTextCache.clear();
       _log.info('Session store closed');
     }
   }
@@ -339,6 +386,7 @@ class SessionStore {
     _hasMetaKey.remove(sessionId);
     _msgKeysBySession.remove(sessionId);
     _metaCache.remove(sessionId);
+    _searchTextCache.remove(sessionId);
   }
 
   int _inferNextSeq(String sessionId) {

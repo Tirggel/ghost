@@ -70,6 +70,7 @@ class MainSidebar extends ConsumerWidget {
     required AppConfig config,
     required WorkspacesState workspacesState,
     required bool isGeneralChatActive,
+    required Set<String> contentMatchIds,
   }) {
     final activeSessionId = shellState.activeSessionId;
     final collapsedFolders = shellState.collapsedFolders;
@@ -203,7 +204,9 @@ class MainSidebar extends ConsumerWidget {
           : group.sessions.where((s) {
               final title = (s.title ?? '').toLowerCase();
               final sAgent = (s.agentName ?? '').toLowerCase();
-              return title.contains(query) || sAgent.contains(query);
+              return title.contains(query) ||
+                  sAgent.contains(query) ||
+                  contentMatchIds.contains(s.id);
             }).toList();
 
       if (query.isNotEmpty && !agentMatches && visibleSessions.isEmpty) {
@@ -280,6 +283,7 @@ class MainSidebar extends ConsumerWidget {
     final sessions = ref.watch(sessionsProvider);
     final config = ref.watch(configProvider);
     final workspacesState = ref.watch(workspacesProvider);
+    final contentMatchIds = ref.watch(sessionSearchMatchesProvider);
     final activeWorkspaceId = workspacesState.activeWorkspaceId;
 
     final showWorkspaceOrChat = !shellState.showKanban &&
@@ -306,6 +310,7 @@ class MainSidebar extends ConsumerWidget {
         config: config,
         workspacesState: workspacesState,
         isGeneralChatActive: isGeneralChatActive,
+        contentMatchIds: contentMatchIds,
       );
       body = agentWidgets.isEmpty
           ? Center(

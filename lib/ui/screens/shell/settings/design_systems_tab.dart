@@ -198,14 +198,14 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
         Text(
           'settings.design_systems.desc'.tr(),
           style: TextStyle(
-            color: AppColors.textDim.withValues(alpha: 0.8),
-            fontSize: AppConstants.fontSizeBody,
+            color: AppColors.textDim.withValues(alpha: 0.85),
+            fontSize: AppConstants.fontSizeSmall,
           ),
         ),
         const SizedBox(height: AppConstants.settingsContentSpacing),
         Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             AppActionButton(
               label: 'settings.design_systems.create_new',
@@ -222,7 +222,6 @@ class _DesignSystemsTabState extends ConsumerState<DesignSystemsTab> with Settin
                       _installDesignSystem();
                     },
               isLoading: _activeAction == 'install',
-              isPrimary: true,
             ),
             AppActionButton(
               label: 'settings.design_systems.download_url',

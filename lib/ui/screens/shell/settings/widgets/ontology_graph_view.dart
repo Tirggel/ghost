@@ -263,7 +263,7 @@ class _OntologyGraphViewState extends State<OntologyGraphView> {
                               .toUpperCase(),
                           style: const TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w600,
                             letterSpacing: 0.6,
                             color: AppColors.textMain,
                           ),

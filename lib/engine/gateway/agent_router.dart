@@ -125,7 +125,28 @@ class AgentRouter {
         }
 
         // Add user message to history (skip internal HITL decline sentinel — agent handles it)
-        if (content.trim() != '__HITL_DECLINED__') {
+        if (content.trim() == '__HITL_DECLINED__') {
+          agentManager.securityBridge
+              ?.markResolvedExternally(session.id, approved: false);
+          // Persist the decline sentinel synchronously before returning so a
+          // rapid chat switch or follow-up message can never race ahead of it.
+          await _processInAgent(
+            session.id,
+            content,
+            targetAgentId,
+            attachments: attachments,
+            workspaceId: workspaceId,
+            workspaceDir: workspaceDir,
+          );
+          return {
+            'sessionId': session.id,
+            'status': 'declined',
+          };
+        } else {
+          if (hitlConfirmed) {
+            agentManager.securityBridge
+                ?.markResolvedExternally(session.id, approved: true);
+          }
           await sessionManager.addMessage(
             sessionId: session.id,
             role: 'user',
@@ -297,6 +318,18 @@ class AgentRouter {
     // 3. List active sessions
     gateway.rpcRegistry.register('agent.sessions', (params, context) async {
       return {'sessions': sessionManager.listSessions()};
+    });
+
+    // 3b. Full-text search across session titles and message transcripts
+    gateway.rpcRegistry.register('agent.searchSessions',
+        (params, context) async {
+      final query = (params?['query'] as String? ?? '').trim();
+      final limit = (params?['limit'] as num?)?.toInt() ?? 100;
+      if (query.isEmpty) {
+        return {'sessionIds': <String>[]};
+      }
+      final ids = await sessionManager.searchSessions(query, limit: limit);
+      return {'sessionIds': ids};
     });
 
     // 4. Delete a session (single, batch, or all)

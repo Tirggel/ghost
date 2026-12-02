@@ -38,22 +38,22 @@ class _KanbanScreenState extends ConsumerState<KanbanScreen> {
       children: [
         // Toolbar
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           decoration: const BoxDecoration(
             color: AppColors.background,
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
           child: Row(
             children: [
-              const Icon(Icons.dashboard, color: AppColors.primary, size: 18),
-              const SizedBox(width: 10),
+              const Icon(Icons.dashboard_outlined, color: AppColors.primary, size: 16),
+              const SizedBox(width: 8),
               Text(
-                'kanban.title_board'.tr().toUpperCase(),
+                'kanban.title_board'.tr(),
                 style: const TextStyle(
-                  color: AppColors.primary,
+                  color: AppColors.textMain,
                   fontSize: AppConstants.fontSizeTitle,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.0,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
                 ),
               ),
               const SizedBox(width: 16),
@@ -281,7 +281,7 @@ class _CreateTaskDialogState extends ConsumerState<_CreateTaskDialog> {
                 style: const TextStyle(
                   color: AppColors.primary,
                   fontSize: AppConstants.fontSizeTitle,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: 20),
@@ -438,7 +438,7 @@ class _CountBadge extends StatelessWidget {
         style: const TextStyle(
           color: AppColors.primary,
           fontSize: 11,
-          fontWeight: FontWeight.w900,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

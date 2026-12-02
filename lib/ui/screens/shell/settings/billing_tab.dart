@@ -2351,7 +2351,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
               padding: const EdgeInsets.symmetric(vertical: 16),
               shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
               textStyle: const TextStyle(
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
                 fontSize: 13,
                 letterSpacing: 1.0,
               ),
@@ -2371,7 +2371,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
               padding: const EdgeInsets.symmetric(vertical: 16),
               shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
               textStyle: const TextStyle(
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
                 fontSize: 13,
                 letterSpacing: 1.0,
               ),
@@ -2867,14 +2867,20 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                     _appKitModal!.openModalView();
                   }
                 },
-                icon: const Icon(Icons.link_rounded),
-                label: Text('settings.billing.connect_wallet'.tr().toUpperCase()),
+                icon: const Icon(Icons.link_rounded, size: 15),
+                label: Text('settings.billing.connect_wallet'.tr()),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.white,
+                  backgroundColor: AppColors.primary,
                   foregroundColor: AppColors.black,
-                  minimumSize: const Size(180, 48),
+                  elevation: 0,
+                  minimumSize: const Size(0, AppConstants.buttonHeight),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-                  textStyle: const TextStyle(fontWeight: FontWeight.w900),
+                  textStyle: const TextStyle(
+                    fontSize: AppConstants.fontSizeSidebarLabel,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                  ),
                 ),
               ),
               OutlinedButton.icon(
@@ -2883,15 +2889,20 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                     _appKitModal!.openModalView(ReownAppKitModalQRCodePage());
                   }
                 },
-                icon: const Icon(Icons.qr_code_scanner_rounded),
-                label: Text('settings.billing.scan_qr_code'.tr().toUpperCase()),
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 15),
+                label: Text('settings.billing.scan_qr_code'.tr()),
                 style: OutlinedButton.styleFrom(
-                  backgroundColor: AppColors.background,
-                  foregroundColor: AppColors.primary,
-                  side: const BorderSide(color: AppColors.primary, width: 1.2),
-                  minimumSize: const Size(180, 48),
+                  backgroundColor: AppColors.surface,
+                  foregroundColor: AppColors.textMain,
+                  side: const BorderSide(color: AppColors.border, width: 1.0),
+                  minimumSize: const Size(0, AppConstants.buttonHeight),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-                  textStyle: const TextStyle(fontWeight: FontWeight.w900),
+                  textStyle: const TextStyle(
+                    fontSize: AppConstants.fontSizeSidebarLabel,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.2,
+                  ),
                 ),
               ),
             ],
@@ -2916,7 +2927,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
           style: const TextStyle(
             color: AppColors.textDim,
             fontSize: AppConstants.fontSizeLabelTiny,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w600,
             letterSpacing: 1.0,
           ),
         ),
@@ -2995,7 +3006,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                       ),
                       child: Text(
                         'settings.billing.agent_wallet_remove_button'.tr().toUpperCase(),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 10),
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 10),
                       ),
                     ),
                   ],
@@ -3159,7 +3170,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                       ),
                       child: Text(
                         'settings.billing.agent_wallet_save_button'.tr().toUpperCase(),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                       ),
                     ),
                   ],
@@ -3186,7 +3197,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
           style: const TextStyle(
             color: AppColors.textDim,
             fontSize: AppConstants.fontSizeLabelTiny,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w600,
             letterSpacing: 1.0,
           ),
         ),
@@ -3251,7 +3262,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                       ),
                       child: Text(
                         'settings.billing.agent_wallet_remove_button'.tr().toUpperCase(),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 10),
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 10),
                       ),
                     ),
                   ],
@@ -3326,7 +3337,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                     ),
                     child: Text(
                       'settings.billing.agent_wallet_save_button'.tr().toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                     ),
                   ),
                 ),
@@ -3353,7 +3364,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
           style: const TextStyle(
             color: AppColors.textDim,
             fontSize: AppConstants.fontSizeLabelTiny,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w600,
             letterSpacing: 1.0,
           ),
         ),
@@ -3418,7 +3429,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                       ),
                       child: Text(
                         'settings.billing.agent_wallet_remove_button'.tr().toUpperCase(),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 10),
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 10),
                       ),
                     ),
                   ],
@@ -3493,7 +3504,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                     ),
                     child: Text(
                       'settings.billing.agent_wallet_save_button'.tr().toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                     ),
                   ),
                 ),
@@ -3605,7 +3616,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                   style: const TextStyle(
                     color: AppColors.textDim,
                     fontSize: AppConstants.fontSizeLabelTiny,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     letterSpacing: 1.0,
                   ),
                 ),
@@ -3642,7 +3653,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                             style: const TextStyle(
                               color: AppColors.textDim,
                               fontSize: 10,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -3653,7 +3664,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                             style: const TextStyle(
                               color: AppColors.textDim,
                               fontSize: 10,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w600,
                             ),
                             textAlign: TextAlign.right,
                           ),
@@ -3665,7 +3676,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                             style: const TextStyle(
                               color: AppColors.textDim,
                               fontSize: 10,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w600,
                             ),
                             textAlign: TextAlign.right,
                           ),
@@ -3677,7 +3688,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                             style: const TextStyle(
                               color: AppColors.textDim,
                               fontSize: 10,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w600,
                             ),
                             textAlign: TextAlign.right,
                           ),
@@ -3867,7 +3878,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                     ),
                     child: Text(
                       'settings.billing.explorer_api_key_save'.tr().toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 10),
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 10),
                     ),
                   ),
                 ),
@@ -4799,7 +4810,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
               style: const TextStyle(
                 color: AppColors.textDim,
                 fontSize: AppConstants.fontSizeLabelTiny,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: AppConstants.settingsHeaderSpacing),
@@ -4825,7 +4836,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
               style: const TextStyle(
                 color: AppColors.textDim,
                 fontSize: AppConstants.fontSizeLabelTiny,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: AppConstants.settingsHeaderSpacing),
@@ -4911,7 +4922,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                             ),
                             child: Text(
                               'settings.billing.save_project_id'.tr().toUpperCase(),
-                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                             ),
                           ),
                         ],
@@ -4941,7 +4952,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                           'Reown Initialization Failed'.toUpperCase(),
                           style: const TextStyle(
                             color: AppColors.error,
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w600,
                             fontSize: 13,
                             letterSpacing: 1.0,
                           ),
@@ -5003,7 +5014,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
                                   'Create Reown Project ID'.toUpperCase(),
                                   style: const TextStyle(
                                     color: AppColors.white,
-                                    fontWeight: FontWeight.w900,
+                                    fontWeight: FontWeight.w600,
                                     fontSize: 11,
                                     letterSpacing: 1.0,
                                   ),
@@ -5050,7 +5061,7 @@ class _BillingTabState extends ConsumerState<BillingTab> with SettingsSaveMixin 
             style: const TextStyle(
               color: AppColors.textDim,
               fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: AppConstants.settingsHeaderSpacing),

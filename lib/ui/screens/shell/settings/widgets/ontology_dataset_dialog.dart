@@ -669,7 +669,7 @@ class _OntologyDatasetDialogState extends State<OntologyDatasetDialog> {
                 .tr()
                 .toUpperCase(),
             style: const TextStyle(
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
               fontSize: 12,
             ),
           ),

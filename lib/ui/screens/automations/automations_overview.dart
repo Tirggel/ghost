@@ -85,7 +85,7 @@ class _AutomationsOverviewState extends ConsumerState<AutomationsOverview> {
         children: [
           // Top Toolbar
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             decoration: const BoxDecoration(
               color: AppColors.background,
               border: Border(bottom: BorderSide(color: AppColors.border)),
@@ -95,22 +95,22 @@ class _AutomationsOverviewState extends ConsumerState<AutomationsOverview> {
                 const Icon(
                   Icons.bolt_outlined,
                   color: AppColors.primary,
-                  size: 20,
+                  size: 16,
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Text(
-                  'automations.title'.tr().toUpperCase(),
+                  'automations.title'.tr(),
                   style: const TextStyle(
-                    color: AppColors.primary,
+                    color: AppColors.textMain,
                     fontSize: AppConstants.fontSizeTitle,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.0,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
                     color: AppColors.surface,
                     border: Border.all(color: AppColors.border),
@@ -119,17 +119,17 @@ class _AutomationsOverviewState extends ConsumerState<AutomationsOverview> {
                     '${filtered.length}',
                     style: const TextStyle(
                       color: AppColors.textDim,
-                      fontSize: AppConstants.fontSizeLabelTiny,
-                      fontWeight: FontWeight.w900,
+                      fontSize: AppConstants.timestampFontSize,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                const SizedBox(width: 24),
+                const SizedBox(width: 20),
 
                 // Search bar
                 Expanded(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 380),
+                    constraints: const BoxConstraints(maxWidth: 340),
                     child: TextField(
                       controller: _searchCtrl,
                       style: const TextStyle(
@@ -140,7 +140,7 @@ class _AutomationsOverviewState extends ConsumerState<AutomationsOverview> {
                         hint: 'automations.search_hint'.tr(),
                         prefixIcon: const Icon(
                           Icons.search,
-                          size: 18,
+                          size: 16,
                           color: AppColors.textDim,
                         ),
                         suffixIcon: query.isNotEmpty
@@ -227,7 +227,7 @@ class _AutomationsOverviewState extends ConsumerState<AutomationsOverview> {
                 style: const TextStyle(
                   color: AppColors.primary,
                   fontSize: AppConstants.fontSizeTitle,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: 0.8,
                 ),
                 textAlign: TextAlign.center,
@@ -369,7 +369,7 @@ class _AutomationsOverviewState extends ConsumerState<AutomationsOverview> {
   static const TextStyle _headerTextStyle = TextStyle(
     color: AppColors.textDim,
     fontSize: AppConstants.fontSizeLabelTiny,
-    fontWeight: FontWeight.w900,
+    fontWeight: FontWeight.w600,
     letterSpacing: 0.8,
   );
 }

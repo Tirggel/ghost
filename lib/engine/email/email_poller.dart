@@ -24,37 +24,49 @@ class EmailPoller {
   final Logger _log = Logger('Ghost.EmailPoller');
   bool _running = false;
   ScheduledTask? _scheduledTask;
+  Timer? _initialPollTimer;
 
   void start() {
     if (_running) return;
     _running = true;
-    // Run every 1 minute
+    // Run every 1 minute (no-op unless at least one enabled email account exists)
     _scheduledTask = _cron.schedule(Schedule.parse('*/1 * * * *'), () async {
-      _log.info('Running background email polling and triage...');
       await pollAndTriageAll();
     });
-    _log.info('EmailPoller started (runs every 1 minute).');
-    
+    _log.fine('EmailPoller started (checks every 1 minute when accounts exist).');
+
     // Trigger initial polling after a short delay
-    Timer(const Duration(seconds: 15), () {
-      _log.info('Triggering initial background email poll...');
-      pollAndTriageAll();
+    _initialPollTimer = Timer(const Duration(seconds: 15), () {
+      if (_running) {
+        pollAndTriageAll(initial: true);
+      }
     });
   }
 
   void stop() {
     if (!_running) return;
+    _initialPollTimer?.cancel();
+    _initialPollTimer = null;
     _scheduledTask?.cancel();
     _cron.close();
     _running = false;
     _log.info('EmailPoller stopped.');
   }
 
-  Future<void> pollAndTriageAll() async {
+  Future<void> pollAndTriageAll({bool initial = false}) async {
     try {
       final accounts = await emailManager.listAccounts();
-      for (final account in accounts) {
-        if (!account.enabled) continue;
+      final enabledAccounts = accounts.where((a) => a.enabled).toList();
+      if (enabledAccounts.isEmpty) {
+        return;
+      }
+
+      _log.info(
+        initial
+            ? 'Triggering initial background email poll (${enabledAccounts.length} account(s))...'
+            : 'Running background email polling and triage (${enabledAccounts.length} account(s))...',
+      );
+      for (final account in enabledAccounts) {
         await _pollAndTriageAccount(account);
       }
     } catch (e) {

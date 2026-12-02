@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../agent/skill_hitl_approval.dart';
+import '../agent/slash_commands.dart';
 import '../models/message.dart';
 import 'session.dart';
 import 'store.dart';
@@ -497,6 +498,63 @@ class SessionManager {
     final sorted = _sessions.values.toList()
       ..sort((a, b) => a.lastActiveAt.compareTo(b.lastActiveAt));
     return sorted.map((s) => s.toSummary()).toList();
+  }
+
+  /// Searches visible user-facing sessions by metadata (title, agent, workspace)
+  /// and full message content (case-insensitive).
+  Future<List<String>> searchSessions(String query, {int limit = 100}) async {
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty || limit <= 0) return const [];
+
+    final matched = <String>{};
+    final skipDisk = <String>{};
+
+    for (final s in _sessions.values) {
+      if (SlashCommandParser.isInternalSessionId(s.id) ||
+          s.channelType == 'automation' ||
+          s.channelType == 'system') {
+        skipDisk.add(s.id);
+        continue;
+      }
+
+      final titleHit = (s.title ?? '').toLowerCase().contains(needle);
+      final agentHit = (s.agentName ?? '').toLowerCase().contains(needle);
+      final wsHit = (s.workspaceName ?? '').toLowerCase().contains(needle);
+      if (titleHit || agentHit || wsHit) {
+        matched.add(s.id);
+        skipDisk.add(s.id);
+        if (matched.length >= limit) return matched.toList();
+        continue;
+      }
+
+      if (s.historyLoaded) {
+        skipDisk.add(s.id);
+        for (final m in s.history) {
+          if (!m.isVisible || m.content.isEmpty) continue;
+          if (m.content.toLowerCase().contains(needle)) {
+            matched.add(s.id);
+            break;
+          }
+        }
+        if (matched.length >= limit) return matched.toList();
+      }
+    }
+
+    final remaining = limit - matched.length;
+    if (remaining > 0) {
+      final diskMatches = await store.searchSessionIds(
+        needle,
+        skipSessionIds: skipDisk,
+        limit: remaining,
+      );
+      for (final id in diskMatches) {
+        if (SlashCommandParser.isInternalSessionId(id)) continue;
+        matched.add(id);
+        if (matched.length >= limit) break;
+      }
+    }
+
+    return matched.toList();
   }
 
 

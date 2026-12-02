@@ -417,7 +417,7 @@ class _OntologySectionState extends ConsumerState<OntologySection> {
             'settings.memory.ontology_enable'.tr().toUpperCase(),
             style: const TextStyle(
               fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
             ),
           ),
           value: widget.ontologyEnabled,
@@ -819,7 +819,7 @@ class _KpiCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 10,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     color: AppColors.textDim,
                     letterSpacing: 0.5,
                   ),

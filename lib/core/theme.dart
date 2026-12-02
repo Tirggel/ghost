@@ -19,23 +19,57 @@ class AppTheme {
       const TextTheme(
         headlineLarge: TextStyle(
           color: AppColors.textMain,
-          fontWeight: FontWeight.w800, // Extra-bold for "Monolith" vibe
-          letterSpacing: -1.0,
+          fontSize: AppConstants.fontSizeDisplay,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.5,
         ),
         headlineMedium: TextStyle(
           color: AppColors.textMain,
-          fontWeight: FontWeight.bold,
-          letterSpacing: -0.5,
+          fontSize: AppConstants.fontSizeHeading,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.3,
         ),
         titleLarge: TextStyle(
           color: AppColors.textMain,
+          fontSize: AppConstants.fontSizeTitle,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.2,
+        ),
+        titleMedium: TextStyle(
+          color: AppColors.textMain,
+          fontSize: AppConstants.fontSizeSubhead,
           fontWeight: FontWeight.w600,
         ),
-        bodyLarge: TextStyle(color: AppColors.textMain, height: 1.6),
-        bodyMedium: TextStyle(color: AppColors.textMain, height: 1.5),
+        bodyLarge: TextStyle(
+          color: AppColors.textMain,
+          fontSize: AppConstants.fontSizeBody,
+          height: 1.55,
+        ),
+        bodyMedium: TextStyle(
+          color: AppColors.textMain,
+          fontSize: AppConstants.fontSizeBody,
+          height: 1.5,
+        ),
+        bodySmall: TextStyle(
+          color: AppColors.textDim,
+          fontSize: AppConstants.fontSizeSmall,
+          height: 1.45,
+        ),
+        labelLarge: TextStyle(
+          color: AppColors.textMain,
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+        labelMedium: TextStyle(
+          color: AppColors.textDim,
+          fontSize: AppConstants.fontSizeCaption,
+          fontWeight: FontWeight.w500,
+        ),
         labelSmall: TextStyle(
           color: AppColors.textDim,
-          letterSpacing: 1.5,
+          fontSize: AppConstants.fontSizeLabelTiny,
+          letterSpacing: 0.6,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -52,8 +86,15 @@ class AppTheme {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         foregroundColor: AppColors.background,
-        backgroundColor: AppColors.primary, // White button on black
+        backgroundColor: AppColors.primary,
         elevation: 0,
+        minimumSize: const Size(0, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        textStyle: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
         ),
@@ -62,6 +103,12 @@ class AppTheme {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: AppColors.textMain,
+        minimumSize: const Size(0, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        textStyle: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w500,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
         ),
@@ -71,6 +118,13 @@ class AppTheme {
       style: OutlinedButton.styleFrom(
         foregroundColor: AppColors.textMain,
         side: const BorderSide(color: AppColors.border),
+        minimumSize: const Size(0, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        textStyle: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.2,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
         ),
@@ -79,6 +133,12 @@ class AppTheme {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: AppColors.background,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      hintStyle: const TextStyle(
+        color: AppColors.textDim,
+        fontSize: AppConstants.fontSizeSmall,
+      ),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
         borderSide: const BorderSide(color: AppColors.border),

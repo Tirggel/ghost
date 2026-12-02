@@ -47,47 +47,43 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
     SecurityConfig updated;
     switch (level) {
       case SecurityLevel.none:
-        updated = SecurityConfig(
+        updated = _security.copyWith(
           level: level,
           humanInTheLoop: false,
           promptHardening: false,
           restrictNetwork: false,
           promptAnalyzers: false,
           system1Middleware: false,
-          maxToolIterations: _security.maxToolIterations,
         );
         break;
       case SecurityLevel.low:
-        updated = SecurityConfig(
+        updated = _security.copyWith(
           level: level,
           humanInTheLoop: false,
           promptHardening: true,
           restrictNetwork: false,
           promptAnalyzers: false,
           system1Middleware: modelAvail ? true : false,
-          maxToolIterations: _security.maxToolIterations,
         );
         break;
       case SecurityLevel.medium:
-        updated = SecurityConfig(
+        updated = _security.copyWith(
           level: level,
           humanInTheLoop: true,
           promptHardening: true,
           restrictNetwork: false,
           promptAnalyzers: false,
           system1Middleware: modelAvail ? true : false,
-          maxToolIterations: _security.maxToolIterations,
         );
         break;
       case SecurityLevel.high:
-        updated = SecurityConfig(
+        updated = _security.copyWith(
           level: level,
           humanInTheLoop: true,
           promptHardening: true,
           restrictNetwork: true,
           promptAnalyzers: true,
           system1Middleware: modelAvail ? true : false,
-          maxToolIterations: _security.maxToolIterations,
         );
         break;
     }
@@ -299,6 +295,35 @@ class _SecurityTabState extends ConsumerState<SecurityTab> with SettingsSaveMixi
               value: _security.restrictNetwork,
               onChanged: (val) =>
                   _updateConfig(_security.copyWith(restrictNetwork: val)),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: AppConstants.settingsContentSpacing),
+
+        // Sektion 4: Kanal-Benachrichtigungen & Remote-HITL
+        _buildSectionCard(
+          labelKey: 'settings.security.section_channels',
+          children: [
+            _buildSwitchTile(
+              titleKey: 'settings.security.channel_alerts',
+              descKey: 'settings.security.channel_alerts_desc',
+              value: _security.channelSecurityAlerts,
+              onChanged: (val) => _updateConfig(
+                _security.copyWith(channelSecurityAlerts: val),
+              ),
+            ),
+            const Divider(color: AppColors.border, height: 12, thickness: 0.5),
+            _buildSwitchTile(
+              titleKey: 'settings.security.channel_hitl',
+              descKey: 'settings.security.channel_hitl_desc',
+              value: _security.channelSecurityAlerts &&
+                  _security.channelHitlConfirmation,
+              onChanged: _security.channelSecurityAlerts
+                  ? (val) => _updateConfig(
+                        _security.copyWith(channelHitlConfirmation: val),
+                      )
+                  : null,
             ),
           ],
         ),

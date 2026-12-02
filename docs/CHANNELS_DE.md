@@ -11,6 +11,7 @@ Alle Kanäle werden über die Registerkarte **Einstellungen → Kanäle** in der
 - **Sichere Verwaltung**: Sensible Zugangsdaten wie API-Schlüssel und Token werden standardmäßig maskiert und bei Bedarf sicher abgerufen.
 - **Automatisierte Bereinigung**: Wenn Sie ein Token entfernen oder einen Kanal deaktivieren, löscht Ghost die Zugangsdaten automatisch aus dem sicheren Tresor.
 - **Resiliente Verbindungen**: Aktive Kanäle verfügen über eine automatische Verbindungswiederherstellung, falls die Sitzung unterbrochen wird.
+- **Sicherheitsmeldungen & Remote-HITL**: Sobald System-1 oder eine HITL-Richtlinie auslöst, sendet Ghost bei laufenden Kanälen automatisch Warn- bzw. Freigabemeldungen an autorisierte (`allowFrom`-)Nutzer (`ChannelSecurityBridge`). Offene HITL-Anfragen lassen sich direkt im Kanal über Inline-Buttons (Telegram) oder Text-Antworten (`JA #CODE` / `NEIN #CODE`) bestätigen bzw. ablehnen (konfigurierbar unter **Einstellungen → Sicherheit**).
 
 ---
 

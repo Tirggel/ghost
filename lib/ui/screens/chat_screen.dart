@@ -363,7 +363,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       children: [
         // Header
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           decoration: const BoxDecoration(
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
@@ -383,8 +383,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     highlightColor: Colors.transparent,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        vertical: 4,
-                        horizontal: 8,
+                        vertical: 2,
+                        horizontal: 4,
                       ), // Added padding for better hit target
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -394,9 +394,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             color: _isIconHovered
                                 ? AppColors.primary
                                 : AppColors.textDim,
-                            size: AppConstants.settingsIconSize,
+                            size: 15,
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Flexible(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -408,7 +408,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       ? currentSession.title!
                                       : '${'chat.session_label'.tr()} ${widget.sessionId.length >= 8 ? widget.sessionId.substring(0, 8) : widget.sessionId}',
                                   style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
+                                    fontSize: AppConstants.fontSizeSubhead,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textMain,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -646,7 +648,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           child: SelectionArea(
             child: ListView.builder(
               controller: _scrollController,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               itemCount:
                   visibleMessages.length + (chatSlice.isProcessing ? 1 : 0),
               itemBuilder: (context, index) {

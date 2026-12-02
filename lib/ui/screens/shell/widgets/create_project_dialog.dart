@@ -201,7 +201,7 @@ class _CreateProjectDialogState extends ConsumerState<CreateProjectDialog> {
               'workspaces.create_dialog_title'.tr().toUpperCase(),
               style: const TextStyle(
                 fontSize: AppConstants.fontSizeSubhead,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
                 letterSpacing: 1.0,
               ),
             ),
@@ -298,7 +298,7 @@ class _CreateProjectDialogState extends ConsumerState<CreateProjectDialog> {
                     style: const TextStyle(
                       color: AppColors.textDim,
                       fontSize: 10,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w600,
                       letterSpacing: 0.8,
                     ),
                   ),
@@ -402,7 +402,7 @@ class _CreateProjectDialogState extends ConsumerState<CreateProjectDialog> {
               : Text(
                   'workspaces.create_confirm'.tr().toUpperCase(),
                   style: const TextStyle(
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     fontSize: 12,
                     letterSpacing: 0.8,
                   ),

@@ -228,6 +228,9 @@ Retrieves the message history for a session (`sessionId`, optional `maxMessages`
 ### `agent.sessions`
 Lists all active sessions (including `workspaceId`, `workspaceName`, and `approvedHitlSkills` summaries).
 
+### `agent.searchSessions`
+Searches visible user-facing sessions case-insensitively by metadata (title, agent, workspace) and full message transcript contents (`query`, optional `limit` defaulting to `100`). Returns `{ "sessionIds": [...] }`.
+
 ### `agent.deleteSession`
 Deletes a single session, a batch of sessions, or all sessions.
 **Params:**
@@ -648,6 +651,7 @@ The gateway broadcasts real-time events to all authenticated clients:
 - `agent.response`: Final assistant message `{ "sessionId": "...", "message": { ... } }`
 - `agent.error`: Turn execution error `{ "sessionId": "...", "error": "..." }`
 - `agent.session_updated`: Session title, manual rename flag (`isTitleManual`), agent routing, `workspaceId`/`workspaceName`, `approvedHitlSkills`, or edit update `{ "sessionId": "...", "title": "...", ... }`
+- `agent.hitl_resolved`: Pending HITL request resolved remotely from an authorized messaging channel `{ "sessionId": "...", "approved": true|false, "requestId": "A4F2", "source": "telegram" }`
 - `agent.session_deleted` / `agent.sessions_cleared`: Session deletion notifications
 - `agent.runs_changed`: Active subagent runs updated `{ "activeCount": 2 }`
 - `workspaces.changed`: Project added, created, selected, removed, or synced `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`

@@ -410,10 +410,11 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
         const SizedBox(height: AppConstants.settingsContentSpacing),
         AppSwitchListTile(
           title: Text(
-            'settings.memory.standard_enable'.tr().toUpperCase(),
+            'settings.memory.standard_enable'.tr(),
             style: const TextStyle(
-              fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w900,
+              fontSize: AppConstants.fontSizeBody,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textMain,
             ),
           ),
           value: _standardEnabled,

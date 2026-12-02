@@ -208,6 +208,9 @@ Ruft den Nachrichtenverlauf einer Sitzung ab (`sessionId`, optional `maxMessages
 ### `agent.sessions`
 Listet alle aktiven Sitzungen auf (inklusive `workspaceId`, `workspaceName` und `approvedHitlSkills`).
 
+### `agent.searchSessions`
+Durchsucht sichtbare Nutzer-Sitzungen (Groß-/Kleinschreibung ignoriert) nach Metadaten (Titel, Agent, Workspace) sowie dem vollständigen Nachrichtentext (`query`, optional `limit`, Standard `100`). Gibt `{ "sessionIds": [...] }` zurück.
+
 ### `agent.deleteSession`
 Löscht eine einzelne Sitzung (`sessionId`), eine Liste im Batch (`sessionIds`) oder alle Sitzungen (`all: true`).
 
@@ -616,6 +619,7 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 - `agent.response`: Abgeschlossene Antwort `{ "sessionId": "...", "message": { ... } }`
 - `agent.error`: Fehler während eines Turns `{ "sessionId": "...", "error": "..." }`
 - `agent.session_updated`: Titel-, `isTitleManual`-, Routing-, `workspaceId`/`workspaceName`-, `approvedHitlSkills`- oder Bearbeitungs-Update `{ "sessionId": "...", ... }`
+- `agent.hitl_resolved`: Offene HITL-Anfrage wurde direkt aus einem autorisierten Kommunikationskanal entschieden `{ "sessionId": "...", "approved": true|false, "requestId": "A4F2", "source": "telegram" }`
 - `agent.session_deleted` / `agent.sessions_cleared`: Benachrichtigungen über gelöschte Sitzungen
 - `agent.runs_changed`: Laufende Subagenten aktualisiert `{ "activeCount": 2 }`
 - `workspaces.changed`: Projekt hinzugefügt, erstellt, ausgewählt, entfernt oder synchronisiert `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`

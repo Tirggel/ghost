@@ -221,6 +221,10 @@ class _DeleteButtonState extends ConsumerState<_DeleteButton> {
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
         onPressed: () async {
+          final chatNotifier = ref.read(chatProvider.notifier);
+          final sessionsNotifier = ref.read(sessionsProvider.notifier);
+          final sessionId = widget.sessionId;
+          final onDeleted = widget.onDeleted;
           final confirmed = await AppAlertDialog.showConfirmation(
             context: context,
             title: 'chat.delete_session_title'.tr(),
@@ -230,13 +234,9 @@ class _DeleteButtonState extends ConsumerState<_DeleteButton> {
           );
 
           if (confirmed == true) {
-            ref.read(chatProvider.notifier).removeSession(widget.sessionId);
-            unawaited(
-              ref
-                  .read(sessionsProvider.notifier)
-                  .deleteSession(widget.sessionId),
-            );
-            widget.onDeleted();
+            chatNotifier.removeSession(sessionId);
+            unawaited(sessionsNotifier.deleteSession(sessionId));
+            onDeleted();
           }
         },
         tooltip: 'chat.delete_session_tooltip'.tr(),

@@ -326,7 +326,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen>
                 style: const TextStyle(
                   color: AppColors.textDim,
                   fontSize: AppConstants.fontSizeLabelTiny,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],

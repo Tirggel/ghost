@@ -13,8 +13,8 @@ class AppSelectableCard extends StatelessWidget {
     this.trailing,
     this.isSelected = false,
     this.onTap,
-    this.margin = const EdgeInsets.only(bottom: 8),
-    this.padding = const EdgeInsets.all(AppConstants.cardPadding),
+    this.margin = const EdgeInsets.only(bottom: 6),
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
   });
 
   final Widget title;
@@ -36,8 +36,8 @@ class AppSelectableCard extends StatelessWidget {
       child: Row(
         children: [
           if (leading != null) ...[
-            SizedBox(width: 40, child: Center(child: leading!)),
-            const SizedBox(width: 14),
+            SizedBox(width: 32, child: Center(child: leading!)),
+            const SizedBox(width: 12),
           ],
           Expanded(
             child: Column(

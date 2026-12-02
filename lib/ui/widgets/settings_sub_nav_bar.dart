@@ -16,26 +16,35 @@ class SettingsSubNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    return Container(
+      width: double.infinity,
       padding: const EdgeInsets.fromLTRB(
         AppConstants.settingsPagePadding,
         AppConstants.settingsTopPadding,
         AppConstants.settingsPagePadding,
-        AppConstants.settingsTabBottomPadding,
+        0,
       ),
-      child: Row(
-        children: items.asMap().entries.map((entry) {
-          final index = entry.key;
-          final label = entry.value;
-          final isActive = index == currentIndex;
+      decoration: const BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: AppColors.border, width: 1),
+        ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: items.asMap().entries.map((entry) {
+            final index = entry.key;
+            final label = entry.value;
+            final isActive = index == currentIndex;
 
-          return _SubNavItem(
-            label: label.tr(),
-            isActive: isActive,
-            onTap: () => onTap(index),
-            isLast: index == items.length - 1,
-          );
-        }).toList(),
+            return _SubNavItem(
+              label: label.tr(),
+              isActive: isActive,
+              onTap: () => onTap(index),
+              isLast: index == items.length - 1,
+            );
+          }).toList(),
+        ),
       ),
     );
   }
@@ -66,31 +75,36 @@ class _SubNavItemState extends State<_SubNavItem> {
     final bool highlight = widget.isActive || _isHovered;
 
     return Padding(
-      padding: EdgeInsets.only(right: widget.isLast ? 0 : 40),
+      padding: EdgeInsets.only(right: widget.isLast ? 0 : 22),
       child: MouseRegion(
         onEnter: (_) => setState(() => _isHovered = true),
         onExit: (_) => setState(() => _isHovered = false),
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: Container(
-            padding: const EdgeInsets.only(bottom: 4),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.only(top: 4, bottom: 9),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
-                  color: highlight ? AppColors.white : AppColors.transparent,
-                  width: 1,
+                  color: widget.isActive
+                      ? AppColors.primary
+                      : (_isHovered
+                            ? AppColors.textDim.withValues(alpha: 0.45)
+                            : AppColors.transparent),
+                  width: 1.5,
                 ),
               ),
             ),
             child: Text(
-              widget.label.toUpperCase(),
+              widget.label,
               style: TextStyle(
-                color: highlight ? AppColors.white : AppColors.textDim,
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2.0,
-                fontFamily: 'FiraCode',
+                color: highlight ? AppColors.primary : AppColors.textDim,
+                fontSize: AppConstants.fontSizeSidebarLabel,
+                fontWeight: widget.isActive ? FontWeight.w600 : FontWeight.w500,
+                letterSpacing: 0.2,
               ),
             ),
           ),

@@ -245,6 +245,15 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
         };
         // Refresh sessions list
         ref.read(sessionsProvider.notifier).refresh();
+      } else if (method == 'agent.hitl_resolved') {
+        final approved = params['approved'] as bool? ?? false;
+        if (approved) {
+          ref.read(hitlProvider.notifier).reset(sessionId);
+          setProcessing(sessionId, true);
+        } else {
+          ref.read(hitlProvider.notifier).setDeclined(sessionId);
+          setProcessing(sessionId, false);
+        }
       } else if (method == 'agent.session_updated') {
         // Refresh history to get the system message for rename
         _loadHistory(sessionId);
@@ -357,6 +366,23 @@ class ChatNotifier extends Notifier<Map<String, ChatState>> {
           messages: msgs,
         ),
       };
+
+      // Synchronize HITL status from persisted history so switching chats
+      // or reloading preserves declined/pending state accurately.
+      final lastNonSystem = msgs.where((m) => m.role != 'system').lastOrNull;
+      final hitlNotifier = ref.read(hitlProvider.notifier);
+      if (lastNonSystem == null) {
+        hitlNotifier.reset(sessionId);
+      } else if (lastNonSystem.role == 'user' &&
+          (lastNonSystem.content.trim() == '__HITL_DECLINED__' ||
+              lastNonSystem.metadata?['hitl_declined'] == true)) {
+        hitlNotifier.setDeclined(sessionId);
+      } else if (lastNonSystem.role == 'assistant' &&
+          lastNonSystem.metadata?['hitl_pending'] == true) {
+        hitlNotifier.setPending(sessionId);
+      } else {
+        hitlNotifier.reset(sessionId);
+      }
     } catch (_) {}
   }
 

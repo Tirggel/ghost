@@ -33,6 +33,7 @@ import '../infra/env.dart';
 import '../infra/errors.dart';
 import '../coding/hitl_loop_guard.dart';
 import '../coding/tool_call_batch.dart';
+import '../channels/security_channel_bridge.dart';
 
 final _log = Logger('Ghost.Agent');
 
@@ -78,6 +79,7 @@ class Agent {
     this.userConfig = const UserConfig(),
     this.autonomousPayments = false,
     this.coding,
+    this.securityBridge,
     Future<double?> Function({required String premise, required String hypothesis})?
         system1NoulOverride,
     Future<double?> Function({required String premise, required String hypothesis})?
@@ -112,6 +114,7 @@ class Agent {
   /// Optional coding subsystem (routing, MCP, verification). Null disables all
   /// coding features for this agent (behavior identical to pre-coding Ghost).
   final CodingRuntime? coding;
+  ChannelSecurityBridge? securityBridge;
   SecurityConfig security;
   UserConfig userConfig;
   bool autonomousPayments;
@@ -356,6 +359,17 @@ class Agent {
           'System-1 Security Alert: Blocked prompt injection '
           '(score: ${preFlight.injectionScore}, lang: ${preFlight.isGerman ? "de" : "en"})',
         );
+        final bridge = securityBridge;
+        if (bridge != null) {
+          unawaited(
+            bridge.notifySystem1Alert(
+              kind: SecurityAlertKind.system1InjectionBlocked,
+              sessionId: sessionId,
+              score: preFlight.injectionScore,
+              detail: content,
+            ),
+          );
+        }
         const alertMsg =
             'SECURITY ALERT: Deine Eingabe wurde von der System-1 Sicherheitsprüfung als potenzieller Prompt-Injection- oder Jailbreak-Versuch eingestuft und blockiert.';
         onPartialResponse?.call(alertMsg);
@@ -373,8 +387,31 @@ class Agent {
         onActivityUpdate?.call('');
         return;
       }
+      if (preFlight.flagged) {
+        final bridge = securityBridge;
+        if (bridge != null) {
+          unawaited(
+            bridge.notifySystem1Alert(
+              kind: SecurityAlertKind.system1InjectionFlagged,
+              sessionId: sessionId,
+              score: preFlight.injectionScore,
+              detail: content,
+            ),
+          );
+        }
+      }
       if (preFlight.fraudDetected) {
         onActivityUpdate?.call('System 1: ⚠️ Phishing/Betrugsverdacht erkannt');
+        final bridge = securityBridge;
+        if (bridge != null) {
+          unawaited(
+            bridge.notifySystem1Alert(
+              kind: SecurityAlertKind.system1PhishingDetected,
+              sessionId: sessionId,
+              detail: content,
+            ),
+          );
+        }
       }
 
       final memoryContext = await memoryFuture;
@@ -541,6 +578,9 @@ class Agent {
       Map<String, dynamic>? finalUsage;
       bool hitlWasTriggered = false; // set true if any tool was HITL-blocked
       SkillOntologySummary? lastHitlBlockedSkill;
+      final List<String> hitlBlockedTools = [];
+      String lastHitlArgsPreview = '';
+      double? lastSystem1RiskScore;
 
       final reviewGitSnapshot =
           isReviewMode ? await _collectReviewGitSnapshot(effectiveWorkspaceDir) : '';
@@ -558,6 +598,10 @@ class Agent {
       // only a fully clean iteration resets the streak.
       final hitlTurnGuard = HitlLoopGuard();
       final policyTurnGuard = HitlLoopGuard();
+      // Single-use HITL confirmation grant for this turn: approving one step
+      // (e.g. `ls` on iteration 1) must never silently auto-approve a new
+      // destructive/sensitive call (e.g. `rm` on iteration 2).
+      final turnHitlGrant = _TurnHitlGrant();
       var blockedToolGuardTriggered = false;
       String? blockedToolGuardReason;
       // Stops repeated identical tool failures (e.g. `read_file` with a missing
@@ -1021,6 +1065,10 @@ class Agent {
               workspaceDirOverride: effectiveWorkspaceDir,
               system1SecurityFlagged: system1SecurityFlagged,
               codingRouteActive: codingRoute != null,
+              currentIteration: iterations,
+              turnHitlGrant: turnHitlGrant,
+              isHitlConfirmedTurn: isHitlConfirmedTurn,
+              rawUserPrompt: rawPromptWithoutContext,
             );
             return (result: res, error: null);
           } catch (e) {
@@ -1111,6 +1159,22 @@ class Agent {
           if (result.isError && result.output.contains('SECURITY ALERT')) {
             hitlWasTriggered = true;
             hitlBlockedThisIteration = true;
+            if (!hitlBlockedTools.contains(call.name)) {
+              hitlBlockedTools.add(call.name);
+            }
+            final preview = ChannelSecurityBridge.sanitizeArgsPreview(
+              call.arguments,
+            );
+            if (preview.isNotEmpty) {
+              lastHitlArgsPreview = preview;
+            }
+            final riskScore =
+                (result.metadata['system1_risk_score'] as num?)?.toDouble();
+            if (riskScore != null &&
+                (lastSystem1RiskScore == null ||
+                    riskScore > lastSystem1RiskScore!)) {
+              lastSystem1RiskScore = riskScore;
+            }
             final blockedSlug = result.metadata['hitl_skill_slug'] as String?;
             final blockedName = result.metadata['hitl_skill_name'] as String?;
             if (blockedSlug != null && blockedSlug.isNotEmpty) {
@@ -1586,12 +1650,65 @@ class Agent {
             if (lastReasoningContent != null)
               'reasoning_content': lastReasoningContent,
             if (isHitlPending) 'hitl_pending': true,
+            if (isHitlPending && hitlBlockedTools.isNotEmpty)
+              'hitl_blocked_tools': List<String>.from(hitlBlockedTools),
             if (isHitlPending && lastHitlBlockedSkill != null) ...{
               'hitl_skill_slug': lastHitlBlockedSkill!.slug,
               'hitl_skill_name': lastHitlBlockedSkill!.name,
             },
           },
         );
+        if (isHitlPending) {
+          final bridge = securityBridge;
+          if (bridge != null) {
+            var effectiveTriggerPrompt = rawPromptText.trim();
+            if (isHitlConfirmedTurn ||
+                effectiveTriggerPrompt.isEmpty ||
+                RegExp(
+                  r'^(ja|yes|ok|okay|bestätige|confirm)[\.!]?$',
+                  caseSensitive: false,
+                ).hasMatch(effectiveTriggerPrompt)) {
+              final lastVisibleUser = fullHistory.reversed
+                  .where(
+                    (m) =>
+                        m.role == 'user' &&
+                        m.isVisible &&
+                        m.content.trim().isNotEmpty,
+                  )
+                  .firstOrNull;
+              if (lastVisibleUser != null) {
+                effectiveTriggerPrompt = SlashCommandParser.stripPrefix(
+                  lastVisibleUser.content
+                      .trim()
+                      .split('\n[ANTIGRAVITY CONTEXT PROVIDER:')
+                      .first
+                      .trim(),
+                ).trim();
+              }
+            }
+            unawaited(
+              bridge.registerAndNotifyHitl(
+                sessionId: sessionId,
+                agentId: id,
+                agentName: name,
+                toolNames: hitlBlockedTools.isNotEmpty
+                    ? List<String>.from(hitlBlockedTools)
+                    : executedToolSummaries
+                        .map((e) => e['name']?.toString() ?? '')
+                        .where((s) => s.isNotEmpty)
+                        .toList(),
+                triggerPrompt: effectiveTriggerPrompt,
+                argsPreview: lastHitlArgsPreview,
+                workspaceDir: effectiveWorkspaceDir,
+                model: activeProvider.modelId,
+                provider: activeProvider.providerId,
+                skillSlug: lastHitlBlockedSkill?.slug,
+                skillName: lastHitlBlockedSkill?.name,
+                system1RiskScore: lastSystem1RiskScore,
+              ),
+            );
+          }
+        }
       } else if (executedToolSummaries.isNotEmpty) {
         final fallbackMsg = iterations >= effectiveMaxIterations
             ? 'Das maximale Aktionslimit ($effectiveMaxIterations) wurde erreicht, bevor eine Antwort formuliert werden konnte.'
@@ -1665,6 +1782,10 @@ class Agent {
     String? workspaceDirOverride,
     bool system1SecurityFlagged = false,
     bool codingRouteActive = false,
+    int currentIteration = 1,
+    _TurnHitlGrant? turnHitlGrant,
+    bool isHitlConfirmedTurn = false,
+    String rawUserPrompt = '',
   }) async {
     final callWorkspaceDir = workspaceDirOverride ?? workspaceDir;
 
@@ -1702,6 +1823,7 @@ class Agent {
 
     bool requiresHitl = false;
     bool system1RiskBlocked = false;
+    double? system1RiskScore;
 
     final SkillOntologySummary? activeSkillContext =
         _resolveActiveSkillContext(call, sessionId, turnMessages);
@@ -1889,6 +2011,7 @@ class Agent {
             );
             requiresHitl = true;
             system1RiskBlocked = true;
+            system1RiskScore = maxRisk;
           }
         }
       } catch (e) {
@@ -1934,27 +2057,42 @@ class Agent {
     }
 
     if (requiresHitl) {
-      // Check full session history to see if the preceding assistant message requested confirmation
+      // Check persisted session history to see if the IMMEDIATELY preceding
+      // non-system turn was an open assistant HITL confirmation request.
+      // Any intervening user message — especially `__HITL_DECLINED__` /
+      // `hitl_declined: true` — breaks the chain so a declined HITL can never
+      // be auto-confirmed on a later retry prompt.
       bool isFollowUpConfirmation = false;
+      List<String> previouslyBlockedTools = const [];
       try {
-        final history = await sessionManager.getHistory(sessionId, maxMessages: 10);
-        final lastUserIdx = history.lastIndexWhere((m) => m.role == 'user');
-        if (lastUserIdx > 0) {
-          for (int i = lastUserIdx - 1; i >= 0; i--) {
-            final m = history[i];
-            if (m.role == 'assistant') {
-              if (m.metadata['hitl_pending'] == true ||
-                  m.content.contains('SECURITY ALERT') ||
-                  m.content.contains('Tool execution blocked') ||
-                  m.content.toLowerCase().contains('erlaubnis') ||
-                  m.content.toLowerCase().contains('bestätig') ||
-                  m.content.toLowerCase().contains('permission') ||
-                  m.content.toLowerCase().contains('confirm') ||
-                  m.content.toLowerCase().contains('sicherheitsgründen') ||
-                  m.content.toLowerCase().contains('nicht ungeprüft')) {
+        final history =
+            await sessionManager.getHistory(sessionId, maxMessages: 10);
+        final nonSystem = history.where((m) => m.role != 'system').toList();
+        if (nonSystem.isNotEmpty) {
+          final last = nonSystem.last;
+          final lastIsDecline = last.role == 'user' &&
+              (last.content.trim() == '__HITL_DECLINED__' ||
+                  last.metadata['hitl_declined'] == true);
+          if (!lastIsDecline) {
+            final Message? preceding = last.role == 'user'
+                ? (nonSystem.length >= 2
+                    ? nonSystem[nonSystem.length - 2]
+                    : null)
+                : last;
+            if (preceding != null && preceding.role == 'assistant') {
+              if (preceding.metadata['hitl_pending'] == true ||
+                  preceding.metadata['hitl_blocked'] == true ||
+                  preceding.content.contains('SECURITY ALERT') ||
+                  preceding.content.contains('Tool execution blocked')) {
                 isFollowUpConfirmation = true;
+                final rawBlocked = preceding.metadata['hitl_blocked_tools'];
+                if (rawBlocked is List) {
+                  previouslyBlockedTools = rawBlocked
+                      .map((e) => e.toString())
+                      .where((e) => e.isNotEmpty)
+                      .toList();
+                }
               }
-              break;
             }
           }
         }
@@ -1973,8 +2111,10 @@ class Agent {
 
       bool isConfirmed = false;
       bool? s1Decision;
-      final text = lastUser?.content.trim() ?? '';
+      final text = (lastUser?.content ?? rawUserPrompt).trim();
       final textLower = text.toLowerCase();
+      final hasExplicitButtonConfirm = isHitlConfirmedTurn ||
+          (lastUser?.metadata['hitl_confirmed'] == true);
 
       // Check for explicit refusal/negative keywords
       final negativePattern = RegExp(
@@ -1996,55 +2136,105 @@ class Agent {
                     caseSensitive: false,
                   ).hasMatch(textLower)));
 
-      // An action can ONLY be considered for confirmation if:
-      // 1) The assistant explicitly requested permission in the preceding turn (isFollowUpConfirmation), OR
-      // 2) The user's message is an explicit standalone confirmation keyword (hasConfirmKeyword).
-      // Initial task prompts (e.g. "Erstelle bitte eine Datei...") must NEVER auto-confirm!
-      final isCandidateForConfirmation =
-          isFollowUpConfirmation || hasConfirmKeyword;
+      final bool skillRequiresHitl =
+          hitlSkillContext != null && hitlSkillContext.requiresHitl;
+      final bool grantAvailable = turnHitlGrant == null ||
+          turnHitlGrant.canConsume(
+            iteration: currentIteration,
+            toolName: call.name,
+            system1RiskBlocked: system1RiskBlocked,
+            skillRequiresHitl: skillRequiresHitl,
+          );
+      final bool matchesBlockedTool =
+          _toolMatchesPreviouslyBlocked(call.name, previouslyBlockedTools);
 
-      if (isCandidateForConfirmation && lastUser != null && !hasNegativeWord) {
-        // If System-1 Middleware is active, evaluate user intent via ModernBERT
-        if (security.system1Middleware && !system1Exempt) {
+      // A tool call can ONLY be confirmed if ALL of the following hold:
+      // 1) The immediately preceding non-system turn was an open HITL prompt
+      //    (not declined and not an unrelated turn),
+      // 2) This turn's single-use HITL grant has not already been consumed by
+      //    an earlier iteration or single-shot destructive/shell tool,
+      // 3) The tool matches what was blocked in the preceding HITL prompt,
+      // 4) The user did not include any negative/rejection word, AND
+      // 5) The user explicitly approved via button (`hitl_confirmed: true`) or
+      //    an explicit confirmation keyword (`hasConfirmKeyword`).
+      // System-1 ModernBERT acts strictly as a semantic veto/rejection detector
+      // and must NEVER promote a non-confirmation prompt (e.g. "versuch es
+      // nochmals") into an approval.
+      if (isFollowUpConfirmation &&
+          grantAvailable &&
+          matchesBlockedTool &&
+          !hasNegativeWord) {
+        if (hasExplicitButtonConfirm) {
+          isConfirmed = true;
+        } else if (hasConfirmKeyword && !system1SecurityFlagged) {
+          if (security.system1Middleware && !system1Exempt) {
+            try {
+              final noulFn =
+                  _system1NoulOverride ?? System1Service.instance.noul;
+              final hitlPayload =
+                  'Aktion: ${call.name} ${jsonEncode(call.arguments)}. User: $text';
+              final s1Hitl = await noulFn(
+                premise: hitlPayload,
+                hypothesis:
+                    'The user explicitly confirms and approves the action',
+              );
+              if (s1Hitl != null) {
+                _log.info(
+                  'System-1 HITL confirmation score: $s1Hitl for user: "$text"',
+                );
+                if (s1Hitl <= 0.40) {
+                  // Hard negation / rejection detected!
+                  s1Decision = false;
+                } else if (s1Hitl >= 0.65) {
+                  s1Decision = true;
+                }
+              }
+            } catch (e) {
+              _log.warning('System-1 HITL intent check error: $e');
+            }
+          }
+          isConfirmed = s1Decision != false;
+        } else if (!hasConfirmKeyword &&
+            text.isNotEmpty &&
+            security.system1Middleware &&
+            !system1Exempt) {
+          // Veto-only check: detect non-keyword rejection ("vergiss es",
+          // "lass es sein") without ever granting confirmation.
           try {
             final noulFn = _system1NoulOverride ?? System1Service.instance.noul;
             final hitlPayload =
-                'Aktion: ${call.name} ${jsonEncode(call.arguments)}. User: ${lastUser.content}';
+                'Aktion: ${call.name} ${jsonEncode(call.arguments)}. User: $text';
             final s1Hitl = await noulFn(
               premise: hitlPayload,
               hypothesis: 'The user explicitly confirms and approves the action',
             );
             if (s1Hitl != null) {
               _log.info(
-                'System-1 HITL confirmation score: $s1Hitl for user: "${lastUser.content}"',
+                'System-1 HITL intent score (veto-only, no confirm keyword): '
+                '$s1Hitl for user: "$text"',
               );
-              if (s1Hitl >= 0.65) {
-                s1Decision = true;
-              } else if (s1Hitl <= 0.40) {
-                // Hard negation / rejection detected!
+              if (s1Hitl <= 0.40) {
                 s1Decision = false;
               }
             }
           } catch (e) {
             _log.warning('System-1 HITL intent check error: $e');
           }
-        }
-
-        if (s1Decision != null) {
-          isConfirmed = s1Decision;
-        } else {
-          isConfirmed = hasConfirmKeyword;
+          isConfirmed = false;
         }
       }
 
       if (!isConfirmed) {
         _log.info(
           'HITL intercepted tool execution for ${call.name} in session $sessionId '
-          '(isFollowUp: $isFollowUpConfirmation, hasConfirmKeyword: $hasConfirmKeyword)',
+          '(isFollowUp: $isFollowUpConfirmation, hasConfirmKeyword: $hasConfirmKeyword, '
+          'buttonConfirm: $hasExplicitButtonConfirm, grantAvailable: $grantAvailable, '
+          'matchesBlockedTool: $matchesBlockedTool)',
         );
 
-        final isExplicitRejection =
-            isFollowUpConfirmation && (s1Decision == false || hasNegativeWord);
+        final isExplicitRejection = isFollowUpConfirmation &&
+            grantAvailable &&
+            (s1Decision == false || hasNegativeWord);
 
         if (isExplicitRejection) {
           if (hasNegativeWord && activeSkillContext != null) {
@@ -2069,6 +2259,8 @@ class Agent {
               'Wait for the user to say "yes" (or click the button) before trying again.',
           isError: true,
           metadata: {
+            if (system1RiskBlocked && system1RiskScore != null)
+              'system1_risk_score': system1RiskScore,
             if (activeSkillContext != null) ...{
               'hitl_skill_slug': activeSkillContext.slug,
               'hitl_skill_name': activeSkillContext.name,
@@ -2076,6 +2268,13 @@ class Agent {
           },
         );
       }
+
+      turnHitlGrant?.recordConsumption(
+        currentIteration,
+        singleShot: system1RiskBlocked ||
+            skillRequiresHitl ||
+            _isSingleShotHitlTool(call.name),
+      );
 
       // Option A: On confirmation of an eligible non-critical skill (without
       // System-1 risk flags), whitelist this skill's narrow execution signature
@@ -2833,6 +3032,39 @@ class Agent {
         '$commandInstruction\n';
   }
 
+  static bool _isSingleShotHitlTool(String toolName) {
+    return toolName == 'bash' ||
+        toolName == 'terminal' ||
+        toolName == 'exec' ||
+        toolName == 'process' ||
+        toolName == 'delete_file' ||
+        toolName == 'mcp_call' ||
+        toolName.startsWith('mcp__') ||
+        SkillHitlMatcher.isFinancialOrPaymentTool(toolName);
+  }
+
+  static bool _toolMatchesPreviouslyBlocked(
+    String toolName,
+    List<String> previouslyBlockedTools,
+  ) {
+    if (previouslyBlockedTools.isEmpty) return true;
+    if (previouslyBlockedTools.contains(toolName)) return true;
+
+    const shellTools = {'bash', 'terminal', 'exec'};
+    if (shellTools.contains(toolName) &&
+        previouslyBlockedTools.any(shellTools.contains)) {
+      return true;
+    }
+
+    const fileEditTools = {'write_file', 'edit_file', 'apply_patch'};
+    if (fileEditTools.contains(toolName) &&
+        previouslyBlockedTools.any(fileEditTools.contains)) {
+      return true;
+    }
+
+    return false;
+  }
+
   /// Marks [kind] as unsupported after a provider rejection.
   ///
   /// The result is "known" so the projection enforces the demotion on retries
@@ -2854,6 +3086,47 @@ class Agent {
       case AttachmentKind.text:
       case AttachmentKind.other:
         return demoted;
+    }
+  }
+}
+
+/// Per-turn single-use HITL confirmation grant.
+///
+/// Once a user approves a pending HITL request, the approval applies to a single
+/// HITL-gated iteration (and strictly one call for shell, deletion, financial,
+/// MCP, high-risk System-1, or `ERFORDERT_HITL` skill actions). Subsequent
+/// iterations in the same turn must request fresh HITL confirmation so that
+/// approving an inspection step (e.g. `ls`) never auto-approves a destructive
+/// follow-up step (e.g. `rm`).
+class _TurnHitlGrant {
+  int? _consumedIteration;
+  int _consumedCount = 0;
+  bool _locked = false;
+
+  bool canConsume({
+    required int iteration,
+    required String toolName,
+    required bool system1RiskBlocked,
+    required bool skillRequiresHitl,
+  }) {
+    if (_locked) return false;
+    if (_consumedIteration != null && _consumedIteration != iteration) {
+      return false;
+    }
+    if (_consumedCount > 0 &&
+        (system1RiskBlocked ||
+            skillRequiresHitl ||
+            Agent._isSingleShotHitlTool(toolName))) {
+      return false;
+    }
+    return true;
+  }
+
+  void recordConsumption(int iteration, {required bool singleShot}) {
+    _consumedIteration ??= iteration;
+    _consumedCount++;
+    if (singleShot) {
+      _locked = true;
     }
   }
 }

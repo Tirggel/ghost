@@ -153,24 +153,26 @@ class _OntologyExplorerPanelState extends State<OntologyExplorerPanel> {
 
               final addFactButton = ElevatedButton.icon(
                 onPressed: widget.onAddFactPressed,
-                icon: const Icon(Icons.add, size: 16),
+                icon: const Icon(Icons.add, size: 15),
                 label: Text(
-                  'settings.memory.ontology_add_fact'.tr().toUpperCase(),
+                  'settings.memory.ontology_add_fact'.tr(),
                   style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
+                    fontSize: AppConstants.fontSizeSidebarLabel,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
                   ),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: AppColors.background,
+                  elevation: 0,
+                  minimumSize: const Size(0, AppConstants.buttonHeight),
                   shape: const RoundedRectangleBorder(
                     borderRadius: BorderRadius.zero,
                   ),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
-                    vertical: 12,
+                    vertical: 8,
                   ),
                 ),
               );
@@ -765,7 +767,7 @@ class _MetaBadge extends StatelessWidget {
         label,
         style: TextStyle(
           fontSize: 10,
-          fontWeight: FontWeight.w900,
+          fontWeight: FontWeight.w600,
           color: textColor,
         ),
       ),
@@ -872,7 +874,7 @@ class _MonolithSegmentGroup<T> extends StatelessWidget {
                     item.label.toUpperCase(),
                     style: TextStyle(
                       fontSize: 10,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w600,
                       color:
                           isSelected ? AppColors.background : AppColors.textDim,
                     ),

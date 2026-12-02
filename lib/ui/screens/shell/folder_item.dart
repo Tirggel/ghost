@@ -73,11 +73,12 @@ class _FolderItemState extends State<FolderItem> {
                 children: [
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
+                    height: 36,
                     padding: const EdgeInsets.fromLTRB(
                       AppConstants.sidebarPaddingHorizontal - 2,
-                      8,
+                      0,
                       AppConstants.sidebarPaddingHorizontal - 4,
-                      8,
+                      0,
                     ),
                     decoration: BoxDecoration(
                       color: highlight ? AppColors.surface : Colors.transparent,

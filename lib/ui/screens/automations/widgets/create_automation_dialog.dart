@@ -135,7 +135,7 @@ class _CreateAutomationDialogState
                       style: const TextStyle(
                         color: AppColors.primary,
                         fontSize: AppConstants.fontSizeTitle,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w600,
                         letterSpacing: 1.0,
                       ),
                     ),

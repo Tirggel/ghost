@@ -227,13 +227,13 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 32),
+      padding: const EdgeInsets.only(bottom: 24),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SelectionContainer.disabled(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -293,26 +293,25 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: isSystem
-                    ? AppColors.warning.withValues(alpha: 0.1)
-                    : (isAssistant
-                          ? AppColors.surface.withValues(alpha: 0.3)
-                          : AppColors.surface.withValues(alpha: 0.6)),
-                borderRadius: BorderRadius.circular(
-                  AppConstants.borderRadiusDefault,
-                ),
-                border: isSystem
-                    ? Border.all(
-                        color: AppColors.warning.withValues(alpha: 0.2),
-                      )
-                    : null,
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: isSystem
+                  ? AppColors.warning.withValues(alpha: 0.1)
+                  : (isAssistant
+                        ? AppColors.surface.withValues(alpha: 0.3)
+                        : AppColors.surface.withValues(alpha: 0.6)),
+              borderRadius: BorderRadius.circular(
+                AppConstants.borderRadiusDefault,
               ),
-              child: Column(
+              border: isSystem
+                  ? Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.2),
+                    )
+                  : null,
+            ),
+            child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (attachments != null && attachments.isNotEmpty)
@@ -623,7 +622,6 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                     ),
                 ],
               ),
-            ),
           ),
         ],
       ),

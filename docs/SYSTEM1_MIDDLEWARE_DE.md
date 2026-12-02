@@ -120,7 +120,10 @@ System-1 ersetzt fehleranfällige reguläre Ausdrücke durch semantisches Cross-
 - **Session-bezogene Skill-Freigaben (`SkillHitlMatcher`)**: Bestätigt der Nutzer die Ausführung eines berechtigten unkritischen Skills ohne System-1-Risikohinweise, speichert Ghost eine enge `SkillCommandSignature` (`skillDir` strikt in `<stateDir>/skills/<slug>`, schreibgeschütztes `httpCli` oder `browserHost`) für diese Chat-Sitzung (`SessionSkillApproval`). `ERFORDERT_HITL`-, `high`/`critical`-, `finance`/`security`-Skills sowie Finanz-, Schreib- und gefährliche Shell-Tools werden niemals automatisch freigegeben; aktive Freigaben lassen sich jederzeit im Chat-Header widerrufen (`agent.revokeSessionSkillApproval`).
 - **Symlink-gehärtete Dateisystem-Sandbox**: `FileSystemTools.resolveSafePath` löst Symlinks über `resolveSymbolicLinksSync()` auf und blockiert defekte Symlinks sowie Pfadausbrüche konsequent (Fail-Closed).
 
-### 6. Blitzschnelles Categorical Choice-Routing
+### 6. Kanal-Benachrichtigungen & Remote-HITL (`ChannelSecurityBridge`)
+Sobald ein System-1-Sicherheitsereignis (blockierte Injection, verdächtige Eingabe, Phishing oder Tool-Risiko) oder eine HITL-Rückfrage ausgelöst wird und mindestens ein Kommunikationskanal mit autorisierten (`allowFrom`-)Empfängern läuft, sendet Ghost automatisch eine formatierte Warn- bzw. Freigabemeldung (`security.channelSecurityAlerts`). Über `security.channelHitlConfirmation` können gepairte Nutzer offene HITL-Anfragen direkt aus dem Kanal per Inline-Button (Telegram: `✅ Bestätigen` / `❌ Ablehnen`) oder Text-Antwort (`JA #CODE` / `NEIN #CODE` bzw. `JA` / `NEIN`) freigeben oder ablehnen; die ursprüngliche Session wird atomar fortgesetzt und live via `agent.hitl_resolved` mit der Desktop-/Web-UI synchronisiert.
+
+### 7. Blitzschnelles Categorical Choice-Routing
 Ermöglicht Sub-15ms Intent-Klassifikation über Profil-Optionen (`["coder", "crypto_trader", "email_manager", "system_admin", "general_chat"]`, Konfidenz `>= 0.65`) via temperatur-skaliertem Softmax.
 
 ---

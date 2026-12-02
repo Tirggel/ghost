@@ -28,6 +28,7 @@ export 'engine/gateway/server.dart';
 export 'engine/channels/channel.dart';
 export 'engine/channels/envelope.dart';
 export 'engine/channels/manager.dart';
+export 'engine/channels/security_channel_bridge.dart';
 export 'engine/channels/telegram.dart';
 
 // Models

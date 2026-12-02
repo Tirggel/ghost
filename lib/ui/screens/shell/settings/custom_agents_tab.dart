@@ -813,7 +813,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
               style: TextStyle(
                 fontSize: AppConstants.fontSizeLabelTiny,
                 color: _isCronValid(currentCron) ? AppColors.textDim : AppColors.error,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -854,7 +854,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
           style: TextStyle(
             color: isActive ? AppColors.black : AppColors.textDim,
             fontSize: 11,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w600,
           ),
           textAlign: TextAlign.center,
         ),

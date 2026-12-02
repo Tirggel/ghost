@@ -11,6 +11,7 @@ All channels are configured via the **Settings → Channels** tab in the Ghost A
 - **Secure Management**: Sensitive credentials like API keys and tokens are masked by default and securely fetched on-demand.
 - **Automated Cleanup**: If you remove a token or disable a channel, Ghost automatically wipes the credentials from the secure vault.
 - **Resilient Connections**: Active channels feature automatic connection recovery if the session is interrupted.
+- **Security Alerts & Remote HITL**: Whenever System-1 or a HITL policy triggers while channels are running, Ghost automatically forwards alerts and approval prompts to authorized (`allowFrom`) recipients (`ChannelSecurityBridge`). Pending HITL requests can be approved or declined directly from the channel via inline buttons (Telegram) or text replies (`YES #CODE` / `NO #CODE`), configurable under **Settings → Security**.
 
 ---
 

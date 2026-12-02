@@ -300,7 +300,82 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
     return [];
   }
 
+  static String _normalizeAgentScope(String? agentId) {
+    final trimmed = agentId?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == 'default') return 'default-agent';
+    return trimmed;
+  }
+
+  static String? _normalizeWorkspaceScope(String? workspaceId) {
+    final trimmed = workspaceId?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  bool _isSessionEmpty(ChatSession s) {
+    if (s.messageCount > 0) return false;
+    if (SlashCommandParser.isInternalSessionId(s.id)) return false;
+    if (s.channelType == 'automation' || s.channelType == 'system') {
+      return false;
+    }
+    final chatState = ref.read(chatProvider)[s.id];
+    if (chatState != null &&
+        (chatState.messages.isNotEmpty || chatState.isProcessing)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Returns an existing empty ("Neuer Chat") session in the same scope
+  /// (per project in Code / Projekte mode, or per agent in General Chat mode).
+  ChatSession? findReusableEmptySession({
+    String? agentId,
+    String? agentName,
+    String? workspaceId,
+  }) {
+    final targetWs = _normalizeWorkspaceScope(workspaceId);
+    final targetAgent = _normalizeAgentScope(agentId);
+    final targetNameLower = agentName?.trim().toLowerCase();
+
+    final candidates = state.where((s) {
+      if (!_isSessionEmpty(s)) return false;
+      final sWs = _normalizeWorkspaceScope(s.workspaceId);
+      if (targetWs != null) {
+        return sWs == targetWs;
+      }
+      if (sWs != null) return false;
+      final sAgent = _normalizeAgentScope(s.agentId);
+      if (sAgent == targetAgent) return true;
+      if (targetNameLower != null &&
+          targetNameLower.isNotEmpty &&
+          (s.agentId == null || s.agentId!.trim().isEmpty) &&
+          (s.agentName?.trim().toLowerCase() == targetNameLower)) {
+        return true;
+      }
+      return false;
+    }).toList();
+
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final da = a.lastActiveAt ??
+          a.createdAt ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final db = b.lastActiveAt ??
+          b.createdAt ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      return db.compareTo(da);
+    });
+    return candidates.first;
+  }
+
   void addPendingSession(ChatSession session) {
+    if (session.messageCount == 0) {
+      final existing = findReusableEmptySession(
+        agentId: session.agentId,
+        agentName: session.agentName,
+        workspaceId: session.workspaceId,
+      );
+      if (existing != null) return;
+    }
     _pending.add(session);
     state = [...state, session];
   }
@@ -1746,26 +1821,35 @@ class WorkspacesNotifier extends Notifier<WorkspacesState> {
     shellNotifier.setActiveWorkspace(null);
     shellNotifier.expandFolder(agentName);
 
-    final newId = const Uuid().v4();
-    final config = ref.read(configProvider);
-    final now = DateTime.now();
-    ref.read(sessionsProvider.notifier).addPendingSession(
-          ChatSession(
-            id: newId,
-            model: (model != null && model.isNotEmpty) ? model : config.agent.model,
-            provider: (provider != null && provider.isNotEmpty)
-                ? provider
-                : config.agent.provider,
-            workspaceId: null,
-            workspaceName: null,
-            messageCount: 0,
-            agentId: agentId,
-            agentName: agentName,
-            createdAt: now,
-            lastActiveAt: now,
-          ),
-        );
-    shellNotifier.openSession(newId);
+    final sessionsNotifier = ref.read(sessionsProvider.notifier);
+    final reusable = sessionsNotifier.findReusableEmptySession(
+      agentId: agentId,
+      agentName: agentName,
+      workspaceId: null,
+    );
+    final targetId = reusable?.id ?? const Uuid().v4();
+
+    if (reusable == null) {
+      final config = ref.read(configProvider);
+      final now = DateTime.now();
+      sessionsNotifier.addPendingSession(
+        ChatSession(
+          id: targetId,
+          model: (model != null && model.isNotEmpty) ? model : config.agent.model,
+          provider: (provider != null && provider.isNotEmpty)
+              ? provider
+              : config.agent.provider,
+          workspaceId: null,
+          workspaceName: null,
+          messageCount: 0,
+          agentId: agentId,
+          agentName: agentName,
+          createdAt: now,
+          lastActiveAt: now,
+        ),
+      );
+    }
+    shellNotifier.openSession(targetId);
 
     if (prevActiveId != null && prevActiveId != 'default') {
       try {
@@ -1775,7 +1859,7 @@ class WorkspacesNotifier extends Notifier<WorkspacesState> {
       } catch (_) {}
     }
 
-    return newId;
+    return targetId;
   }
 
   /// Opens a specific general (project-free) session and enters General Chat Mode.
@@ -1831,25 +1915,36 @@ class WorkspacesNotifier extends Notifier<WorkspacesState> {
       return targetId;
     }
 
-    final newId = const Uuid().v4();
     final config = ref.read(configProvider);
     final defaultAgentName = config.identity.name.trim().isNotEmpty
         ? config.identity.name.trim()
         : 'Ghost';
-    ref.read(sessionsProvider.notifier).addPendingSession(
-          ChatSession(
-            id: newId,
-            model: config.agent.model,
-            provider: config.agent.provider,
-            workspaceId: null,
-            workspaceName: null,
-            messageCount: 0,
-            agentId: 'default-agent',
-            agentName: defaultAgentName,
-            createdAt: DateTime.now(),
-            lastActiveAt: DateTime.now(),
-          ),
-        );
+    final sessionsNotifier = ref.read(sessionsProvider.notifier);
+    final reusable = sessionsNotifier.findReusableEmptySession(
+      agentId: 'default-agent',
+      agentName: defaultAgentName,
+      workspaceId: null,
+    );
+    if (reusable != null) {
+      shellNotifier.openSession(reusable.id);
+      return reusable.id;
+    }
+
+    final newId = const Uuid().v4();
+    sessionsNotifier.addPendingSession(
+      ChatSession(
+        id: newId,
+        model: config.agent.model,
+        provider: config.agent.provider,
+        workspaceId: null,
+        workspaceName: null,
+        messageCount: 0,
+        agentId: 'default-agent',
+        agentName: defaultAgentName,
+        createdAt: DateTime.now(),
+        lastActiveAt: DateTime.now(),
+      ),
+    );
     shellNotifier.openSession(newId);
     return newId;
   }
@@ -1913,6 +2008,15 @@ class WorkspacesNotifier extends Notifier<WorkspacesState> {
       return targetId;
     }
 
+    final sessionsNotifier = ref.read(sessionsProvider.notifier);
+    final reusable = sessionsNotifier.findReusableEmptySession(
+      workspaceId: projectId,
+    );
+    if (reusable != null) {
+      shellNotifier.openSession(reusable.id);
+      return reusable.id;
+    }
+
     final newId = const Uuid().v4();
     final config = ref.read(configProvider);
     final project = state.projects.where((p) => p.id == projectId).firstOrNull;
@@ -1923,21 +2027,83 @@ class WorkspacesNotifier extends Notifier<WorkspacesState> {
     final defaultAgentName = config.identity.name.trim().isNotEmpty
         ? config.identity.name.trim()
         : 'Ghost';
-    ref.read(sessionsProvider.notifier).addPendingSession(
-          ChatSession(
-            id: newId,
-            model: config.agent.model,
-            provider: config.agent.provider,
-            workspaceId: projectId,
-            workspaceName: projectName,
-            messageCount: 0,
-            agentId: 'default-agent',
-            agentName: defaultAgentName,
-            createdAt: DateTime.now(),
-            lastActiveAt: DateTime.now(),
-          ),
-        );
+    sessionsNotifier.addPendingSession(
+      ChatSession(
+        id: newId,
+        model: config.agent.model,
+        provider: config.agent.provider,
+        workspaceId: projectId,
+        workspaceName: projectName,
+        messageCount: 0,
+        agentId: 'default-agent',
+        agentName: defaultAgentName,
+        createdAt: DateTime.now(),
+        lastActiveAt: DateTime.now(),
+      ),
+    );
     shellNotifier.openSession(newId);
     return newId;
+  }
+}
+
+/// Debounced full-text session search provider backed by `agent.searchSessions`
+/// plus instant matching against already-loaded messages in [chatProvider].
+final sessionSearchMatchesProvider =
+    NotifierProvider<SessionSearchNotifier, Set<String>>(
+      SessionSearchNotifier.new,
+    );
+
+class SessionSearchNotifier extends Notifier<Set<String>> {
+  Timer? _debounce;
+  int _seq = 0;
+
+  @override
+  Set<String> build() {
+    ref.onDispose(() {
+      _debounce?.cancel();
+      _debounce = null;
+    });
+
+    final rawQuery = ref.watch(shellProvider.select((s) => s.searchQuery));
+    final trimmed = rawQuery.trim();
+    _debounce?.cancel();
+    final seq = ++_seq;
+
+    if (trimmed.isEmpty) {
+      return const {};
+    }
+
+    final lower = trimmed.toLowerCase();
+    final localMatches = <String>{};
+    final chatMap = ref.read(chatProvider);
+    for (final entry in chatMap.entries) {
+      for (final msg in entry.value.messages) {
+        if (msg.content.isNotEmpty &&
+            msg.content.toLowerCase().contains(lower)) {
+          localMatches.add(entry.key);
+          break;
+        }
+      }
+    }
+
+    _debounce = Timer(const Duration(milliseconds: 200), () async {
+      try {
+        final client = ref.read(gatewayClientProvider);
+        final res = await client.call('agent.searchSessions', {
+          'query': trimmed,
+        });
+        if (seq != _seq) return;
+        final rawIds = res?['sessionIds'] as List<dynamic>? ?? const [];
+        final merged = <String>{
+          ...localMatches,
+          for (final id in rawIds) id.toString(),
+        };
+        state = merged;
+      } catch (_) {
+        // Keep local / title matches on transient gateway errors.
+      }
+    });
+
+    return localMatches;
   }
 }

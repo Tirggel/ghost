@@ -109,7 +109,7 @@ class _OntologyQueryInspectorState extends State<OntologyQueryInspector> {
                             .toUpperCase(),
                         style: const TextStyle(
                           fontSize: 11,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
               ),
@@ -171,7 +171,7 @@ class _OntologyQueryInspectorState extends State<OntologyQueryInspector> {
                       .toUpperCase(),
                   style: const TextStyle(
                     fontSize: AppConstants.fontSizeLabelTiny,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     color: AppColors.textDim,
                   ),
                 ),
@@ -216,7 +216,7 @@ class _OntologyQueryInspectorState extends State<OntologyQueryInspector> {
                       .toUpperCase(),
                   style: const TextStyle(
                     fontSize: AppConstants.fontSizeLabelTiny,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     color: AppColors.primary,
                   ),
                 ),
@@ -235,7 +235,7 @@ class _OntologyQueryInspectorState extends State<OntologyQueryInspector> {
                       .toUpperCase(),
                   style: const TextStyle(
                     fontSize: AppConstants.fontSizeLabelTiny,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     color: AppColors.primary,
                   ),
                 ),
@@ -267,7 +267,7 @@ class _OntologyQueryInspectorState extends State<OntologyQueryInspector> {
                             .toUpperCase(),
                         style: const TextStyle(
                           fontSize: AppConstants.fontSizeLabelTiny,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w600,
                           color: AppColors.textDim,
                         ),
                       ),
@@ -345,7 +345,7 @@ class _InspectorTripleLine extends StatelessWidget {
                     style: const TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 10,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w600,
                       color: AppColors.primary,
                     ),
                   ),
@@ -410,7 +410,7 @@ class _DepthSelector extends StatelessWidget {
                 style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 11,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   color: active ? AppColors.background : AppColors.textDim,
                 ),
               ),

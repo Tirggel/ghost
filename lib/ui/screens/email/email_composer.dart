@@ -184,7 +184,7 @@ class _EmailComposerState extends ConsumerState<EmailComposer> {
                     'email.new_message'.tr().toUpperCase(),
                     style: const TextStyle(
                       fontSize: 16,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w600,
                       color: AppColors.textMain,
                       letterSpacing: 1.5,
                     ),

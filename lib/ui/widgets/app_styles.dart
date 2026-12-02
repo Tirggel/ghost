@@ -31,17 +31,20 @@ class AppInputDecoration {
       floatingLabelBehavior: FloatingLabelBehavior.always,
       filled: true,
       fillColor: AppColors.background,
+      isDense: true,
       labelStyle: const TextStyle(
         color: AppColors.textDim,
-        fontSize: AppConstants.fontSizeBody,
+        fontSize: AppConstants.fontSizeSmall,
       ),
       enabledBorder: const OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
         borderSide: BorderSide(color: AppColors.border),
       ),
       focusedBorder: const OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
         borderSide: BorderSide(color: AppColors.primary),
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
     );
   }
 
@@ -60,10 +63,21 @@ class AppInputDecoration {
       isDense: true,
       filled: true,
       fillColor: AppColors.background,
-      border: const OutlineInputBorder(),
+      border: const OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
+        borderSide: BorderSide(color: AppColors.border),
+      ),
+      enabledBorder: const OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
+        borderSide: BorderSide(color: AppColors.border),
+      ),
+      focusedBorder: const OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
+        borderSide: BorderSide(color: AppColors.primary),
+      ),
       prefixIcon: prefixIcon,
       suffixIcon: suffixIcon,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
     );
   }
 }
@@ -72,7 +86,7 @@ class AppInputDecoration {
 // AppFormLabel
 // ---------------------------------------------------------------------------
 
-/// Small label rendered above form fields — matches the wizard's _label() style.
+/// Small label rendered above form fields — matches the sidebar's calm precision.
 ///
 /// [text] must be an easy_localization key, not an already translated string.
 class AppFormLabel extends StatelessWidget {
@@ -86,11 +100,12 @@ class AppFormLabel extends StatelessWidget {
     context.locale;
 
     return Text(
-      text.isEmpty ? '' : text.tr().toUpperCase(),
+      text.isEmpty ? '' : text.tr(),
       style: const TextStyle(
         color: AppColors.textDim,
-        fontSize: AppConstants.fontSizeLabelTiny,
-        fontWeight: FontWeight.w900,
+        fontSize: AppConstants.fontSizeCaption,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0.2,
       ),
     );
   }
@@ -194,6 +209,10 @@ class AppFormField extends StatelessWidget {
               obscureText: obscureText,
               onChanged: onChanged,
               onSubmitted: onSubmitted,
+              style: const TextStyle(
+                fontSize: AppConstants.fontSizeBody,
+                color: AppColors.textMain,
+              ),
               decoration: AppInputDecoration.compact(
                 hint: translateHint ? hint.tr() : hint,
                 prefixIcon: prefixIcon,
@@ -232,17 +251,18 @@ class AppSectionHeader extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.only(
-        top: large ? AppConstants.settingsHeaderSpacing : 0,
+        top: large ? 2 : 0,
         bottom: AppConstants.settingsHeaderSpacing,
       ),
       child: Text(
-        title.tr().toUpperCase(),
+        title.tr(),
         style: TextStyle(
           fontSize: large
               ? AppConstants.fontSizeTitle
               : AppConstants.fontSizeSubhead,
-          fontWeight: FontWeight.w900,
-          color: AppColors.primary,
+          fontWeight: FontWeight.w600,
+          letterSpacing: large ? -0.2 : 0.0,
+          color: AppColors.textMain,
         ),
       ),
     );
@@ -327,11 +347,12 @@ class AppSectionLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
-        title.tr().toUpperCase(),
+        title.tr(),
         style: const TextStyle(
-          color: AppColors.primary,
-          fontSize: AppConstants.fontSizeLabelTiny,
-          fontWeight: FontWeight.w900,
+          color: AppColors.textDim,
+          fontSize: AppConstants.fontSizeCaption,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
         ),
       ),
     );
@@ -345,8 +366,8 @@ class AppSectionLabel extends StatelessWidget {
 /// Standardized loading spinner used inside buttons during async operations.
 class AppButtonSpinner extends StatelessWidget {
   const AppButtonSpinner({
-    this.size = 18,
-    this.strokeWidth = 2,
+    this.size = 14,
+    this.strokeWidth = 1.8,
     this.color = AppColors.primary,
     super.key,
   });
@@ -493,15 +514,21 @@ class _AppSaveButtonState extends State<AppSaveButton>
       ),
       icon: busy && widget.showLoadingAnimation
           ? const AppButtonSpinner(color: AppColors.black)
-          : Icon(widget.icon, size: AppConstants.settingsIconSize),
+          : Icon(widget.icon, size: 15),
       label: Text(
-        widget.label.tr().toUpperCase(),
-        style: const TextStyle(fontWeight: FontWeight.w900),
+        widget.label.tr(),
+        style: const TextStyle(
+          fontSize: AppConstants.fontSizeSidebarLabel,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
       ),
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.primary,
         foregroundColor: AppColors.black,
-        minimumSize: const Size(64, 48),
+        elevation: 0,
+        minimumSize: const Size(0, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.zero,
         ),
@@ -527,7 +554,7 @@ class AppActionButton extends StatefulWidget {
     this.isPrimary = false,
     this.isLoading = false,
     this.expand = false,
-    this.uppercase = true,
+    this.uppercase = false,
     this.style,
     super.key,
   });
@@ -556,7 +583,11 @@ class _AppActionButtonState extends State<AppActionButton>
     final text = widget.uppercase ? widget.label.tr().toUpperCase() : widget.label.tr();
     final labelWidget = Text(
       text,
-      style: const TextStyle(fontWeight: FontWeight.w900),
+      style: TextStyle(
+        fontSize: AppConstants.fontSizeSidebarLabel,
+        fontWeight: widget.isPrimary ? FontWeight.w600 : FontWeight.w500,
+        letterSpacing: 0.2,
+      ),
     );
     final effectivePressed = wrapAsyncPressed(
       widget.onPressed,
@@ -565,14 +596,16 @@ class _AppActionButtonState extends State<AppActionButton>
 
     final Widget? leadingIcon = busy
         ? AppButtonSpinner(color: spinnerColor)
-        : (widget.icon != null ? Icon(widget.icon, size: 18) : null);
+        : (widget.icon != null ? Icon(widget.icon, size: 15) : null);
 
     if (widget.isPrimary) {
       final style = widget.style ??
           ElevatedButton.styleFrom(
             backgroundColor: AppColors.primary,
             foregroundColor: AppColors.black,
-            minimumSize: const Size(120, 48),
+            elevation: 0,
+            minimumSize: const Size(0, AppConstants.buttonHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
           );
 
@@ -592,11 +625,28 @@ class _AppActionButtonState extends State<AppActionButton>
     } else {
       final style = widget.style ??
           OutlinedButton.styleFrom(
-            backgroundColor: AppColors.background,
-            foregroundColor: AppColors.primary,
-            side: const BorderSide(color: AppColors.primary, width: 1.2),
-            minimumSize: const Size(120, 48),
+            backgroundColor: AppColors.surface,
+            foregroundColor: AppColors.textMain,
+            side: const BorderSide(color: AppColors.border, width: 1.0),
+            minimumSize: const Size(0, AppConstants.buttonHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+          ).copyWith(
+            backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
+              if (states.contains(WidgetState.hovered)) {
+                return AppColors.surfaceLight;
+              }
+              return AppColors.surface;
+            }),
+            side: WidgetStateProperty.resolveWith<BorderSide?>((states) {
+              if (states.contains(WidgetState.hovered)) {
+                return BorderSide(
+                  color: AppColors.textDim.withValues(alpha: 0.55),
+                  width: 1.0,
+                );
+              }
+              return const BorderSide(color: AppColors.border, width: 1.0);
+            }),
           );
 
       final btn = leadingIcon != null
@@ -654,49 +704,83 @@ class _AppNavButtonState extends State<AppNavButton>
       widget.onPressed,
       externalLoading: widget.isLoading,
     );
-    final leadingIcon = busy
+    final Widget? leadingIcon = busy
         ? AppButtonSpinner(color: spinnerColor)
-        : (widget.icon != null ? Icon(widget.icon, size: 18) : const SizedBox());
+        : (widget.icon != null ? Icon(widget.icon, size: 15) : null);
+    final labelWidget = Text(
+      widget.label.tr(),
+      style: TextStyle(
+        fontSize: AppConstants.fontSizeSidebarLabel,
+        fontWeight: widget.isPrimary ? FontWeight.w600 : FontWeight.w500,
+        letterSpacing: 0.2,
+      ),
+    );
 
     if (widget.isPrimary) {
       final style = ElevatedButton.styleFrom(
         backgroundColor: widget.backgroundColor ?? AppColors.primary,
         foregroundColor: AppColors.black,
-        minimumSize: const Size(120, 48),
+        elevation: 0,
+        minimumSize: const Size(84, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.zero,
         ),
       );
 
-      return ElevatedButton.icon(
-        onPressed: effectivePressed,
-        icon: leadingIcon,
-        label: Text(
-          widget.label.tr().toUpperCase(),
-          style: const TextStyle(fontWeight: FontWeight.w900),
-        ),
-        style: style,
-      );
+      return leadingIcon != null
+          ? ElevatedButton.icon(
+              onPressed: effectivePressed,
+              icon: leadingIcon,
+              label: labelWidget,
+              style: style,
+            )
+          : ElevatedButton(
+              onPressed: effectivePressed,
+              style: style,
+              child: labelWidget,
+            );
     } else {
+      final baseBg = widget.backgroundColor ?? AppColors.surface;
       final style = OutlinedButton.styleFrom(
-        backgroundColor: widget.backgroundColor ?? AppColors.background,
-        foregroundColor: AppColors.primary,
-        side: const BorderSide(color: AppColors.primary, width: 1.2),
-        minimumSize: const Size(120, 48),
+        backgroundColor: baseBg,
+        foregroundColor: AppColors.textMain,
+        side: const BorderSide(color: AppColors.border, width: 1.0),
+        minimumSize: const Size(84, AppConstants.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.zero,
         ),
+      ).copyWith(
+        backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (states.contains(WidgetState.hovered)) {
+            return AppColors.surfaceLight;
+          }
+          return baseBg;
+        }),
+        side: WidgetStateProperty.resolveWith<BorderSide?>((states) {
+          if (states.contains(WidgetState.hovered)) {
+            return BorderSide(
+              color: AppColors.textDim.withValues(alpha: 0.55),
+              width: 1.0,
+            );
+          }
+          return const BorderSide(color: AppColors.border, width: 1.0);
+        }),
       );
 
-      return OutlinedButton.icon(
-        onPressed: effectivePressed,
-        icon: leadingIcon,
-        label: Text(
-          widget.label.tr().toUpperCase(),
-          style: const TextStyle(fontWeight: FontWeight.w900),
-        ),
-        style: style,
-      );
+      return leadingIcon != null
+          ? OutlinedButton.icon(
+              onPressed: effectivePressed,
+              icon: leadingIcon,
+              label: labelWidget,
+              style: style,
+            )
+          : OutlinedButton(
+              onPressed: effectivePressed,
+              style: style,
+              child: labelWidget,
+            );
     }
   }
 }
@@ -782,7 +866,7 @@ class AppHoverCard extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.isSelected = false,
-    this.margin = const EdgeInsets.only(bottom: 8),
+    this.margin = const EdgeInsets.only(bottom: 6),
     this.padding,
     super.key,
   });
@@ -815,11 +899,18 @@ class _AppHoverCardState extends State<AppHoverCard> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           margin: widget.margin,
-          padding: widget.padding ?? const EdgeInsets.all(AppConstants.cardPadding),
+          padding: widget.padding ??
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: active
                 ? AppColors.surfaceLight // Etwas heller bei Hover
                 : AppColors.surface,
+            border: Border.all(
+              color: active
+                  ? AppColors.border
+                  : AppColors.border.withValues(alpha: 0.45),
+              width: 0.5,
+            ),
             borderRadius: BorderRadius.zero,
           ),
           child: widget.child,
@@ -978,7 +1069,7 @@ class AppSettingsTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              if (leading != null) ...[leading!, const SizedBox(width: 14)],
+              if (leading != null) ...[leading!, const SizedBox(width: 12)],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -987,12 +1078,13 @@ class AppSettingsTile extends StatelessWidget {
                     Text(
                       title,
                       style: const TextStyle(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                         color: AppColors.textMain,
                         fontSize: AppConstants.fontSizeBody,
                       ),
                     ),
-                    if (subtitle != null && subtitle!.isNotEmpty)
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
                       Text(
                         subtitle!,
                         style: const TextStyle(
@@ -1002,6 +1094,7 @@ class AppSettingsTile extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -1046,8 +1139,11 @@ class AppSettingsNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(24),
-      color: AppColors.background,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        border: Border(top: BorderSide(color: AppColors.border, width: 1)),
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -1068,11 +1164,11 @@ class AppSettingsNavBar extends StatelessWidget {
                   icon: saveIcon,
                 ),
               if (onNext != null) ...[
-                if (onSave != null) const SizedBox(width: 10),
+                if (onSave != null) const SizedBox(width: 8),
                 AppNavButton(
                   onPressed: onNext,
                   label: 'common.next',
-                  isPrimary: false, // Per 'Memory' tab design
+                  isPrimary: false,
                 ),
               ],
             ],
@@ -1153,10 +1249,12 @@ class _AppCloseButtonState extends State<AppCloseButton> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: IconButton(
-        icon: const Icon(Icons.close),
+        icon: const Icon(Icons.close, size: 18),
         onPressed: widget.onPressed,
         color: _isHovered ? AppColors.error : AppColors.textDim,
-        splashRadius: 20,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        splashRadius: 16,
       ),
     );
   }
@@ -1264,9 +1362,9 @@ class AppSettingsPage extends StatelessWidget {
     final bool hasSubNav = subTabLabels != null && subTabLabels!.isNotEmpty;
 
     final Widget content = body ?? ListView(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         AppConstants.settingsPagePadding,
-        0,
+        hasSubNav ? 14 : 0,
         AppConstants.settingsPagePadding,
         AppConstants.settingsPagePadding,
       ),
@@ -1282,7 +1380,9 @@ class AppSettingsPage extends StatelessWidget {
             onTap: onSubTabChanged ?? (index) {},
           )
         else
-          SizedBox(height: topPadding ?? AppConstants.settingsSectionSpacing),
+          SizedBox(
+            height: (topPadding != null && topPadding! > 0) ? topPadding! : 14,
+          ),
           
         Expanded(child: content),
         

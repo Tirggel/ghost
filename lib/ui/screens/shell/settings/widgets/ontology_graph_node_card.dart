@@ -168,7 +168,7 @@ class _OntologyGraphNodeCardState extends State<OntologyGraphNodeCard> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 9,
-                                    fontWeight: FontWeight.w900,
+                                    fontWeight: FontWeight.w600,
                                     letterSpacing: 0.4,
                                     color: style.accentColor.withValues(
                                       alpha: 0.85,

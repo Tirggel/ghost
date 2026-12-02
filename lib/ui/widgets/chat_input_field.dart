@@ -637,7 +637,7 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
     }).toList();
 
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

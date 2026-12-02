@@ -15,6 +15,7 @@ import '../infra/env.dart';
 import '../sessions/manager.dart';
 import 'channel.dart';
 import 'envelope.dart';
+import 'security_channel_bridge.dart';
 import 'telegram.dart';
 import 'discord.dart';
 import 'slack.dart';
@@ -48,6 +49,7 @@ class ChannelManager {
   final Map<String, Channel> _channels = {};
   final Map<String, String> _connectionErrors = {};
   final Set<String> _updatingChannels = {};
+  ChannelSecurityBridge? securityBridge;
 
   /// Initialize all enabled channels from the config.
   Future<void> initialize() async {
@@ -248,6 +250,13 @@ class ChannelManager {
       unawaited(_handleIncomingMessage(channel, envelope));
     });
 
+    channel.onAction((event) {
+      final bridge = securityBridge;
+      if (bridge != null) {
+        unawaited(bridge.handleActionEvent(event));
+      }
+    });
+
     channel.onError((message) {
       _log.severe('Terminal error from channel ${channel.displayName}: $message');
       _connectionErrors[channel.type] = message;
@@ -421,6 +430,18 @@ class ChannelManager {
           }
         }
       }
+    }
+
+    // 0b. Intercept authorized channel replies to pending HITL requests
+    final bridge = securityBridge;
+    if (bridge != null &&
+        await bridge.tryHandleChannelReply(
+          channelType: channel.type,
+          peerId: envelope.senderId,
+          groupId: envelope.groupId,
+          content: envelope.content,
+        )) {
+      return;
     }
 
     // 1. Resolve/Create Session
@@ -615,7 +636,117 @@ class ChannelManager {
     }
   }
 
-  /// Sends a notification message to all paired users across all active/enabled channels.
+  /// Resolves target peer IDs for outbound security alerts and HITL prompts.
+  ///
+  /// Strictly restricted to `allowlist` and `pairing` policies with explicit
+  /// [ChannelConfig.allowFrom] entries (`open` and `disabled` channels are
+  /// never used for security alerts or remote HITL).
+  List<String> _resolveNotificationPeers(
+    String channelType,
+    ChannelConfig cConfig,
+  ) {
+    if (!cConfig.enabled) return const [];
+    if (cConfig.dmPolicy != DmPolicy.allowlist &&
+        cConfig.dmPolicy != DmPolicy.pairing) {
+      return const [];
+    }
+    return cConfig.allowFrom
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  /// Whether at least one enabled, connected channel has paired/allowlisted recipients.
+  bool get hasActivePairedRecipients {
+    final channelsConfig = agentManager.config.channels;
+    for (final entry in _channels.entries) {
+      if (!entry.value.isConnected) continue;
+      final cConfig = _getChannelConfigById(channelsConfig, entry.key);
+      if (cConfig != null &&
+          _resolveNotificationPeers(entry.key, cConfig).isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Returns true only when [peerId] is paired/allowlisted on an active
+  /// `allowlist` or `pairing` channel.
+  bool isPeerAuthorized(String channelType, String peerId) {
+    final channel = _channels[channelType];
+    if (channel == null || !channel.isConnected) return false;
+    final cConfig =
+        _getChannelConfigById(agentManager.config.channels, channelType);
+    if (cConfig == null || !cConfig.enabled) return false;
+    if (cConfig.dmPolicy != DmPolicy.allowlist &&
+        cConfig.dmPolicy != DmPolicy.pairing) {
+      return false;
+    }
+    return cConfig.allowFrom.contains(peerId);
+  }
+
+  /// Sends a direct message to a specific connected channel peer.
+  Future<void> sendDirectMessage({
+    required String channelType,
+    required String peerId,
+    required String content,
+    String? groupId,
+  }) async {
+    final channel = _channels[channelType];
+    if (channel == null || !channel.isConnected) return;
+    try {
+      await channel.sendMessage(
+        peerId: peerId,
+        groupId: groupId,
+        content: content,
+      );
+    } catch (e) {
+      _log.warning('Failed to send direct message to $peerId via $channelType: $e');
+    }
+  }
+
+  /// Broadcasts a security alert or HITL prompt (with optional action buttons)
+  /// to all reachable authorized users across active/enabled channels.
+  /// Returns the number of messages delivered.
+  Future<int> sendSecurityBroadcast({
+    required String content,
+    List<ChannelActionButton>? actions,
+    String? excludeChannelType,
+    String? excludePeerId,
+  }) async {
+    final channelsConfig = agentManager.config.channels;
+    var delivered = 0;
+    for (final entry in _channels.entries) {
+      final type = entry.key;
+      final channel = entry.value;
+      if (!channel.isConnected) continue;
+
+      final cConfig = _getChannelConfigById(channelsConfig, type);
+      if (cConfig == null || !cConfig.enabled) continue;
+
+      final peers = _resolveNotificationPeers(type, cConfig);
+      for (final peerId in peers) {
+        if (excludeChannelType == type && excludePeerId == peerId) {
+          continue;
+        }
+        try {
+          await channel.sendMessageWithActions(
+            peerId: peerId,
+            content: content,
+            actions: actions,
+          );
+          delivered++;
+        } catch (e) {
+          _log.warning(
+            'Failed to send security notification to $peerId via $type: $e',
+          );
+        }
+      }
+    }
+    return delivered;
+  }
+
+  /// Sends a notification message to all paired/known users across all active/enabled channels.
   Future<void> sendNotification(String content) async {
     _log.info('Sending system notification to active channels: "$content"');
     final channelsConfig = agentManager.config.channels;
@@ -623,11 +754,12 @@ class ChannelManager {
     for (final entry in _channels.entries) {
       final type = entry.key;
       final channel = entry.value;
+      if (!channel.isConnected) continue;
 
       final cConfig = _getChannelConfigById(channelsConfig, type);
       if (cConfig == null || !cConfig.enabled) continue;
 
-      for (final peerId in cConfig.allowFrom) {
+      for (final peerId in _resolveNotificationPeers(type, cConfig)) {
         try {
           _log.fine('Sending notification to user $peerId via $type');
           await channel.sendMessage(

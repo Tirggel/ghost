@@ -312,26 +312,21 @@ class _AutomationDetailViewState extends ConsumerState<AutomationDetailView> {
           // Scrollable content
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Settings Card
-                      _buildSettingsCard(automation, config),
-                      const SizedBox(height: AppConstants.settingsSectionSpacing),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Settings Card
+                  _buildSettingsCard(automation, config),
+                  const SizedBox(height: AppConstants.settingsSectionSpacing),
 
-                      // Instructions Section
-                      _buildInstructionsCard(automation),
-                      const SizedBox(height: AppConstants.settingsSectionSpacing),
+                  // Instructions Section
+                  _buildInstructionsCard(automation),
+                  const SizedBox(height: AppConstants.settingsSectionSpacing),
 
-                      // Runs History
-                      _buildRunsCard(runs, localeCode),
-                    ],
-                  ),
-                ),
+                  // Runs History
+                  _buildRunsCard(runs, localeCode),
+                ],
               ),
             ),
           ),
@@ -446,7 +441,7 @@ class _AutomationDetailViewState extends ConsumerState<AutomationDetailView> {
             style: TextStyle(
               color: a.enabled ? AppColors.textMain : AppColors.textDim,
               fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
               letterSpacing: 0.6,
             ),
           ),
@@ -763,7 +758,7 @@ class _AutomationDetailViewState extends ConsumerState<AutomationDetailView> {
                       style: const TextStyle(
                         color: AppColors.textDim,
                         fontSize: AppConstants.fontSizeLabelTiny,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -854,7 +849,7 @@ class _AutomationDetailViewState extends ConsumerState<AutomationDetailView> {
                   style: const TextStyle(
                     color: AppColors.textDim,
                     fontSize: AppConstants.fontSizeLabelTiny,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),

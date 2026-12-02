@@ -122,14 +122,14 @@ class _AppUnifiedPickerState<T> extends State<AppUnifiedPicker<T>> {
               onTap: widget.loading || widget.items.isEmpty ? null : _openSearchDialog,
               borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
                   border: Border.all(
-                    color: _hasFocus ? AppColors.primary : AppColors.white,
-                    width: _hasFocus ? 1.5 : 1.0,
+                    color: _hasFocus ? AppColors.primary : AppColors.border,
+                    width: 1.0,
                   ),
                   borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
-                  color: AppColors.black,
+                  color: AppColors.background,
                 ),
                 child: Row(
                   children: [
@@ -232,13 +232,13 @@ class _UnifiedSearchDialogState<T> extends State<_UnifiedSearchDialog<T>> {
     return Dialog(
       backgroundColor: AppColors.background,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
         side: const BorderSide(color: AppColors.border),
       ),
       child: Container(
         width: 400,
-        height: 500,
-        padding: const EdgeInsets.all(20),
+        height: 480,
+        padding: const EdgeInsets.all(16),
         child: Column(
           children: [
             Row(
@@ -247,9 +247,10 @@ class _UnifiedSearchDialogState<T> extends State<_UnifiedSearchDialog<T>> {
                   child: Text(
                     widget.title.isEmpty ? '' : widget.title.tr(),
                     style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
+                      fontSize: AppConstants.fontSizeTitle,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: AppColors.textMain,
                     ),
                   ),
                 ),

@@ -18,15 +18,17 @@ class SidebarHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasQuery = searchQuery.isNotEmpty || searchController.text.isNotEmpty;
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppConstants.sidebarPaddingHorizontal,
-        vertical: AppConstants.sidebarPaddingVertical,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppConstants.sidebarPaddingHorizontal,
+            AppConstants.sidebarPaddingVertical,
+            AppConstants.sidebarPaddingHorizontal,
+            showChatFunctions ? 12 : AppConstants.sidebarPaddingVertical,
+          ),
+          child: Row(
             children: [
               Container(
                 width: 50,
@@ -75,63 +77,85 @@ class SidebarHeader extends StatelessWidget {
               ),
             ],
           ),
-          if (showChatFunctions) ...[
-            const SizedBox(height: 12),
-            TextField(
+        ),
+        if (showChatFunctions) ...[
+          SizedBox(
+            height: 36,
+            width: double.infinity,
+            child: TextField(
               key: const ValueKey('sidebar_search_field'),
               controller: searchController,
-              style: const TextStyle(color: AppColors.white, fontSize: 13),
+              textAlignVertical: TextAlignVertical.center,
+              style: const TextStyle(
+                color: AppColors.textMain,
+                fontSize: AppConstants.fontSizeSidebarLabel,
+              ),
               decoration: InputDecoration(
+                isDense: true,
                 hintText:
                     searchPlaceholder ?? 'sidebar.search_placeholder'.tr(),
                 hintStyle: TextStyle(
-                  color: AppColors.textDim.withValues(alpha: 0.6),
-                  fontSize: 13,
+                  color: AppColors.textDim.withValues(alpha: 0.7),
+                  fontSize: AppConstants.fontSizeSidebarLabel,
                 ),
-                prefixIcon: const Icon(
-                  Icons.search,
-                  size: 18,
-                  color: AppColors.textDim,
+                prefixIcon: const Padding(
+                  padding: EdgeInsets.only(
+                    left: AppConstants.sidebarPaddingHorizontal - 2,
+                    right: 8,
+                  ),
+                  child: Icon(
+                    Icons.search,
+                    size: 14,
+                    color: AppColors.textDim,
+                  ),
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 0,
+                  minHeight: 36,
                 ),
                 suffixIcon: hasQuery
                     ? IconButton(
                         icon: const Icon(
                           Icons.clear,
-                          size: 16,
+                          size: 14,
                           color: AppColors.textDim,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 36,
                         ),
                         onPressed: () => searchController.clear(),
                       )
                     : null,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: 32,
+                  minHeight: 36,
+                ),
                 filled: true,
-                fillColor: AppColors.border.withValues(alpha: 0.5),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    AppConstants.buttonBorderRadius,
-                  ),
+                fillColor: AppColors.surface.withValues(alpha: 0.6),
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: 0,
+                  horizontal: 8,
+                ),
+                border: const OutlineInputBorder(
+                  borderRadius: BorderRadius.zero,
                   borderSide: BorderSide.none,
                 ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    AppConstants.buttonBorderRadius,
-                  ),
-                  borderSide: const BorderSide(color: AppColors.border, width: 1),
+                enabledBorder: const OutlineInputBorder(
+                  borderRadius: BorderRadius.zero,
+                  borderSide: BorderSide(color: AppColors.border, width: 1),
                 ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    AppConstants.buttonBorderRadius,
-                  ),
-                  borderSide: const BorderSide(
-                    color: AppColors.primary,
-                    width: 1,
-                  ),
+                focusedBorder: const OutlineInputBorder(
+                  borderRadius: BorderRadius.zero,
+                  borderSide: BorderSide(color: AppColors.primary, width: 1),
                 ),
               ),
             ),
-          ],
+          ),
+          const SizedBox(height: 8),
         ],
-      ),
+      ],
     );
   }
 }

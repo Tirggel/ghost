@@ -406,6 +406,15 @@ class InternalGatewayManager {
       );
       _agentManager!.channelManager = channelManager;
 
+      final securityBridge = ChannelSecurityBridge(
+        agentManager: _agentManager!,
+        sessionManager: sessionManager,
+        channelManager: channelManager,
+        gateway: _server!,
+      );
+      channelManager.securityBridge = securityBridge;
+      _agentManager!.attachSecurityBridge(securityBridge);
+
       ConfigRouter(
         gateway: _server!,
         storage: storage,

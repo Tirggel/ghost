@@ -120,7 +120,10 @@ System-1 replaces fragile regex confirmation matching with cross-encoder semanti
 - **Session-Scoped Non-Critical Skill Approvals (`SkillHitlMatcher`)**: When a user confirms an eligible non-critical skill execution without System-1 security/risk flags, Ghost stores a narrow `SkillCommandSignature` (`skillDir` strictly inside `<stateDir>/skills/<slug>`, read-only `httpCli`, or read-only `browserHost`) in the chat session (`SessionSkillApproval`). `ERFORDERT_HITL`, `high`/`critical`, `finance`/`security`, financial/payment/trading, file-mutation, and dangerous shell tools are never auto-approved; users can inspect or revoke approvals anytime in the chat header (`agent.revokeSessionSkillApproval`).
 - **Symlink-Hardened Filesystem Sandbox**: `FileSystemTools.resolveSafePath` resolves symlinks via `resolveSymbolicLinksSync()` and fails closed on broken symlinks or outside-workspace escapes.
 
-### 6. Instant Categorical Choice Routing
+### 6. Channel Security Alerts & Remote HITL (`ChannelSecurityBridge`)
+Whenever a System-1 security check (blocked injection, flagged input, phishing detection, or tool risk) or a HITL confirmation triggers while at least one messaging channel with authorized (`allowFrom`) recipients is running, Ghost automatically dispatches a formatted alert or approval prompt (`security.channelSecurityAlerts`). With `security.channelHitlConfirmation` enabled, paired users can approve or decline pending HITL requests directly from the channel via inline buttons (Telegram: `✅ Approve` / `❌ Decline`) or text replies (`YES #CODE` / `NO #CODE` or `YES` / `NO`), atomically resuming the original session and syncing live to the desktop/web UI via `agent.hitl_resolved`.
+
+### 7. Instant Categorical Choice Routing
 Enables sub-15ms intent classification across candidate categories (`["coder", "crypto_trader", "email_manager", "system_admin", "general_chat"]`, confidence `>= 0.65`) using temperature-scaled softmax.
 
 ---

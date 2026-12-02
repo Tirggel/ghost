@@ -582,11 +582,10 @@ class _RestoreSectionDialogState extends State<_RestoreSectionDialog> {
                   (allowToggle
                           ? 'settings.maintenance.restore_select_sections'
                           : 'settings.maintenance.restore_included_sections')
-                      .tr()
-                      .toUpperCase(),
+                      .tr(),
                   style: const TextStyle(
-                    fontSize: AppConstants.fontSizeLabelTiny,
-                    fontWeight: FontWeight.w900,
+                    fontSize: AppConstants.fontSizeCaption,
+                    fontWeight: FontWeight.w600,
                     color: AppColors.textDim,
                   ),
                 ),

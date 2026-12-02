@@ -347,14 +347,21 @@ class _EmailTabState extends ConsumerState<EmailTab> {
                   shape: Border.all(color: AppColors.border),
                   margin: const EdgeInsets.only(bottom: 12),
                   child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     title: Text(
-                      (acc['name'] as String).toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2),
+                      acc['name'] as String,
+                      style: const TextStyle(
+                        fontSize: AppConstants.fontSizeBody,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textMain,
+                      ),
                     ),
                     subtitle: Text(
                       acc['email'] as String,
-                      style: const TextStyle(color: AppColors.textDim),
+                      style: const TextStyle(
+                        fontSize: AppConstants.fontSizeSmall,
+                        color: AppColors.textDim,
+                      ),
                     ),
                     trailing: const Icon(Icons.chevron_right, color: AppColors.textDim),
                     onTap: () => _selectAccount(acc),

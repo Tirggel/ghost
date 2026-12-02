@@ -242,9 +242,9 @@ class _SkillItemState extends State<_SkillItem> {
           Text(
             label,
             style: TextStyle(
-              fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.5,
+              fontSize: AppConstants.fontSizeCaption,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
               color: value ? AppColors.success : AppColors.textDim,
             ),
           ),
@@ -297,7 +297,7 @@ class _SkillItemState extends State<_SkillItem> {
           ? Text(
               widget.emoji!,
               style: const TextStyle(
-                fontSize: 24,
+                fontSize: 20,
                 fontFamilyFallback: [
                   'Apple Color Emoji',
                   'Segoe UI Emoji',
@@ -310,14 +310,14 @@ class _SkillItemState extends State<_SkillItem> {
           : const Icon(
               Icons.psychology,
               color: AppConstants.iconColorPrimary,
-              size: AppConstants.iconSizeLarge,
+              size: AppConstants.iconSizeMedium,
             ),
       title: Row(
         children: [
           Text(
             widget.name,
             style: const TextStyle(
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w600,
               color: AppColors.textMain,
               fontSize: AppConstants.fontSizeBody,
             ),
@@ -337,7 +337,7 @@ class _SkillItemState extends State<_SkillItem> {
             overflow: TextOverflow.ellipsis,
           ),
           if (_showPolicyToggles) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             _buildPolicyRow(),
           ],
         ],
@@ -348,32 +348,36 @@ class _SkillItemState extends State<_SkillItem> {
               children: [
                 // Edit Button
                 IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   style: IconButton.styleFrom(
-                    foregroundColor: AppColors.white,
+                    foregroundColor: AppColors.textDim,
                   ).copyWith(
                     foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
                       if (states.contains(WidgetState.hovered)) {
                         return AppColors.primary;
                       }
-                      return AppColors.white;
+                      return AppColors.textDim;
                     }),
                   ),
                   onPressed: widget.onTap,
                   tooltip: 'common.edit'.tr(),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 2),
                 // Delete Button
                 IconButton(
-                  icon: const Icon(Icons.delete_outline, size: 20),
+                  icon: const Icon(Icons.delete_outline, size: 16),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   style: IconButton.styleFrom(
-                    foregroundColor: AppColors.white,
+                    foregroundColor: AppColors.textDim,
                   ).copyWith(
                     foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
                       if (states.contains(WidgetState.hovered)) {
                         return AppColors.error;
                       }
-                      return AppColors.white;
+                      return AppColors.textDim;
                     }),
                   ),
                   onPressed: widget.onDelete,

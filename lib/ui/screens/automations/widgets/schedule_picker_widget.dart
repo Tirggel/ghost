@@ -350,7 +350,7 @@ class _SchedulePickerWidgetState extends State<SchedulePickerWidget> {
                     style: TextStyle(
                       color: active ? AppColors.black : AppColors.textDim,
                       fontSize: AppConstants.fontSizeLabelTiny,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -457,7 +457,7 @@ class _SchedulePickerWidgetState extends State<SchedulePickerWidget> {
                         style: const TextStyle(
                           color: AppColors.primary,
                           fontSize: AppConstants.fontSizeLabelTiny,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
@@ -777,7 +777,7 @@ class _ModeTab extends StatelessWidget {
           style: TextStyle(
             color: isActive ? AppColors.black : AppColors.textDim,
             fontSize: AppConstants.fontSizeLabelTiny,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w600,
             letterSpacing: 0.5,
           ),
         ),
@@ -817,7 +817,7 @@ class _UnitButton extends StatelessWidget {
           style: TextStyle(
             color: isActive ? AppColors.black : AppColors.textDim,
             fontSize: AppConstants.fontSizeLabelTiny,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w600,
             letterSpacing: 0.5,
           ),
         ),
@@ -1024,7 +1024,7 @@ class _ExactTimePickerDialogState extends State<_ExactTimePickerDialog> {
                       style: const TextStyle(
                         color: AppColors.primary,
                         fontSize: AppConstants.fontSizeSubhead,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w600,
                         letterSpacing: 0.8,
                       ),
                     ),
@@ -1060,7 +1060,7 @@ class _ExactTimePickerDialogState extends State<_ExactTimePickerDialog> {
                         style: TextStyle(
                           color: AppColors.primary,
                           fontSize: 22,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),

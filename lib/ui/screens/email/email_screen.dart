@@ -93,8 +93,9 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
   // Returns a short display label from a raw IMAP folder path.
   // e.g. "[Gmail]/Alle Nachrichten" → "Alle Nachrichten"
   String _folderDisplayName(String path) {
-    final last = path.split('/').last;
-    return last.toUpperCase();
+    final last = path.split('/').last.trim();
+    if (last.toUpperCase() == 'INBOX') return 'Inbox';
+    return last;
   }
 
   // Priority order for the fixed sub-folder list (matched against display name).
@@ -1046,7 +1047,7 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
                   // Title / Subject
                   Text(
                     subject.toUpperCase(),
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: AppColors.textMain, letterSpacing: -0.5),
+                    style: const TextStyle(fontSize: AppConstants.fontSizeLead, fontWeight: FontWeight.w600, color: AppColors.textMain, letterSpacing: -0.2),
                   ),
                   const SizedBox(height: 16),
 
@@ -1145,7 +1146,7 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
               const SizedBox(width: 8),
               Text(
                 'email.ai_insights'.tr(),
-                style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.primary, fontSize: 12, letterSpacing: 1.2),
+                style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.primary, fontSize: 12, letterSpacing: 1.2),
               ),
             ],
           ),
@@ -1233,7 +1234,7 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
               const SizedBox(width: 8),
               Text(
                 'email.ai_reply_assistant'.tr(),
-                style: const TextStyle(fontWeight: FontWeight.w900, color: Colors.purpleAccent, fontSize: 12, letterSpacing: 1.2),
+                style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.purpleAccent, fontSize: 12, letterSpacing: 1.2),
               ),
             ],
           ),

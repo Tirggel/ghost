@@ -440,6 +440,8 @@ class SecurityConfig {
     this.promptAnalyzers = false,
     this.system1Middleware = true,
     this.maxToolIterations = defaultMaxToolIterations,
+    this.channelSecurityAlerts = true,
+    this.channelHitlConfirmation = true,
   });
 
   factory SecurityConfig.fromJson(Map<String, dynamic> json) {
@@ -455,6 +457,9 @@ class SecurityConfig {
       system1Middleware: json['system1Middleware'] as bool? ?? true,
       maxToolIterations:
           (json['maxToolIterations'] as num?)?.toInt() ?? defaultMaxToolIterations,
+      channelSecurityAlerts: json['channelSecurityAlerts'] as bool? ?? true,
+      channelHitlConfirmation:
+          json['channelHitlConfirmation'] as bool? ?? true,
     );
   }
   final SecurityLevel level;
@@ -464,6 +469,8 @@ class SecurityConfig {
   final bool promptAnalyzers;
   final bool system1Middleware;
   final int maxToolIterations;
+  final bool channelSecurityAlerts;
+  final bool channelHitlConfirmation;
 
   Map<String, dynamic> toJson() {
     return {
@@ -474,6 +481,8 @@ class SecurityConfig {
       'promptAnalyzers': promptAnalyzers,
       'system1Middleware': system1Middleware,
       'maxToolIterations': maxToolIterations,
+      'channelSecurityAlerts': channelSecurityAlerts,
+      'channelHitlConfirmation': channelHitlConfirmation,
     };
   }
 
@@ -485,6 +494,8 @@ class SecurityConfig {
     bool? promptAnalyzers,
     bool? system1Middleware,
     int? maxToolIterations,
+    bool? channelSecurityAlerts,
+    bool? channelHitlConfirmation,
   }) {
     return SecurityConfig(
       level: level ?? this.level,
@@ -494,6 +505,10 @@ class SecurityConfig {
       promptAnalyzers: promptAnalyzers ?? this.promptAnalyzers,
       system1Middleware: system1Middleware ?? this.system1Middleware,
       maxToolIterations: maxToolIterations ?? this.maxToolIterations,
+      channelSecurityAlerts:
+          channelSecurityAlerts ?? this.channelSecurityAlerts,
+      channelHitlConfirmation:
+          channelHitlConfirmation ?? this.channelHitlConfirmation,
     );
   }
 }

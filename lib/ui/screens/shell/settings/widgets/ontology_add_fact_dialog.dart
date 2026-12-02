@@ -300,7 +300,7 @@ class _OntologyAddFactDialogState extends State<OntologyAddFactDialog> {
                             .toUpperCase(),
                         style: const TextStyle(
                           fontSize: AppConstants.fontSizeLabelTiny,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w600,
                           color: AppColors.textDim,
                         ),
                       ),
@@ -409,10 +409,10 @@ class _OntologyAddFactDialogState extends State<OntologyAddFactDialog> {
                   ),
                 )
               : Text(
-                  'common.save'.tr().toUpperCase(),
+                  'common.save'.tr(),
                   style: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    fontSize: AppConstants.fontSizeSidebarLabel,
                   ),
                 ),
         ),
