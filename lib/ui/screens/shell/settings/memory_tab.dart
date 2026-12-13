@@ -113,7 +113,7 @@ class _MemoryTabState extends ConsumerState<MemoryTab> with SettingsSaveMixin {
 
     final models = await ref
         .read(configProvider.notifier)
-        .listModels(provider, null);
+        .listModels(provider, null, purpose: 'embedding');
     setState(() {
       _availableModels = models;
       _loadingModels = false;

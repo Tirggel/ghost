@@ -14,6 +14,7 @@ import '../tools/registry.dart';
 import '../config/secure_storage.dart';
 import '../config/config.dart';
 import 'providers/factory.dart';
+import 'providers/model_availability_tracker.dart';
 import 'memory_system.dart';
 import 'ontology/ontology_extractor.dart';
 import 'ontology/ontology_models.dart';
@@ -78,6 +79,7 @@ class Agent {
     this.security = const SecurityConfig(),
     this.userConfig = const UserConfig(),
     this.autonomousPayments = false,
+    this.thinkingMode = 'auto',
     this.coding,
     this.securityBridge,
     Future<double?> Function({required String premise, required String hypothesis})?
@@ -118,6 +120,7 @@ class Agent {
   SecurityConfig security;
   UserConfig userConfig;
   bool autonomousPayments;
+  String thinkingMode;
   final Set<String> _stoppedSessions = {};
   final Map<String, int> _sessionRunIds = {};
   final Map<String, Map<String, SkillOntologySummary>> _loadedSkillsBySession =
@@ -145,6 +148,7 @@ class Agent {
     List<MessageAttachment> attachments = const [],
     String? model,
     String? providerHint,
+    String? thinkingEffortOverride,
     /// False when the caller explicitly pinned a model/provider for this
     /// session (or a subagent must stay on its provider). Never set this for
     /// provider/model values the UI merely echoes from the main agent.
@@ -644,6 +648,29 @@ class Agent {
       // A modality rejection is retried at most once per turn.
       var modalityRetryDone = false;
 
+      // Resolve effective thinking effort for this turn (session override ->
+      // agent default), clamped to what the active model supports.
+      final requestedEffort = ThinkingEffort.fromString(
+        (thinkingEffortOverride != null &&
+                thinkingEffortOverride.trim().isNotEmpty)
+            ? thinkingEffortOverride
+            : thinkingMode,
+      );
+      final thinkingSupport = ThinkingSupportResolver.resolve(
+        activeProvider.providerId,
+        activeProvider.modelId,
+        metadataSupportsThinking:
+            capabilityInfo.thinking.supported ? true : null,
+      );
+      ThinkingEffort? activeThinkingEffort =
+          requestedEffort == ThinkingEffort.auto
+              ? null
+              : thinkingSupport.clamp(requestedEffort);
+      if (activeThinkingEffort == ThinkingEffort.auto) {
+        activeThinkingEffort = null;
+      }
+      var thinkingRetryDone = false;
+
       // Capture turn timestamp once at minute granularity and place it after
       // the stable prompt prefix so local KV caches and provider prefix caches
       // remain valid across all tool iterations (and across turns).
@@ -729,7 +756,8 @@ class Agent {
           activeProvider.providerId == 'ipex-llm' ||
           activeProvider.providerId == 'lmstudio' ||
           activeProvider.providerId == 'vllm' ||
-          activeProvider.providerId == 'llama_cpp';
+          activeProvider.providerId == 'llama_cpp' ||
+          activeProvider.providerId == 'openvino';
 
       final allTools = toolRegistry
           .getToolDefinitions(restrictNetwork: security.restrictNetwork)
@@ -867,6 +895,7 @@ class Agent {
             messages: processedMessages,
             systemPrompt: dynamicSystemPrompt,
             tools: activeTools,
+            thinkingEffort: activeThinkingEffort,
             onPartialResponse: (chunk) {
               if (isAborted()) return;
               streamedAny = true;
@@ -882,7 +911,55 @@ class Agent {
             lastReasoningContent = response.reasoningContent;
           }
         } catch (e) {
-          final errorStr = e.toString().toLowerCase();
+          final rawError = e.toString();
+          final errorStr = rawError.toLowerCase();
+
+          // A model that is no longer available / retired / missing access for
+          // this key must be cached as unavailable and surfaced immediately
+          // instead of triggering history pruning.
+          final unavailableMatch =
+              ModelAvailabilityTracker.inspectError(rawError);
+          if (unavailableMatch != null) {
+            try {
+              final cred = await ProviderFactory.resolveCredentialForScope(
+                storage,
+                activeProvider.providerId,
+              );
+              await ModelAvailabilityTracker.instance.markUnavailable(
+                storage,
+                provider: activeProvider.providerId,
+                apiKey: cred,
+                model: activeProvider.modelId,
+                reason: unavailableMatch.reason,
+              );
+            } catch (_) {}
+            final replacementHint = unavailableMatch.suggestedReplacement != null
+                ? '\n\n💡 Empfohlenes Ersatzmodell: `${unavailableMatch.suggestedReplacement}` (bitte Modell im Picker neu wählen).'
+                : '\n\n💡 Bitte wähle ein anderes verfügbares Modell im Modell-Picker.';
+            throw ProviderError(
+              'Modell `${activeProvider.modelId}` ist für diesen Provider/API-Key nicht verfügbar: $rawError$replacementHint',
+              provider: activeProvider.providerId,
+            );
+          }
+
+          // If the provider rejected the explicit thinking effort parameter,
+          // degrade gracefully (xhigh -> high -> off/default) and retry once.
+          if (activeThinkingEffort != null &&
+              !thinkingRetryDone &&
+              ModelAvailabilityTracker.isThinkingRejectedError(rawError)) {
+            thinkingRetryDone = true;
+            final degraded = activeThinkingEffort == ThinkingEffort.xhigh
+                ? ThinkingEffort.high
+                : null;
+            _log.warning(
+              'Provider rejected thinkingEffort=${activeThinkingEffort.name} '
+              'for ${activeProvider.providerId}/${activeProvider.modelId}; '
+              'retrying with ${degraded?.name ?? "model default"}.',
+            );
+            activeThinkingEffort = degraded;
+            iterations--;
+            continue;
+          }
 
           // A model that rejected a modality must not trigger history pruning:
           // drop that modality, remember the demotion and retry once with an
@@ -929,7 +1006,11 @@ class Agent {
 
           if (errorStr.contains('context_length_exceeded') ||
               errorStr.contains('maximum context length') ||
-              errorStr.contains('400')) {
+              errorStr.contains('exceeds the available context size') ||
+              (errorStr.contains('400') &&
+                  (errorStr.contains('context') ||
+                      errorStr.contains('token') ||
+                      errorStr.contains('too long')))) {
             _log.warning(
               'Context length exceeded. Pruning history and retrying...',
             );
@@ -1093,6 +1174,11 @@ class Agent {
                   '→ Network Isolation.',
               'TOOL_DENIED' => '$baseFailureText\n'
                   'This tool is disabled by policy. Do NOT retry it.',
+              'TOOL_NOT_FOUND' => '$baseFailureText\n'
+                  'Use ONLY declared tool names. If "${call.name}" refers to a '
+                  'skill (e.g. "${call.name.split(':').first}"), call '
+                  '`ghost_load_skill` with `{"skill_name": "${call.name.split(':').first}"}` '
+                  'first to load its instructions.',
               _ => baseFailureText,
             };
             turnMessages.add(

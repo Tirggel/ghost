@@ -1,8 +1,9 @@
 import '../constants.dart';
 
-// Single source of truth for model modalities: the engine vocabulary. The UI
-// must not keep its own copy (the two used to drift apart).
+// Single source of truth for model modalities & thinking support: the engine
+// vocabulary. The UI must not keep its own copy (the two used to drift apart).
 export '../../engine/models/model_capabilities.dart';
+export '../../engine/models/thinking_effort.dart';
 
 class UserConfig {
 
@@ -118,6 +119,7 @@ class AgentConfig {
   AgentConfig({
     this.provider,
     this.model,
+    this.thinkingMode = 'auto',
     this.workspace,
     this.skills = const [],
     this.disabledSkills = const [],
@@ -129,6 +131,7 @@ class AgentConfig {
     return AgentConfig(
       provider: json['provider'] as String?,
       model: json['model'] as String?,
+      thinkingMode: json['thinkingMode'] as String? ?? 'auto',
       workspace: json['workspace'] as String?,
       skills: (json['skills'] as List<dynamic>?)?.cast<String>() ?? [],
       disabledSkills:
@@ -143,6 +146,7 @@ class AgentConfig {
   }
   final String? provider;
   final String? model;
+  final String thinkingMode;
   final String? workspace;
   final List<String> skills;
   final List<String> disabledSkills;
@@ -158,6 +162,7 @@ class AgentConfig {
     return {
       'provider': provider,
       'model': model,
+      'thinkingMode': thinkingMode,
       'workspace': workspace,
       'skills': skills,
       'disabledSkills': disabledSkills,
@@ -176,6 +181,7 @@ class CustomAgentConfig {
     this.cronMessage = 'Run your scheduled task.',
     this.model,
     this.provider,
+    this.thinkingMode = 'auto',
     this.skills = const [],
     this.disabledSkills = const [],
     this.competencies = const [],
@@ -194,6 +200,7 @@ class CustomAgentConfig {
       cronMessage: json['cronMessage'] as String? ?? 'Run your scheduled task.',
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      thinkingMode: json['thinkingMode'] as String? ?? 'auto',
       skills: (json['skills'] as List<dynamic>?)?.cast<String>() ?? [],
       disabledSkills:
           (json['disabledSkills'] as List<dynamic>?)?.cast<String>() ?? [],
@@ -216,6 +223,7 @@ class CustomAgentConfig {
   final String cronMessage;
   final String? model;
   final String? provider;
+  final String thinkingMode;
   final List<String> skills;
   final List<String> disabledSkills;
   final List<String> competencies;
@@ -237,6 +245,7 @@ class CustomAgentConfig {
         'cronMessage': cronMessage,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        'thinkingMode': thinkingMode,
         'skills': skills,
         'disabledSkills': disabledSkills,
         'competencies': competencies,
@@ -254,6 +263,7 @@ class CustomAgentConfig {
     String? cronMessage,
     String? model,
     String? provider,
+    String? thinkingMode,
     List<String>? skills,
     List<String>? disabledSkills,
     List<String>? competencies,
@@ -270,6 +280,7 @@ class CustomAgentConfig {
       cronMessage: cronMessage ?? this.cronMessage,
       model: model ?? this.model,
       provider: provider ?? this.provider,
+      thinkingMode: thinkingMode ?? this.thinkingMode,
       skills: skills ?? this.skills,
       disabledSkills: disabledSkills ?? this.disabledSkills,
       competencies: competencies ?? this.competencies,

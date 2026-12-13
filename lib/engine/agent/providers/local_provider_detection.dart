@@ -8,6 +8,8 @@
 // Probes run in parallel with a very short timeout (500 ms) so a machine
 // without local models never stalls a config refresh.
 
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
@@ -77,6 +79,11 @@ class LocalProviderDetection {
       probePath: '/health',
     ),
     LocalProviderCandidate(
+      providerId: 'openvino',
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      probePath: '/health',
+    ),
+    LocalProviderCandidate(
       providerId: 'llama_cpp',
       baseUrl: 'http://localhost:8081/v1',
       probePath: '/health',
@@ -123,15 +130,14 @@ class LocalProviderDetection {
 
   /// True when the server answers [candidate]'s probe like the real server.
   ///
-  /// llama.cpp answers `/health` with 503 while a model is loading; that still
-  /// counts as detected. Everything else must answer `/v1/models` with 200.
+  /// llama.cpp answers `/health` with 503 while a model is loading; OpenVINO AI
+  /// shares port 8080 and answers `/health` with `family` / `OpenVINO/...`
+  /// metadata, so the two are disambiguated by response body. Everything else
+  /// must answer `/v1/models` with 200.
   Future<bool> _isReachable(LocalProviderCandidate candidate) async {
     try {
       final response = await _client.get(candidate.probeUri).timeout(timeout);
-      final isHealth = candidate.probePath == '/health';
-      final online = isHealth
-          ? (response.statusCode == 200 || response.statusCode == 503)
-          : response.statusCode == 200;
+      final online = _matchesCandidate(candidate, response);
       if (online) {
         _log.fine('Detected ${candidate.providerId} at ${candidate.baseUrl}');
       }
@@ -140,6 +146,50 @@ class LocalProviderDetection {
       // Not running / not reachable: simply not detected.
       return false;
     }
+  }
+
+  static bool _matchesCandidate(
+    LocalProviderCandidate candidate,
+    http.Response response,
+  ) {
+    if (candidate.providerId == 'openvino') {
+      if (response.statusCode != 200) return false;
+      return _looksLikeOpenVinoResponse(candidate.probePath, response.body);
+    }
+    if (candidate.probePath == '/health') {
+      final statusOk =
+          response.statusCode == 200 || response.statusCode == 503;
+      if (!statusOk) return false;
+      if (candidate.providerId == 'llama_cpp' &&
+          _looksLikeOpenVinoResponse('/health', response.body)) {
+        return false;
+      }
+      return true;
+    }
+    return response.statusCode == 200;
+  }
+
+  static bool _looksLikeOpenVinoResponse(String probePath, String body) {
+    if (body.trim().isEmpty) return false;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return false;
+      if (probePath == '/health') {
+        final model = decoded['model']?.toString().toLowerCase() ?? '';
+        return decoded.containsKey('family') || model.startsWith('openvino/');
+      }
+      final data = decoded['data'];
+      if (data is List) {
+        return data.any((item) {
+          if (item is! Map) return false;
+          final id = item['id']?.toString().toLowerCase() ?? '';
+          return id.startsWith('openvino/');
+        });
+      }
+    } catch (_) {
+      return false;
+    }
+    return false;
   }
 
   void dispose() => _client.close();

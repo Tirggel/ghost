@@ -152,6 +152,7 @@ class SetupWizardNotifier extends Notifier<SetupWizardState> {
     'litellm',
     'lmstudio',
     'llama_cpp',
+    'openvino',
   ];
 
   /// Default base URLs for local providers that were not auto-detected.
@@ -162,6 +163,7 @@ class SetupWizardNotifier extends Notifier<SetupWizardState> {
     'litellm': 'http://localhost:4000',
     'lmstudio': 'http://localhost:1234',
     'llama_cpp': 'http://localhost:8080',
+    'openvino': 'http://127.0.0.1:8080',
   };
 
   void updateProvider(String? provider) {

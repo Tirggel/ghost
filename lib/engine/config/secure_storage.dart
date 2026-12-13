@@ -255,6 +255,10 @@ class CliSecureStorage implements SecureStorage {
       'FLUTTERGHOST_IPEX_LLM_BASE_URL',
       'IPEX_LLM_BASE_URL',
     ],
+    'openvino_base_url': [
+      'FLUTTERGHOST_OPENVINO_BASE_URL',
+      'OPENVINO_BASE_URL',
+    ],
     // External services / channels / tools
     'github_token': ['FLUTTERGHOST_GITHUB_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN'],
     'telegram_bot_token': [

@@ -260,6 +260,7 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
             targetId,
             result['model']!,
             result['provider'],
+            thinkingEffort: result['thinkingEffort'],
           );
         } catch (_) {
           // Non-fatal: the agent default is used for this session.

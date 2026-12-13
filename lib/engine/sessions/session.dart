@@ -18,6 +18,7 @@ class Session {
     this.type = SessionType.main,
     this.model,
     this.provider,
+    this.thinkingEffort,
     this.modelExplicit = false,
     this.workspaceId,
     this.workspaceName,
@@ -50,6 +51,7 @@ class Session {
       groupId: json['groupId'] as String?,
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      thinkingEffort: json['thinkingEffort'] as String?,
       modelExplicit: json['modelExplicit'] as bool? ?? false,
       workspaceId: json['workspaceId'] as String?,
       workspaceName: json['workspaceName'] as String?,
@@ -81,6 +83,7 @@ class Session {
   final String? groupId;
   String? model;
   String? provider;
+  String? thinkingEffort;
 
   /// True only when the user explicitly picked a model for this session
   /// (`agent.setSessionModel`). Provider/model values that are merely echoed by
@@ -165,6 +168,14 @@ class Session {
       final rawModel = message.metadata['model'] as String?;
       model = (rawModel == null || rawModel == 'auto') ? null : rawModel;
       provider = message.metadata['provider'] as String?;
+      final rawEffort = message.metadata['thinkingEffort'] as String?;
+      thinkingEffort = (rawModel == null ||
+              rawModel == 'auto' ||
+              rawEffort == null ||
+              rawEffort.trim().isEmpty ||
+              rawEffort.trim() == 'auto')
+          ? null
+          : rawEffort.trim();
       modelExplicit = message.metadata['modelExplicit'] == true;
     }
     if (message.metadata.containsKey('workspaceId')) {
@@ -203,6 +214,7 @@ class Session {
         if (groupId != null) 'groupId': groupId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (thinkingEffort != null) 'thinkingEffort': thinkingEffort,
         if (modelExplicit) 'modelExplicit': true,
         if (workspaceId != null) 'workspaceId': workspaceId,
         if (workspaceName != null) 'workspaceName': workspaceName,
@@ -229,6 +241,7 @@ class Session {
         'peerId': peerId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (thinkingEffort != null) 'thinkingEffort': thinkingEffort,
         if (modelExplicit) 'modelExplicit': true,
         if (workspaceId != null) 'workspaceId': workspaceId,
         if (workspaceName != null) 'workspaceName': workspaceName,
@@ -259,6 +272,7 @@ class Session {
         if (groupId != null) 'groupId': groupId,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        if (thinkingEffort != null) 'thinkingEffort': thinkingEffort,
         if (modelExplicit) 'modelExplicit': true,
         if (workspaceId != null) 'workspaceId': workspaceId,
         if (workspaceName != null) 'workspaceName': workspaceName,
@@ -290,6 +304,7 @@ class Session {
       groupId: json['groupId'] as String?,
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      thinkingEffort: json['thinkingEffort'] as String?,
       modelExplicit: json['modelExplicit'] == true,
       workspaceId: json['workspaceId'] as String?,
       workspaceName: json['workspaceName'] as String?,

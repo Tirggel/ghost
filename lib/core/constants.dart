@@ -113,6 +113,7 @@ class AppConstants {
     {'id': 'ollama', 'label': 'Ollama (Local)', 'icon': 'ollama.png'},
     {'id': 'openai', 'label': 'OpenAI (GPT)', 'icon': 'openai.png'},
     {'id': 'openrouter', 'label': 'OpenRouter', 'icon': 'openrouter.png'},
+    {'id': 'openvino', 'label': 'OpenVINO AI (Local)', 'icon': 'ollama.png'},
     {'id': 'perplexity', 'label': 'Perplexity', 'icon': 'perplexity-color.png'},
     {'id': 'qwen', 'label': 'Qwen (Alibaba)', 'icon': 'qwen-color.png'},
     {'id': 'together', 'label': 'Together AI', 'icon': 'together-color.png'},
@@ -132,7 +133,8 @@ class AppConstants {
         id == 'vllm' ||
         id == 'litellm' ||
         id == 'lmstudio' ||
-        id == 'llama_cpp';
+        id == 'llama_cpp' ||
+        id == 'openvino';
   }
 
   static Map<String, String> getProvider(String id) {

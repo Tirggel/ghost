@@ -11,6 +11,7 @@ import '../../../widgets/app_avatar_picker.dart';
 import '../../../widgets/business_card.dart';
 import '../../../widgets/app_snackbar.dart';
 import '../../../widgets/competency_tags_editor.dart';
+import '../../../widgets/thinking_effort_selector.dart';
 
 class IdentityTab extends ConsumerStatefulWidget {
   const IdentityTab({super.key, this.onBack, this.onNext, this.topPadding});
@@ -26,6 +27,7 @@ class _IdentityTabState extends ConsumerState<IdentityTab> with SettingsSaveMixi
   final _controllers = <String, TextEditingController>{};
   String? _selectedProvider;
   String? _selectedModel;
+  String _selectedThinkingMode = 'auto';
   String _selectedDesignSystem = '';
   List<String> _availableModels = [];
   final List<String> _mainAgentDisabledSkills = [];
@@ -72,6 +74,7 @@ class _IdentityTabState extends ConsumerState<IdentityTab> with SettingsSaveMixi
 
     _selectedProvider = agent.provider;
     _selectedModel = agent.model;
+    _selectedThinkingMode = agent.thinkingMode;
     _mainAgentDisabledSkills.clear();
     _mainAgentDisabledSkills.addAll(agent.disabledSkills);
     _competencies.clear();
@@ -124,6 +127,7 @@ class _IdentityTabState extends ConsumerState<IdentityTab> with SettingsSaveMixi
         'disabledSkills': _mainAgentDisabledSkills,
         'competencies': _competencies,
         'designSystem': _selectedDesignSystem.trim(),
+        'thinkingMode': _selectedThinkingMode,
       };
       if (_selectedProvider != null) agentData['provider'] = _selectedProvider;
       if (_selectedModel != null) agentData['model'] = _selectedModel;
@@ -323,6 +327,27 @@ class _IdentityTabState extends ConsumerState<IdentityTab> with SettingsSaveMixi
                 onChanged: (val) => setState(() => _selectedModel = val),
               ),
             ),
+            if (ThinkingSupportResolver.resolve(
+              _selectedProvider ?? '',
+              _selectedModel ?? '',
+            ).supported)
+              BusinessCardField(
+                label: 'chat.thinking_effort.label',
+                hint: 'chat.thinking_effort.auto',
+                controller: TextEditingController(text: _selectedThinkingMode),
+                value: thinkingEffortDisplayLabel(
+                  ThinkingEffort.fromString(_selectedThinkingMode),
+                ),
+                customEditWidget: ThinkingEffortSelector(
+                  support: ThinkingSupportResolver.resolve(
+                    _selectedProvider ?? '',
+                    _selectedModel ?? '',
+                  ),
+                  value: _selectedThinkingMode,
+                  onChanged: (val) =>
+                      setState(() => _selectedThinkingMode = val),
+                ),
+              ),
             BusinessCardField(
               label: 'settings.agents.design_system_label',
               hint: 'settings.agents.design_system_hint',

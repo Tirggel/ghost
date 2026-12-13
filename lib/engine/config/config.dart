@@ -573,6 +573,7 @@ class CustomAgentConfig {
     this.cronMessage = 'Run your scheduled task.',
     this.model,
     this.provider,
+    this.thinkingMode = 'auto',
     this.skills = const [],
     this.disabledSkills = const [],
     this.competencies = const [],
@@ -591,6 +592,7 @@ class CustomAgentConfig {
       cronMessage: json['cronMessage'] as String? ?? 'Run your scheduled task.',
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      thinkingMode: json['thinkingMode'] as String? ?? 'auto',
       skills: (json['skills'] as List<dynamic>?)
               ?.map((e) => e as String)
               .toList() ??
@@ -618,6 +620,7 @@ class CustomAgentConfig {
   final String cronMessage;
   final String? model;
   final String? provider;
+  final String thinkingMode;
   final List<String> skills;
   final List<String> disabledSkills;
   final List<String> competencies;
@@ -640,6 +643,7 @@ class CustomAgentConfig {
         'cronMessage': cronMessage,
         if (model != null) 'model': model,
         if (provider != null) 'provider': provider,
+        'thinkingMode': thinkingMode,
         'skills': skills,
         'disabledSkills': disabledSkills,
         'competencies': competencies,
@@ -657,6 +661,7 @@ class CustomAgentConfig {
     String? cronMessage,
     String? model,
     String? provider,
+    String? thinkingMode,
     List<String>? skills,
     List<String>? disabledSkills,
     List<String>? competencies,
@@ -673,6 +678,7 @@ class CustomAgentConfig {
       cronMessage: cronMessage ?? this.cronMessage,
       model: model ?? this.model,
       provider: provider ?? this.provider,
+      thinkingMode: thinkingMode ?? this.thinkingMode,
       skills: skills ?? this.skills,
       disabledSkills: disabledSkills ?? this.disabledSkills,
       competencies: competencies ?? this.competencies,

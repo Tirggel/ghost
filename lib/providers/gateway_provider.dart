@@ -483,9 +483,17 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
   Future<void> setSessionModel(
     String sessionId,
     String model,
-    String? provider,
-  ) async {
+    String? provider, {
+    String? thinkingEffort,
+  }) async {
     final client = ref.read(gatewayClientProvider);
+    final clearing = model.trim().isEmpty || model.trim() == 'auto';
+    final normalizedEffort = (clearing ||
+            thinkingEffort == null ||
+            thinkingEffort.trim().isEmpty ||
+            thinkingEffort.trim() == 'auto')
+        ? null
+        : thinkingEffort.trim();
 
     // Update pending if applicable
     final pIndex = _pending.indexWhere((s) => s.id == sessionId);
@@ -494,6 +502,8 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
       _pending[pIndex] = old.copyWith(
         model: model,
         provider: provider,
+        thinkingEffort: normalizedEffort,
+        clearThinkingEffort: normalizedEffort == null,
       );
     }
 
@@ -502,6 +512,7 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
         'sessionId': sessionId,
         'model': model,
         'provider': provider,
+        if (normalizedEffort != null) 'thinkingEffort': normalizedEffort,
       });
       // Update local state
       state = state.map((s) {
@@ -509,6 +520,8 @@ class SessionsNotifier extends Notifier<List<ChatSession>> {
           return s.copyWith(
             model: model,
             provider: provider,
+            thinkingEffort: normalizedEffort,
+            clearThinkingEffort: normalizedEffort == null,
           );
         }
         return s;
@@ -710,40 +723,45 @@ class ConfigNotifier extends Notifier<AppConfig> {
     }
   }
 
-  Future<List<String>> listModels(String provider, String? apiKey) async {
+  Future<List<String>> listModels(
+    String provider,
+    String? apiKey, {
+    String purpose = 'chat',
+    bool forceRefresh = false,
+  }) async {
     final client = ref.read(gatewayClientProvider);
     try {
       final result = await client.call('config.listModels', {
         'provider': provider,
         'apiKey': apiKey,
+        'purpose': purpose,
+        if (forceRefresh) 'forceRefresh': true,
       });
-      
+
       final List<dynamic> modelsList;
       if (result is Map && result.containsKey('models')) {
         modelsList = result['models'] as List<dynamic>;
       } else {
         modelsList = result as List<dynamic>;
       }
-      final models = modelsList.cast<String>();
-      models.sort((a, b) {
-        final labelA = a.contains('/') ? a.split('/').last : a;
-        final labelB = b.contains('/') ? b.split('/').last : b;
-        return labelA.toLowerCase().compareTo(labelB.toLowerCase());
-      });
-      return models;
+      return modelsList.cast<String>();
     } catch (_) {}
     return [];
   }
 
   Future<List<Map<String, dynamic>>> listModelsDetailed(
     String provider,
-    String? apiKey,
-  ) async {
+    String? apiKey, {
+    String purpose = 'chat',
+    bool forceRefresh = false,
+  }) async {
     final client = ref.read(gatewayClientProvider);
     try {
       final result = await client.call('config.listModelsDetailed', {
         'provider': provider,
         'apiKey': apiKey,
+        'purpose': purpose,
+        if (forceRefresh) 'forceRefresh': true,
       });
       if (result['status'] == 'ok') {
         final models = List<Map<String, dynamic>>.from(result['models'] as Iterable);
@@ -905,6 +923,7 @@ class ConfigNotifier extends Notifier<AppConfig> {
         return ModelCapabilityInfo.fromJson({
           'capabilities': result['capabilities'],
           'source': result['source'],
+          'thinking': result['thinking'],
           'detail': result['detail'],
         });
       }

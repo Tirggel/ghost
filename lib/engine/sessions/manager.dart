@@ -85,6 +85,7 @@ class SessionManager {
   }) {
     String? sessionModel;
     String? sessionProvider;
+    String? sessionThinkingEffort;
     String? sessionWorkspaceId;
     String? sessionWorkspaceName;
     String? sessionAgentId;
@@ -109,6 +110,14 @@ class SessionManager {
         sessionModel =
             (rawModel == null || rawModel == 'auto') ? null : rawModel;
         sessionProvider = m.metadata['provider'] as String?;
+        final rawEffort = m.metadata['thinkingEffort'] as String?;
+        sessionThinkingEffort = (rawModel == null ||
+                rawModel == 'auto' ||
+                rawEffort == null ||
+                rawEffort.trim().isEmpty ||
+                rawEffort.trim() == 'auto')
+            ? null
+            : rawEffort.trim();
         modelExplicit = m.metadata['modelExplicit'] == true;
       }
       if (m.metadata.containsKey('workspaceId')) {
@@ -143,6 +152,7 @@ class SessionManager {
       groupId: groupId,
       model: sessionModel,
       provider: sessionProvider,
+      thinkingEffort: sessionThinkingEffort,
       workspaceId: sessionWorkspaceId,
       workspaceName: sessionWorkspaceName,
       title: sessionTitle,

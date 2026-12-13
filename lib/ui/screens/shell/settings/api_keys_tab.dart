@@ -324,6 +324,7 @@ class _ApiKeysTabState extends ConsumerState<ApiKeysTab> {
     if (service == 'vllm') return 8000;
     if (service == 'litellm') return 4000;
     if (service == 'llama_cpp') return 8080;
+    if (service == 'openvino') return 8080;
     return 80;
   }
 

@@ -18,6 +18,7 @@ class AppUnifiedPicker<T> extends StatefulWidget {
     this.onChanged,
     this.onMultiChanged,
     this.loading = false,
+    this.searchHint,
   });
 
   final List<T> items;
@@ -32,6 +33,7 @@ class AppUnifiedPicker<T> extends StatefulWidget {
   final ValueChanged<T?>? onChanged;
   final ValueChanged<Set<T>>? onMultiChanged;
   final bool loading;
+  final String? searchHint;
 
   @override
   State<AppUnifiedPicker<T>> createState() => _AppUnifiedPickerState<T>();
@@ -51,6 +53,7 @@ class _AppUnifiedPickerState<T> extends State<AppUnifiedPicker<T>> {
         selectedValues: widget.values,
         title: widget.label ?? widget.hint ?? '',
         itemPrefixIcon: widget.itemPrefixIcon,
+        searchHint: widget.searchHint,
         onSelected: (val) {
           if (widget.onChanged != null) widget.onChanged!(val);
         },
@@ -166,6 +169,7 @@ class _UnifiedSearchDialog<T> extends StatefulWidget {
     this.selectedValues,
     required this.title,
     this.itemPrefixIcon,
+    this.searchHint,
     this.onSelected,
     this.onMultiSelected,
   });
@@ -177,6 +181,7 @@ class _UnifiedSearchDialog<T> extends StatefulWidget {
   final Set<T>? selectedValues;
   final String title;
   final Widget Function(T)? itemPrefixIcon;
+  final String? searchHint;
   final ValueChanged<T?>? onSelected;
   final ValueChanged<Set<T>>? onMultiSelected;
 
@@ -266,7 +271,7 @@ class _UnifiedSearchDialogState<T> extends State<_UnifiedSearchDialog<T>> {
                 autofocus: true,
                 style: const TextStyle(color: AppColors.white, fontSize: 13),
                 decoration: AppInputDecoration.compact(
-                  hint: 'sidebar.search_placeholder'.tr(),
+                  hint: (widget.searchHint ?? 'common.search_placeholder').tr(),
                 ).copyWith(
                   prefixIcon: const Icon(Icons.search, color: AppColors.textDim, size: 18),
                   fillColor: AppColors.background,

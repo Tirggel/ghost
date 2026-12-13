@@ -13,6 +13,7 @@ import '../../../widgets/app_avatar_picker.dart';
 import '../../../widgets/business_card.dart';
 import '../../../widgets/app_snackbar.dart';
 import '../../../widgets/competency_tags_editor.dart';
+import '../../../widgets/thinking_effort_selector.dart';
 
 class CustomAgentsTab extends ConsumerStatefulWidget {
   const CustomAgentsTab({super.key, this.onBack, this.onNext, this.topPadding});
@@ -200,6 +201,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
   final _controllers = <String, TextEditingController>{};
   String? _selectedProvider;
   String? _selectedModel;
+  String _selectedThinkingMode = 'auto';
   final List<String> _disabledSkills = [];
   final List<String> _competencies = [];
   List<String> _availableModels = [];
@@ -267,6 +269,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
 
       _selectedProvider = agent.provider;
       _selectedModel = agent.model;
+      _selectedThinkingMode = agent.thinkingMode;
       _enabled = agent.enabled;
       _sendChatHistory = agent.shouldSendChatHistory;
       if (_disabledSkills.isEmpty) {
@@ -289,6 +292,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
 
       _selectedProvider = map['provider'] as String?;
       _selectedModel = map['model'] as String?;
+      _selectedThinkingMode = (map['thinkingMode'] as String?) ?? 'auto';
       _enabled = (map['enabled'] as bool?) ?? true;
       _sendChatHistory = (map['shouldSendChatHistory'] as bool?) ?? true;
       if (_disabledSkills.isEmpty) {
@@ -359,6 +363,7 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
         'avatar': _controllers['avatar']!.text.trim(),
         'provider': _selectedProvider,
         'model': _selectedModel,
+        'thinkingMode': _selectedThinkingMode,
         'cronSchedule': _controllers['cronSchedule']!.text.trim(),
         'cronMessage': _controllers['cronMessage']!.text.trim(),
         'designSystem': _selectedDesignSystem,
@@ -540,6 +545,27 @@ class _CustomAgentCardState extends ConsumerState<CustomAgentCard> with Settings
             onChanged: (val) => setState(() => _selectedModel = val),
           ),
         ),
+        if (ThinkingSupportResolver.resolve(
+          _selectedProvider ?? '',
+          _selectedModel ?? '',
+        ).supported)
+          BusinessCardField(
+            label: 'chat.thinking_effort.label',
+            hint: 'chat.thinking_effort.auto',
+            controller: TextEditingController(text: _selectedThinkingMode),
+            value: thinkingEffortDisplayLabel(
+              ThinkingEffort.fromString(_selectedThinkingMode),
+            ),
+            customEditWidget: ThinkingEffortSelector(
+              support: ThinkingSupportResolver.resolve(
+                _selectedProvider ?? '',
+                _selectedModel ?? '',
+              ),
+              value: _selectedThinkingMode,
+              onChanged: (val) =>
+                  setState(() => _selectedThinkingMode = val),
+            ),
+          ),
         BusinessCardField(
           label: 'settings.agents.cron_label',
           hint: 'settings.agents.cron_hint',

@@ -137,7 +137,15 @@ void _validateAgent(AgentConfig agent, List<String> errors) {
     errors.add('agent.maxTokens exceeds 200000 (got ${agent.maxTokens})');
   }
 
-  final validThinking = {'auto', 'off', 'low', 'high'};
+  final validThinking = {
+    'auto',
+    'off',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+  };
   if (!validThinking.contains(agent.thinkingMode)) {
     errors.add(
       'agent.thinkingMode must be one of $validThinking '

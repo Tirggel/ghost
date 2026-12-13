@@ -4,6 +4,7 @@ import 'message.dart';
 import 'model_capabilities.dart';
 
 export 'model_capabilities.dart';
+export 'thinking_effort.dart';
 
 /// Abstract interface for AI model providers (Anthropic, OpenAI, etc.).
 abstract class AIModelProvider {
@@ -26,6 +27,7 @@ abstract class AIModelProvider {
     int maxTokens = 4096,
     double temperature = 0.7,
     List<ToolDefinition>? tools,
+    ThinkingEffort? thinkingEffort,
     void Function(String chunk)? onPartialResponse,
   });
 

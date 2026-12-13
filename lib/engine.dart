@@ -33,7 +33,9 @@ export 'engine/channels/telegram.dart';
 
 // Models
 export 'engine/models/message.dart';
+export 'engine/models/model_capabilities.dart';
 export 'engine/models/provider.dart';
+export 'engine/models/thinking_effort.dart';
 
 // Agent
 export 'engine/agent/agent.dart';
@@ -49,7 +51,13 @@ export 'engine/agent/ontology/ontology_store_service.dart';
 export 'engine/agent/ontology/ontology_extractor.dart';
 export 'engine/agent/ontology/ontology_dataset_exporter.dart';
 export 'engine/agent/providers/anthropic.dart';
+export 'engine/agent/providers/gemini.dart';
+export 'engine/agent/providers/model_availability_tracker.dart';
+export 'engine/agent/providers/model_capability_resolver.dart';
+export 'engine/agent/providers/model_catalog_filter.dart';
+export 'engine/agent/providers/ollama.dart';
 export 'engine/agent/providers/openai.dart';
+export 'engine/agent/providers/openvino.dart';
 export 'engine/agent/providers/factory.dart';
 
 // Sessions

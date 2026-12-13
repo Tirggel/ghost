@@ -5,6 +5,7 @@ import '../../../../core/constants.dart';
 import '../../../../providers/gateway_provider.dart';
 import '../../../widgets/app_styles.dart';
 import '../../../widgets/app_dialogs.dart';
+import '../../../widgets/thinking_effort_selector.dart';
 
 class NewChatDialog extends ConsumerStatefulWidget {
   const NewChatDialog({super.key});
@@ -16,6 +17,7 @@ class NewChatDialog extends ConsumerStatefulWidget {
 class _NewChatDialogState extends ConsumerState<NewChatDialog> {
   String? _selectedProvider;
   String? _selectedModel;
+  String _selectedThinkingEffort = 'auto';
   List<String> _availableModels = [];
   bool _isLoadingModels = false;
   final Set<String> _activeLocalProviders = {};
@@ -26,6 +28,7 @@ class _NewChatDialogState extends ConsumerState<NewChatDialog> {
     _checkLocalProviders();
     final config = ref.read(configProvider);
     _selectedProvider = config.agent.provider;
+    _selectedThinkingEffort = config.agent.thinkingMode;
     if (_selectedProvider != null) {
       _fetchModels();
     }
@@ -129,7 +132,7 @@ class _NewChatDialogState extends ConsumerState<NewChatDialog> {
                 },
               ),
               const SizedBox(height: 16),
-              if (_selectedProvider != null)
+              if (_selectedProvider != null) ...[
                 AppUnifiedPicker<String>(
                   value: _selectedModel,
                   items: _availableModels,
@@ -139,6 +142,17 @@ class _NewChatDialogState extends ConsumerState<NewChatDialog> {
                   onChanged: (val) => setState(() => _selectedModel = val),
                   loading: _isLoadingModels,
                 ),
+                if (_selectedModel != null && _selectedModel!.isNotEmpty)
+                  ThinkingEffortSelector(
+                    support: ThinkingSupportResolver.resolve(
+                      _selectedProvider!,
+                      _selectedModel!,
+                    ),
+                    value: _selectedThinkingEffort,
+                    onChanged: (effort) =>
+                        setState(() => _selectedThinkingEffort = effort),
+                  ),
+              ],
             ],
           ],
         ),
@@ -153,6 +167,8 @@ class _NewChatDialogState extends ConsumerState<NewChatDialog> {
               ? () => Navigator.pop(context, {
                     'provider': _selectedProvider!,
                     'model': _selectedModel!,
+                    if (_selectedThinkingEffort != 'auto')
+                      'thinkingEffort': _selectedThinkingEffort,
                   })
               : null,
           style: ElevatedButton.styleFrom(

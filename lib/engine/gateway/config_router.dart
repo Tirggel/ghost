@@ -20,6 +20,7 @@ import '../agent/ontology/ontology_store_service.dart';
 import '../agent/providers/factory.dart';
 import '../agent/providers/local_provider_detection.dart';
 import '../agent/providers/model_capability_resolver.dart';
+import '../agent/providers/model_catalog_filter.dart';
 import '../automations/automation_manager.dart';
 import '../config/config.dart';
 import '../channels/manager.dart';
@@ -69,6 +70,7 @@ class ConfigRouter {
     'litellm',
     'lmstudio',
     'llama_cpp',
+    'openvino',
   };
 
   /// Register config-related RPC methods.
@@ -223,6 +225,7 @@ class ConfigRouter {
           'litellm_base_url',
           'lmstudio_base_url',
           'llama_cpp_base_url',
+          'openvino_base_url',
         };
         final providerKeys = keys.where((k) => llmKeys.contains(k)).toList();
 
@@ -379,6 +382,7 @@ class ConfigRouter {
     gateway.rpcRegistry.register('config.setModel', (params, context) async {
       final model = params?['model'] as String?;
       final provider = params?['provider'] as String?;
+      final thinkingMode = params?['thinkingMode'] as String?;
       if (model == null) {
         throw ProtocolError('Missing required parameter: model');
       }
@@ -389,6 +393,7 @@ class ConfigRouter {
       final updated = current.copyWith(
         model: model,
         provider: provider ?? current.provider,
+        thinkingMode: thinkingMode ?? current.thinkingMode,
       );
       await _saveAgentToVault(updated);
 
@@ -402,6 +407,7 @@ class ConfigRouter {
         'status': 'ok',
         'model': model,
         'provider': provider ?? config.agent.provider,
+        'thinkingMode': updated.thinkingMode,
       };
     });
 
@@ -409,6 +415,8 @@ class ConfigRouter {
     gateway.rpcRegistry.register('config.listModels', (params, context) async {
       final provider = params?['provider'] as String?;
       String? apiKey = params?['apiKey'] as String?;
+      final purpose = ModelListPurpose.parse(params?['purpose'] as String?);
+      final forceRefresh = params?['forceRefresh'] as bool? ?? false;
 
       if (provider == null) {
         throw ProtocolError('Missing required parameter: provider');
@@ -430,6 +438,9 @@ class ConfigRouter {
         } else if (apiKey == null || apiKey.isEmpty) {
           final storageKey = _getStorageKey(provider);
           apiKey = await storage.get(storageKey);
+          if ((apiKey == null || apiKey.isEmpty) && provider == 'grok') {
+            apiKey = await storage.get('xai_api_key');
+          }
         }
 
         if (apiKey == null || apiKey.isEmpty) {
@@ -441,6 +452,9 @@ class ConfigRouter {
           provider: provider,
           apiKey: apiKey,
           baseUrl: baseUrl,
+          purpose: purpose,
+          storage: storage,
+          forceRefresh: forceRefresh,
         );
         return {'status': 'ok', 'models': models};
       } catch (e) {
@@ -455,6 +469,8 @@ class ConfigRouter {
     ) async {
       final provider = params?['provider'] as String?;
       String? apiKey = params?['apiKey'] as String?;
+      final purpose = ModelListPurpose.parse(params?['purpose'] as String?);
+      final forceRefresh = params?['forceRefresh'] as bool? ?? false;
 
       if (provider == null) {
         throw ProtocolError('Missing required parameter: provider');
@@ -475,6 +491,9 @@ class ConfigRouter {
         } else if (apiKey == null || apiKey.isEmpty) {
           final storageKey = _getStorageKey(provider);
           apiKey = await storage.get(storageKey);
+          if ((apiKey == null || apiKey.isEmpty) && provider == 'grok') {
+            apiKey = await storage.get('xai_api_key');
+          }
         }
 
         if (apiKey == null || apiKey.isEmpty) {
@@ -486,6 +505,8 @@ class ConfigRouter {
           apiKey: apiKey,
           storage: storage,
           baseUrl: baseUrl,
+          purpose: purpose,
+          forceRefresh: forceRefresh,
         );
         return {'status': 'ok', 'models': models};
       } catch (e) {
@@ -518,6 +539,7 @@ class ConfigRouter {
           'capabilities': info.capabilities.toJson(),
           'source': info.source.name,
           'known': info.capabilities.isKnown,
+          'thinking': info.thinking.toJson(),
           if (info.detail != null) 'detail': info.detail,
         };
       } catch (e) {

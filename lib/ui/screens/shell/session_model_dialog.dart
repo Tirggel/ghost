@@ -8,6 +8,7 @@ import '../../widgets/app_styles.dart';
 import '../../widgets/app_dialogs.dart';
 import '../../widgets/app_unified_picker.dart';
 import '../../widgets/capability_labels.dart';
+import '../../widgets/thinking_effort_selector.dart';
 
 /// Lets the user pin a provider/model for one session.
 ///
@@ -38,7 +39,9 @@ class SessionModelDialog extends ConsumerStatefulWidget {
 class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
   String? _selectedProvider;
   String? _selectedModel;
+  String _selectedThinkingEffort = 'auto';
   List<String> _availableModels = [];
+  bool _loadingModels = false;
   bool _applyToAgent = true;
 
   /// Agent that runs [widget.sessionId] (`default-agent` for the identity).
@@ -46,6 +49,7 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
   String _agentName = 'Ghost';
   String? _agentModel;
   String? _agentProvider;
+  String _agentThinkingMode = 'auto';
 
   /// Capability info of the currently selected model (null while loading).
   ModelCapabilityInfo? _capabilityInfo;
@@ -85,6 +89,7 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
       _agentName = custom?.name ?? session?.agentName ?? sessionAgentId;
       _agentModel = custom?.model;
       _agentProvider = custom?.provider;
+      _agentThinkingMode = custom?.thinkingMode ?? 'auto';
     } else {
       _agentId = 'default-agent';
       _agentName = config.identity.name.trim().isNotEmpty
@@ -92,30 +97,38 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
           : 'Ghost';
       _agentModel = config.agent.model;
       _agentProvider = config.agent.provider;
+      _agentThinkingMode = config.agent.thinkingMode;
     }
 
     _selectedProvider = widget.currentProvider ?? _agentProvider;
     _selectedModel = widget.currentModel ??
         (widget.currentProvider == null ? _agentModel : null);
+    final sessionThinking = session?.thinkingEffort;
+    _selectedThinkingEffort =
+        (sessionThinking != null && sessionThinking.trim().isNotEmpty)
+            ? sessionThinking.trim()
+            : _agentThinkingMode;
     if (_selectedProvider != null) {
       _fetchModels();
     }
   }
 
-  Future<void> _fetchModels() async {
+  Future<void> _fetchModels({bool forceRefresh = false}) async {
     final provider = _selectedProvider;
     if (provider == null) return;
     setState(() {
       _availableModels = [];
+      _loadingModels = true;
     });
 
     try {
       final models = await ref
           .read(configProvider.notifier)
-          .listModels(provider, null);
+          .listModels(provider, null, forceRefresh: forceRefresh);
       if (mounted) {
         setState(() {
           _availableModels = models;
+          _loadingModels = false;
           // The pinned/agent model may not be part of the list (e.g. a stale
           // entry) — never preselect something the server does not offer.
           if (_selectedModel != null && !models.contains(_selectedModel)) {
@@ -124,10 +137,13 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
         });
       }
     } catch (_) {
+      if (mounted) {
+        setState(() => _loadingModels = false);
+      }
       // The empty-state hint below explains what to check.
     }
     if (_selectedModel != null) {
-      await _loadCapabilities();
+      await _loadCapabilities(forceRefresh: forceRefresh);
     }
   }
 
@@ -224,9 +240,12 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
     if (provider == null || model == null) return;
 
     try {
-      await ref
-          .read(sessionsProvider.notifier)
-          .setSessionModel(widget.sessionId, model, provider);
+      await ref.read(sessionsProvider.notifier).setSessionModel(
+            widget.sessionId,
+            model,
+            provider,
+            thinkingEffort: _selectedThinkingEffort,
+          );
     } catch (_) {
       // Still try the agent update below; the next turn falls back to it.
     }
@@ -237,6 +256,7 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
           await ref.read(configProvider.notifier).updateAgent({
             'provider': provider,
             'model': model,
+            'thinkingMode': _selectedThinkingEffort,
           });
         } else {
           final custom = ref
@@ -246,8 +266,14 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
               .firstOrNull;
           if (custom != null) {
             await ref.read(configProvider.notifier).updateCustomAgent(
-              custom.copyWith(provider: provider, model: model).toJson(),
-            );
+                  custom
+                      .copyWith(
+                        provider: provider,
+                        model: model,
+                        thinkingMode: _selectedThinkingEffort,
+                      )
+                      .toJson(),
+                );
           }
         }
       } catch (_) {
@@ -304,19 +330,57 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
             ),
             const SizedBox(height: 20),
             if (_selectedProvider != null) ...[
-              _sectionTitle('chat.model_label'.tr()),
+              Row(
+                children: [
+                  Expanded(child: _sectionTitle('chat.model_label'.tr())),
+                  InkWell(
+                    onTap: _loadingModels
+                        ? null
+                        : () => _fetchModels(forceRefresh: true),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.refresh_rounded,
+                            size: 13,
+                            color: _loadingModels
+                                ? AppColors.textDim
+                                : AppColors.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'chat.models_refresh'.tr(),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: _loadingModels
+                                  ? AppColors.textDim
+                                  : AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               AppUnifiedPicker<String>(
                 value: _selectedModel,
                 items: _availableModels,
                 hint: 'chat.model_label',
+                loading: _loadingModels,
                 displayValue: (v) => v,
                 onChanged: (val) {
                   setState(() => _selectedModel = val);
                   if (val != null) _loadCapabilities();
                 },
               ),
-              if (_availableModels.isEmpty) ...[
+              if (_availableModels.isEmpty && !_loadingModels) ...[
                 const SizedBox(height: 8),
                 Text(
                   AppConstants.isLocalProvider(_selectedProvider!)
@@ -329,8 +393,23 @@ class _SessionModelDialogState extends ConsumerState<SessionModelDialog> {
                   ),
                 ),
               ],
-              if (_selectedModel != null && _selectedModel!.isNotEmpty)
+              if (_selectedModel != null && _selectedModel!.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ThinkingEffortSelector(
+                  support: (_capabilityInfo != null &&
+                          _capabilityInfo!.thinking.supported)
+                      ? _capabilityInfo!.thinking
+                      : ThinkingSupportResolver.resolve(
+                          _selectedProvider!,
+                          _selectedModel!,
+                        ),
+                  value: _selectedThinkingEffort,
+                  onChanged: (effort) =>
+                      setState(() => _selectedThinkingEffort = effort),
+                  bottomSpacing: 4,
+                ),
                 _buildCapabilitySection(),
+              ],
             ],
             const SizedBox(height: 12),
             InkWell(

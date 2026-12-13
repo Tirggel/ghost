@@ -25,6 +25,7 @@
     "ollama": "Ollama (Local)",
     "openai": "OpenAI (GPT)",
     "openrouter": "OpenRouter",
+    "openvino": "OpenVINO AI (Local)",
     "perplexity": "Perplexity",
     "qwen": "Qwen (Alibaba)",
     "together": "Together AI",
@@ -69,7 +70,8 @@
     "agent": "Agent",
     "status": "Status",
     "copy": "Copy",
-    "close": "Close"
+    "close": "Close",
+    "search_placeholder": "Search..."
   },
   "sidebar": {
     "start_conversation": "Start a new conversation",
@@ -1056,6 +1058,18 @@
     "change_model_title": "Change Session Model",
     "provider_label": "AI Provider",
     "model_label": "AI Model",
+    "models_refresh": "Reload models",
+    "thinking_effort": {
+      "label": "Thinking Effort",
+      "auto": "Auto",
+      "off": "Off",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra High",
+      "default_hint": "Default: {level}"
+    },
     "attach_files": "Attach files",
     "attachments": {
       "menu_document": "Document / text",

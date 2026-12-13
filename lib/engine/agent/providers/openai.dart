@@ -10,6 +10,7 @@ import '../../models/provider.dart';
 import '../../infra/errors.dart';
 import 'http_client_pool.dart';
 import 'model_capability_resolver.dart';
+import 'model_catalog_filter.dart';
 import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.LLMProvider');
@@ -81,6 +82,7 @@ class OpenAIProvider implements AIModelProvider {
     double temperature = 0.7,
     List<ToolDefinition>? tools,
     int? numCtx,
+    ThinkingEffort? thinkingEffort,
     void Function(String chunk)? onPartialResponse,
   }) async {
     final url = Uri.parse('$baseUrl/chat/completions');
@@ -192,11 +194,40 @@ class OpenAIProvider implements AIModelProvider {
     // Use 8192 for local models so memory allocation is fast and doesn't take minutes
     final effectiveNumCtx = numCtx ?? (isOllama ? 8192 : null);
 
+    final thinkingSupport = ThinkingSupportResolver.resolve(_providerId, model);
+    final effectiveEffort =
+        (thinkingEffort != null && thinkingEffort != ThinkingEffort.auto)
+            ? thinkingSupport.clamp(thinkingEffort)
+            : null;
+    final isOpenAiReasoningModel = _providerId == 'openai' &&
+        RegExp(r'^(o[134]|gpt-5)(\.|-|$)', caseSensitive: false).hasMatch(model);
+    int effectiveMaxTokens = maxTokens;
+    if (effectiveEffort != null &&
+        (effectiveEffort == ThinkingEffort.high ||
+            effectiveEffort == ThinkingEffort.xhigh) &&
+        effectiveMaxTokens <= 4096) {
+      effectiveMaxTokens =
+          effectiveEffort == ThinkingEffort.xhigh ? 32768 : 16384;
+    }
+
     final body = <String, dynamic>{
       'model': model,
       'messages': apiMessages,
-      if (!isOllama) 'max_tokens': maxTokens,
-      'temperature': temperature,
+      if (!isOllama)
+        (isOpenAiReasoningModel ? 'max_completion_tokens' : 'max_tokens'):
+            effectiveMaxTokens,
+      if (!isOpenAiReasoningModel) 'temperature': temperature,
+      if (effectiveEffort != null &&
+          effectiveEffort != ThinkingEffort.auto &&
+          thinkingSupport.wireFormat == ThinkingWireFormat.openRouterReasoning)
+        'reasoning': effectiveEffort == ThinkingEffort.off
+            ? {'enabled': false}
+            : {'effort': effectiveEffort.openaiApiValue},
+      if (effectiveEffort != null &&
+          effectiveEffort != ThinkingEffort.auto &&
+          thinkingSupport.wireFormat ==
+              ThinkingWireFormat.openaiReasoningEffort)
+        'reasoning_effort': effectiveEffort.openaiApiValue,
       if (tools != null && tools.isNotEmpty)
         'tools': tools
             .map(
@@ -524,8 +555,8 @@ class OpenAIProvider implements AIModelProvider {
     }
   }
 
-  /// Lists available models for this provider.
-  static Future<List<String>> listModels(
+  /// Fetches model entries with provider-specific metadata from `/models`.
+  static Future<List<ModelCatalogEntry>> listModelEntries(
     String apiKey, {
     String? baseUrl,
     http.Client? httpClient,
@@ -540,16 +571,89 @@ class OpenAIProvider implements AIModelProvider {
 
     if (response.statusCode == 200) {
       _log.fine('Successfully fetched models from $url');
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final models = data['data'] as List<dynamic>;
-      return models.map((m) => m['id'] as String).toList();
+      final decoded = jsonDecode(response.body);
+      final List<dynamic> models;
+      if (decoded is Map<String, dynamic> && decoded['data'] is List) {
+        models = decoded['data'] as List<dynamic>;
+      } else if (decoded is List<dynamic>) {
+        // Together AI returns a top-level JSON array.
+        models = decoded;
+      } else {
+        return const [];
+      }
+
+      final now = DateTime.now();
+      final entries = <ModelCatalogEntry>[];
+      for (final m in models) {
+        if (m is! Map) continue;
+        final id = m['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+
+        final isActive = m['active'] is bool ? m['active'] as bool : true;
+
+        var isDeprecated = false;
+        final depRaw = m['deprecation']?.toString();
+        if (depRaw != null && depRaw.isNotEmpty) {
+          final depDate = DateTime.tryParse(depRaw);
+          if (depDate != null && !depDate.isAfter(now)) {
+            isDeprecated = true;
+          }
+        }
+
+        bool? isChat;
+        final caps = m['capabilities'];
+        if (caps is Map && caps['completion_chat'] is bool) {
+          isChat = caps['completion_chat'] as bool;
+        }
+
+        List<String>? outputModalities;
+        final arch = m['architecture'];
+        if (arch is Map && arch['output_modalities'] is List) {
+          outputModalities = (arch['output_modalities'] as List)
+              .map((e) => e.toString())
+              .toList();
+        }
+
+        final type = m['type']?.toString();
+
+        entries.add(
+          ModelCatalogEntry(
+            id: id,
+            isChat: isChat,
+            isDeprecated: isDeprecated,
+            isActive: isActive,
+            outputModalities: outputModalities,
+            type: type,
+          ),
+        );
+      }
+      return entries;
     }
 
     _log.warning(
       'Failed to fetch models from $url: ${response.statusCode} ${response.body}',
     );
 
-    // Fallback known models if list fails
-    return [];
+    return const [];
+  }
+
+  /// Lists available models for this provider.
+  static Future<List<String>> listModels(
+    String apiKey, {
+    String? baseUrl,
+    http.Client? httpClient,
+    String provider = 'openai',
+    ModelListPurpose purpose = ModelListPurpose.chat,
+  }) async {
+    final entries = await listModelEntries(
+      apiKey,
+      baseUrl: baseUrl,
+      httpClient: httpClient,
+    );
+    return ModelCatalogFilter.filterAndSort(
+      provider: provider,
+      entries: entries,
+      purpose: purpose,
+    );
   }
 }

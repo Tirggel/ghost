@@ -35,6 +35,7 @@ class ChatSession {
     this.isTitleManual = false,
     this.model,
     this.provider,
+    this.thinkingEffort,
     this.workspaceId,
     this.workspaceName,
     required this.messageCount,
@@ -55,6 +56,7 @@ class ChatSession {
       isTitleManual: json['isTitleManual'] as bool? ?? false,
       model: json['model'] as String?,
       provider: json['provider'] as String?,
+      thinkingEffort: json['thinkingEffort'] as String?,
       workspaceId: json['workspaceId'] as String?,
       workspaceName: json['workspaceName'] as String?,
       messageCount: json['messageCount'] as int? ?? 0,
@@ -93,6 +95,7 @@ class ChatSession {
   final bool isTitleManual;
   final String? model;
   final String? provider;
+  final String? thinkingEffort;
   final String? workspaceId;
   final String? workspaceName;
   final int messageCount;
@@ -111,6 +114,8 @@ class ChatSession {
     bool? isTitleManual,
     String? model,
     String? provider,
+    String? thinkingEffort,
+    bool clearThinkingEffort = false,
     String? workspaceId,
     String? workspaceName,
     int? messageCount,
@@ -129,6 +134,9 @@ class ChatSession {
       isTitleManual: isTitleManual ?? this.isTitleManual,
       model: model ?? this.model,
       provider: provider ?? this.provider,
+      thinkingEffort: clearThinkingEffort
+          ? null
+          : (thinkingEffort ?? this.thinkingEffort),
       workspaceId: workspaceId ?? this.workspaceId,
       workspaceName: workspaceName ?? this.workspaceName,
       messageCount: messageCount ?? this.messageCount,
@@ -150,6 +158,7 @@ class ChatSession {
       'isTitleManual': isTitleManual,
       'model': model,
       'provider': provider,
+      if (thinkingEffort != null) 'thinkingEffort': thinkingEffort,
       if (workspaceId != null) 'workspaceId': workspaceId,
       if (workspaceName != null) 'workspaceName': workspaceName,
       'messageCount': messageCount,
@@ -178,6 +187,8 @@ class ChatSession {
         return model;
       case 'provider':
         return provider;
+      case 'thinkingEffort':
+        return thinkingEffort;
       case 'workspaceId':
         return workspaceId;
       case 'workspaceName':

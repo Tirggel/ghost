@@ -10,6 +10,7 @@ import '../../models/provider.dart';
 import '../../infra/errors.dart';
 import 'http_client_pool.dart';
 import 'model_capability_resolver.dart';
+import 'model_catalog_filter.dart';
 import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.AnthropicProvider');
@@ -71,9 +72,28 @@ class AnthropicProvider implements AIModelProvider {
     int maxTokens = 4096,
     double temperature = 0.7,
     List<ToolDefinition>? tools,
+    ThinkingEffort? thinkingEffort,
     void Function(String chunk)? onPartialResponse,
   }) async {
     final url = Uri.parse(baseUrl);
+    final thinkingSupport =
+        ThinkingSupportResolver.resolve(_providerId, modelId);
+    final effectiveEffort =
+        (thinkingEffort != null && thinkingEffort != ThinkingEffort.auto)
+            ? thinkingSupport.clamp(thinkingEffort)
+            : null;
+    final enableAnthropicThinking = effectiveEffort != null &&
+        effectiveEffort != ThinkingEffort.auto &&
+        effectiveEffort != ThinkingEffort.off &&
+        thinkingSupport.wireFormat == ThinkingWireFormat.anthropicThinking;
+    final disableAnthropicThinking = effectiveEffort == ThinkingEffort.off &&
+        thinkingSupport.wireFormat == ThinkingWireFormat.anthropicThinking;
+    final thinkingBudget =
+        enableAnthropicThinking ? effectiveEffort.anthropicBudget : 0;
+    final effectiveMaxTokens = enableAnthropicThinking &&
+            maxTokens <= thinkingBudget
+        ? thinkingBudget + 4096
+        : maxTokens;
 
     final body = {
       'model': model,
@@ -156,8 +176,15 @@ class AnthropicProvider implements AIModelProvider {
         }
         return result;
       }(),
-      'max_tokens': maxTokens,
-      'temperature': temperature,
+      'max_tokens': effectiveMaxTokens,
+      if (!enableAnthropicThinking) 'temperature': temperature,
+      if (enableAnthropicThinking)
+        'thinking': {
+          'type': 'enabled',
+          'budget_tokens': thinkingBudget,
+        }
+      else if (disableAnthropicThinking)
+        'thinking': {'type': 'disabled'},
       if (systemPrompt != null && systemPrompt.isNotEmpty)
         'system': _enablePromptCaching
             ? [
@@ -472,31 +499,65 @@ class AnthropicProvider implements AIModelProvider {
     }
   }
 
-  /// Lists available models for this provider.
-  static Future<List<String>> listModels(
+  /// Lists raw model entries across pages of Anthropic `/v1/models`.
+  static Future<List<ModelCatalogEntry>> listModelEntries(
     String apiKey, {
     http.Client? httpClient,
   }) async {
-    try {
-      final url = Uri.parse('https://api.anthropic.com/v1/models');
-      final client = httpClient ?? ProviderHttpPool.shared;
-      final response = await client.get(
-        url,
-        headers: {
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-      );
+    final entries = <ModelCatalogEntry>[];
+    final client = httpClient ?? ProviderHttpPool.shared;
+    String? afterId;
 
-      if (response.statusCode == 200) {
+    try {
+      for (int page = 0; page < 10; page++) {
+        final query = <String, String>{
+          'limit': '100',
+          if (afterId != null && afterId.isNotEmpty) 'after_id': afterId,
+        };
+        final url = Uri.https('api.anthropic.com', '/v1/models', query);
+        final response = await client.get(
+          url,
+          headers: {
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+        );
+        if (response.statusCode != 200) break;
+
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final models = data['data'] as List<dynamic>;
-        return models.map((m) => m['id'] as String).toList();
+        final models = data['data'] as List<dynamic>?;
+        if (models != null) {
+          for (final m in models) {
+            if (m is! Map) continue;
+            final id = m['id']?.toString() ?? '';
+            if (id.isNotEmpty) {
+              entries.add(ModelCatalogEntry(id: id, isChat: true));
+            }
+          }
+        }
+        final hasMore = data['has_more'] == true;
+        final lastId = data['last_id']?.toString();
+        if (!hasMore || lastId == null || lastId.isEmpty) break;
+        afterId = lastId;
       }
     } catch (e) {
       _log.warning('Failed to fetch Anthropic models: $e');
     }
 
-    return [];
+    return entries;
+  }
+
+  /// Lists available models for this provider.
+  static Future<List<String>> listModels(
+    String apiKey, {
+    http.Client? httpClient,
+    ModelListPurpose purpose = ModelListPurpose.chat,
+  }) async {
+    final entries = await listModelEntries(apiKey, httpClient: httpClient);
+    return ModelCatalogFilter.filterAndSort(
+      provider: 'anthropic',
+      entries: entries,
+      purpose: purpose,
+    );
   }
 }

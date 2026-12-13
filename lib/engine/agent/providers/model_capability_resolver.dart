@@ -133,6 +133,7 @@ class ModelCapabilityResolver {
             Map<String, dynamic>.from(rawCaps),
           ),
           source: source,
+          thinking: ThinkingSupportResolver.resolve(provider, model),
           detail: source == CapabilitySource.autoLearned
               ? 'learned from a provider error'
               : 'user override',
@@ -152,6 +153,7 @@ class ModelCapabilityResolver {
     // 3. Provider metadata.
     ModelCapabilities? metadata;
     String? metadataDetail;
+    bool? metadataSupportsThinking;
     try {
       final result = await _fetchMetadata(
         provider: provider,
@@ -161,13 +163,20 @@ class ModelCapabilityResolver {
       );
       metadata = result?.capabilities;
       metadataDetail = result?.detail;
+      metadataSupportsThinking = result?.supportsThinking;
     } catch (e) {
       _log.fine('Capability metadata unavailable for $provider/$model: $e');
     }
+    final thinkingSupport = ThinkingSupportResolver.resolve(
+      provider,
+      model,
+      metadataSupportsThinking: metadataSupportsThinking,
+    );
     if (metadata != null) {
       final info = ModelCapabilityInfo(
         capabilities: metadata,
         source: CapabilitySource.metadata,
+        thinking: thinkingSupport,
         detail: metadataDetail,
         resolvedAt: DateTime.now(),
       );
@@ -181,6 +190,7 @@ class ModelCapabilityResolver {
       final info = ModelCapabilityInfo(
         capabilities: curatedCaps,
         source: CapabilitySource.curated,
+        thinking: thinkingSupport,
         detail: 'curated family table',
         resolvedAt: DateTime.now(),
       );
@@ -191,6 +201,7 @@ class ModelCapabilityResolver {
     // 5. Unknown.
     final info = ModelCapabilityInfo.unknown(
       'no provider metadata and no curated rule for "$model"',
+      thinkingSupport,
     );
     _cache[cacheKey] = _CacheEntry(info);
     return info;
@@ -360,6 +371,7 @@ class ModelCapabilityResolver {
 
     final image = capabilities.contains('vision');
     final audio = capabilities.contains('audio');
+    final thinking = capabilities.contains('thinking');
     return _MetadataResult(
       ModelCapabilities(
         supportsText: true,
@@ -367,6 +379,7 @@ class ModelCapabilityResolver {
         supportsAudio: audio,
       ),
       'ollama /api/show',
+      supportsThinking: thinking,
     );
   }
 
@@ -500,10 +513,15 @@ class ModelCapabilityResolver {
 }
 
 class _MetadataResult {
-  const _MetadataResult(this.capabilities, this.detail);
+  const _MetadataResult(
+    this.capabilities,
+    this.detail, {
+    this.supportsThinking,
+  });
 
   final ModelCapabilities capabilities;
   final String detail;
+  final bool? supportsThinking;
 }
 
 class _Catalogue {
@@ -578,14 +596,14 @@ final List<_CapabilityRule> _rules = [
   ),
   _CapabilityRule(
     const {'anthropic'},
-    RegExp(r'claude-(3|4|sonnet-4|opus-4|haiku-4)'),
+    RegExp(r'claude-(3|4|5|sonnet-4|opus-4|haiku-4|sonnet-5|opus-5|haiku-5)'),
     const ModelCapabilities(supportsImage: true),
   ),
 
   // --- Google ---------------------------------------------------------------
   _CapabilityRule(
     const {'google'},
-    RegExp(r'embedding|imagen|veo|aqa'),
+    RegExp(r'embedding|imagen|veo|lyria|aqa|-tts$'),
     const ModelCapabilities(supportsText: false),
   ),
   _CapabilityRule(

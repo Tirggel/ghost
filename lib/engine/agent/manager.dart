@@ -221,6 +221,7 @@ class AgentManager {
       security: config.security,
       userConfig: config.user,
       autonomousPayments: config.billing.autonomous,
+      thinkingMode: config.agent.thinkingMode,
       coding: codingRuntime,
       securityBridge: securityBridge,
     );
@@ -361,6 +362,7 @@ class AgentManager {
           security: config.security,
           userConfig: config.user,
           autonomousPayments: config.billing.autonomous,
+          thinkingMode: agentConfig.thinkingMode,
           coding: codingRuntime,
           securityBridge: securityBridge,
         );
@@ -740,6 +742,7 @@ class AgentManager {
     defaultAgent.userConfig = config.user;
     codingRuntime.updateConfig(config, workspaceDir: workspaceDir);
     defaultAgent.autonomousPayments = config.billing.autonomous;
+    defaultAgent.thinkingMode = config.agent.thinkingMode;
 
     // 1.5 Update System-1 Middleware state
     if (config.security.system1Middleware) {
@@ -795,6 +798,7 @@ class AgentManager {
         agent.security = config.security;
         agent.userConfig = config.user;
         agent.autonomousPayments = config.billing.autonomous;
+        agent.thinkingMode = agentConfig.thinkingMode;
       }
     }
     await syncOntologySkillsAndPermissions();

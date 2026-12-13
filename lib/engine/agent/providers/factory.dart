@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:logging/logging.dart';
 import '../../config/secure_storage.dart';
 import '../../infra/errors.dart';
@@ -12,8 +13,11 @@ import 'gemini.dart';
 import 'schema_adapter.dart';
 import 'ollama.dart';
 import 'llama_cpp.dart';
+import 'openvino.dart';
 import 'local_provider_detection.dart';
+import 'model_availability_tracker.dart';
 import 'model_capability_resolver.dart';
+import 'model_catalog_filter.dart';
 
 final _log = Logger('Ghost.ProviderFactory');
 
@@ -63,6 +67,7 @@ class ProviderFactory {
         model.startsWith('vllm/') ||
         model.startsWith('litellm/') ||
         model.startsWith('llama_cpp/') ||
+        model.toLowerCase().startsWith('openvino/') ||
         model.startsWith('openai/') ||
         model.startsWith('vercel-ai-gateway/')) {
       return false;
@@ -106,6 +111,7 @@ class ProviderFactory {
       if (model.startsWith('qwen/')) return 'qwen';
       if (model.startsWith('xiaomi/')) return 'xiaomi';
       if (model.startsWith('vercel-ai-gateway/')) return 'vercel-ai-gateway';
+      if (model.toLowerCase().startsWith('openvino/')) return 'openvino';
       if (_isOpenRouterModel(model)) return 'openrouter';
       return 'openai';
     }
@@ -126,6 +132,7 @@ class ProviderFactory {
       case 'ipex-llm':
       case 'vllm':
       case 'litellm':
+      case 'openvino':
         return hint;
       // openai, openrouter are generic routers — always trust them
       default:
@@ -259,7 +266,10 @@ class ProviderFactory {
         );
 
       case 'xai':
-        final apiKey = await storage.get('xai_api_key') ?? '';
+      case 'grok':
+        final apiKey = await storage.get('xai_api_key') ??
+            await storage.get('grok_api_key') ??
+            '';
         return OpenAIProvider(
           apiKey: apiKey,
           model: model.replaceFirst(RegExp(r'^(xai|grok)/'), ''),
@@ -413,6 +423,21 @@ class ProviderFactory {
           displayName: 'llama.cpp (Local)',
         );
 
+      case 'openvino':
+        final effectiveUrl = _normalizeUrl(
+          await _localBaseUrl(
+            storage,
+            'openvino',
+            'http://127.0.0.1:8080/v1',
+          ),
+          'http://127.0.0.1:8080/v1',
+        );
+        return OpenVinoProvider(
+          model: model,
+          baseUrl: effectiveUrl,
+          displayName: 'OpenVINO AI (Local)',
+        );
+
       case 'minimax':
         // MiniMax uses Anthropic Messages-compatible API
         final apiKey = await storage.get('minimax_api_key') ?? '';
@@ -557,10 +582,15 @@ class ProviderFactory {
     required String provider,
     required String apiKey,
     String? baseUrl,
+    ModelListPurpose purpose = ModelListPurpose.chat,
+    SecureStorage? storage,
+    bool forceRefresh = false,
   }) async {
-    _log.fine('Listing models for provider: $provider (baseUrl: $baseUrl, apiKey: ${apiKey.startsWith('http') ? '[URL]' : '***'})');
-    List<String> models;
-    
+    _log.fine(
+      'Listing models for provider: $provider (purpose: ${purpose.name}, '
+      'baseUrl: $baseUrl, apiKey: ${apiKey.startsWith('http') ? '[URL]' : '***'})',
+    );
+
     // Auto-detect if apiKey is actually a baseUrl (common for local providers in UI)
     if (baseUrl == null || baseUrl.isEmpty) {
       if (apiKey.startsWith('http')) {
@@ -568,97 +598,142 @@ class ProviderFactory {
       }
     }
 
+    if (forceRefresh && storage != null) {
+      await ModelAvailabilityTracker.instance.clearProvider(
+        storage,
+        provider: provider,
+      );
+    }
+
+    List<ModelCatalogEntry> entries;
     switch (provider) {
       case 'anthropic':
-        models = await AnthropicProvider.listModels(apiKey);
+        entries = await AnthropicProvider.listModelEntries(apiKey);
         break;
       case 'google':
-        models = await GeminiProvider.listModels(apiKey);
+        entries = await GeminiProvider.listModelEntries(apiKey);
         break;
       case 'deepseek':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.deepseek.com');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.deepseek.com',
+        );
         break;
       case 'openrouter':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://openrouter.ai/api/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://openrouter.ai/api/v1',
+        );
         break;
       case 'lmstudio':
         final effectiveUrl = _normalizeUrl(
           _resolveLocalUrl(baseUrl, 'lmstudio', 'http://localhost:1234/v1'),
           'http://localhost:1234/v1',
         );
-        models =
-            await OpenAIProvider.listModels('lmstudio', baseUrl: effectiveUrl);
+        entries = await _listLmStudioEntries(effectiveUrl);
         break;
       case 'ollama':
-        final effectiveUrl = _normalizeUrl(
-          _resolveLocalUrl(baseUrl, 'ollama', 'http://localhost:11434/v1'),
-          'http://localhost:11434/v1',
+        final effectiveUrl = _resolveLocalUrl(
+          baseUrl,
+          'ollama',
+          'http://localhost:11434',
         );
-        models =
-            await OpenAIProvider.listModels('ollama', baseUrl: effectiveUrl);
+        entries = await OllamaProvider.listModelEntries(baseUrl: effectiveUrl);
         break;
       case 'ipex-llm':
         final effectiveUrl = _normalizeUrl(
           _resolveLocalUrl(baseUrl, 'ipex-llm', 'http://localhost:11435/v1'),
           'http://localhost:11435/v1',
         );
-        models =
-            await OpenAIProvider.listModels('ipex-llm', baseUrl: effectiveUrl);
+        entries = await OpenAIProvider.listModelEntries(
+          'ipex-llm',
+          baseUrl: effectiveUrl,
+        );
         break;
       case 'llama_cpp':
         final effectiveUrl = _normalizeUrl(
           _resolveLocalUrl(baseUrl, 'llama_cpp', 'http://localhost:8080/v1'),
           'http://localhost:8080/v1',
         );
-        models = await OpenAIProvider.listModels(
+        entries = await OpenAIProvider.listModelEntries(
           'llama_cpp',
           baseUrl: effectiveUrl,
         );
         break;
+      case 'openvino':
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'openvino', 'http://127.0.0.1:8080/v1'),
+          'http://127.0.0.1:8080/v1',
+        );
+        entries = await OpenAIProvider.listModelEntries(
+          'openvino',
+          baseUrl: effectiveUrl,
+        );
+        break;
       case 'mistral':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.mistral.ai/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.mistral.ai/v1',
+        );
         break;
       case 'groq':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.groq.com/openai/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.groq.com/openai/v1',
+        );
         break;
       case 'together':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.together.xyz/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.together.xyz/v1',
+        );
         break;
       case 'perplexity':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.perplexity.ai');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.perplexity.ai',
+        );
         break;
       case 'xai':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.x.ai/v1');
+      case 'grok':
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.x.ai/v1',
+        );
         break;
       case 'moonshot':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.moonshot.ai/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.moonshot.ai/v1',
+        );
         break;
       case 'nvidia':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://integrate.api.nvidia.com/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://integrate.api.nvidia.com/v1',
+        );
         break;
       case 'zai':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://api.z.ai/api/paas/v4');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://api.z.ai/api/paas/v4',
+        );
         break;
       case 'huggingface':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://router.huggingface.co/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://router.huggingface.co/v1',
+        );
         break;
       case 'vllm':
         final effectiveUrl = _normalizeUrl(
           _resolveLocalUrl(baseUrl, 'vllm', 'http://localhost:8000/v1'),
           'http://localhost:8000/v1',
         );
-        models = await OpenAIProvider.listModels('vllm', baseUrl: effectiveUrl);
+        entries = await OpenAIProvider.listModelEntries(
+          'vllm',
+          baseUrl: effectiveUrl,
+        );
         break;
       case 'litellm':
         final effectiveUrl = _resolveLocalUrl(
@@ -666,32 +741,121 @@ class ProviderFactory {
           'litellm',
           'http://localhost:4000',
         );
-        models = await OpenAIProvider.listModels(
-            apiKey.isNotEmpty ? apiKey : 'litellm',
-            baseUrl: effectiveUrl);
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey.isNotEmpty ? apiKey : 'litellm',
+          baseUrl: effectiveUrl,
+        );
         break;
       case 'minimax':
-        // MiniMax uses Anthropic-compatible API; no OpenAI /models endpoint available
-        return ['MiniMax-M2.5', 'MiniMax-M2.5-highspeed'];
+        entries = const [
+          ModelCatalogEntry(id: 'MiniMax-M2.5', isChat: true),
+          ModelCatalogEntry(id: 'MiniMax-M2.5-highspeed', isChat: true),
+        ];
+        break;
       case 'qwen':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        );
         break;
       case 'xiaomi':
-        // Xiaomi uses Anthropic-compatible API; no OpenAI /models endpoint available
-        return ['xiaomi-chat'];
+        entries = const [
+          ModelCatalogEntry(id: 'xiaomi-chat', isChat: true),
+        ];
+        break;
       case 'vercel-ai-gateway':
-        models = await OpenAIProvider.listModels(apiKey,
-            baseUrl: 'https://ai-gateway.vercel.sh/v1');
+        entries = await OpenAIProvider.listModelEntries(
+          apiKey,
+          baseUrl: 'https://ai-gateway.vercel.sh/v1',
+        );
         break;
       case 'openai':
       default:
-        models = await OpenAIProvider.listModels(apiKey);
+        entries = await OpenAIProvider.listModelEntries(apiKey);
         break;
     }
 
-    // Return all models without filtering as per user request
-    return models;
+    final unavailable = storage == null
+        ? const <String>{}
+        : await ModelAvailabilityTracker.instance.getUnavailableModels(
+            storage,
+            provider: provider,
+            apiKey: baseUrl?.isNotEmpty == true ? baseUrl! : apiKey,
+          );
+
+    return ModelCatalogFilter.filterAndSort(
+      provider: provider,
+      entries: entries,
+      purpose: purpose,
+      unavailableModels: unavailable,
+    );
+  }
+
+  /// Resolves the credential/baseUrl string used to scope availability cache
+  /// entries for [provider] in [storage].
+  static Future<String> resolveCredentialForScope(
+    SecureStorage storage,
+    String provider,
+  ) async {
+    final p = provider.trim().toLowerCase();
+    const localIds = {
+      'ollama',
+      'ipex-llm',
+      'vllm',
+      'litellm',
+      'lmstudio',
+      'llama_cpp',
+      'openvino',
+    };
+    if (localIds.contains(p)) {
+      final stored = (await storage.get('${p}_base_url') ?? '').trim();
+      if (stored.isNotEmpty) return stored;
+      final detected = LocalProviderCache.urlFor(p);
+      if (detected != null && detected.isNotEmpty) return detected;
+      return p;
+    }
+    var key = (await storage.get('${p}_api_key') ?? '').trim();
+    if (key.isEmpty && (p == 'xai' || p == 'grok')) {
+      key = (await storage.get('grok_api_key') ??
+              await storage.get('xai_api_key') ??
+              '')
+          .trim();
+    }
+    if (key.isEmpty) {
+      if (p == 'google') key = (Env.get('GOOGLE_API_KEY') ?? '').trim();
+      if (p == 'anthropic') key = (Env.get('ANTHROPIC_API_KEY') ?? '').trim();
+      if (p == 'openai') key = (Env.get('OPENAI_API_KEY') ?? '').trim();
+    }
+    return key;
+  }
+
+  static Future<List<ModelCatalogEntry>> _listLmStudioEntries(
+    String effectiveV1Url,
+  ) async {
+    final nativeBase = _stripV1(effectiveV1Url);
+    try {
+      final response = await ProviderHttpPool.shared
+          .get(Uri.parse('$nativeBase/api/v0/models'))
+          .timeout(const Duration(seconds: 3));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final data = decoded is Map ? decoded['data'] : null;
+        if (data is List) {
+          final entries = <ModelCatalogEntry>[];
+          for (final item in data) {
+            if (item is! Map) continue;
+            final id = item['id']?.toString() ?? '';
+            if (id.isEmpty) continue;
+            final type = item['type']?.toString();
+            entries.add(ModelCatalogEntry(id: id, type: type));
+          }
+          if (entries.isNotEmpty) return entries;
+        }
+      }
+    } catch (_) {
+      // Fall back to OpenAI-compatible /v1/models below.
+    }
+    return OpenAIProvider.listModelEntries('lmstudio', baseUrl: effectiveV1Url);
   }
 
   /// Capability resolution with provenance.
@@ -825,11 +989,16 @@ class ProviderFactory {
     required String apiKey,
     required SecureStorage storage,
     String? baseUrl,
+    ModelListPurpose purpose = ModelListPurpose.chat,
+    bool forceRefresh = false,
   }) async {
     final modelIds = await listModels(
       provider: provider,
       apiKey: apiKey,
       baseUrl: baseUrl,
+      purpose: purpose,
+      storage: storage,
+      forceRefresh: forceRefresh,
     );
 
     final results = <Map<String, dynamic>>[];
@@ -842,6 +1011,7 @@ class ProviderFactory {
       results.add({
         'id': id,
         'capabilities': info.capabilities.toJson(),
+        'thinking': info.thinking.toJson(),
         'source': info.source.name,
       });
     }
@@ -909,6 +1079,7 @@ class ProviderFactory {
             .testConnection();
         break;
       case 'xai':
+      case 'grok':
         await OpenAIProvider(apiKey: apiKey, baseUrl: 'https://api.x.ai/v1')
             .testConnection();
         break;
@@ -990,6 +1161,16 @@ class ProviderFactory {
           'http://localhost:8080/v1',
         );
         await LlamaCppProvider(
+          baseUrl: effectiveUrl,
+          model: 'none',
+        ).testConnection();
+        break;
+      case 'openvino':
+        final effectiveUrl = _normalizeUrl(
+          _resolveLocalUrl(baseUrl, 'openvino', 'http://127.0.0.1:8080/v1'),
+          'http://127.0.0.1:8080/v1',
+        );
+        await OpenVinoProvider(
           baseUrl: effectiveUrl,
           model: 'none',
         ).testConnection();

@@ -382,6 +382,7 @@ class AgentRouter {
       final sessionId = params?['sessionId'] as String?;
       final model = params?['model'] as String?;
       final provider = params?['provider'] as String?;
+      final rawEffort = params?['thinkingEffort'] as String?;
       if (sessionId == null || model == null) {
         throw ProtocolError('Missing required parameter: sessionId or model');
       }
@@ -394,8 +395,15 @@ class AgentRouter {
             peerId: context.clientId ?? 'ui',
           );
       final clearing = model.trim().isEmpty || model.trim() == 'auto';
+      final normalizedEffort = (clearing ||
+              rawEffort == null ||
+              rawEffort.trim().isEmpty ||
+              rawEffort.trim() == 'auto')
+          ? null
+          : rawEffort.trim();
       session.model = clearing ? null : model;
       session.provider = clearing ? null : provider;
+      session.thinkingEffort = normalizedEffort;
       // A user choice pins the model; clearing restores Auto (Ontology).
       session.modelExplicit = !clearing;
       await sessionManager.addMessage(
@@ -405,12 +413,18 @@ class AgentRouter {
         metadata: {
           'model': model,
           'provider': ?provider,
+          if (normalizedEffort != null) 'thinkingEffort': normalizedEffort,
           // Restored on the next app start by the session hydration, so a
           // pinned model keeps `Auto (Ontology)` routing disabled.
           'modelExplicit': session.modelExplicit,
         },
       );
-      return {'status': 'ok', 'sessionId': sessionId, 'model': model};
+      return {
+        'status': 'ok',
+        'sessionId': sessionId,
+        'model': model,
+        if (normalizedEffort != null) 'thinkingEffort': normalizedEffort,
+      };
     });
 
     // 5b. Set title for a specific session (manual user rename)
@@ -1081,6 +1095,7 @@ class AgentRouter {
         attachments: attachments,
         model: session?.model,
         providerHint: session?.provider,
+        thinkingEffortOverride: session?.thinkingEffort,
         allowCodingRoute: !(session?.modelExplicit ?? false),
         workspaceDirOverride: turnWorkspaceDir,
         metadata: extraMetadata,

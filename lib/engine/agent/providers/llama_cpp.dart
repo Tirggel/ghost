@@ -76,6 +76,7 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
     double temperature = 0.7,
     List<ToolDefinition>? tools,
     int? numCtx,
+    ThinkingEffort? thinkingEffort,
     void Function(String chunk)? onPartialResponse,
   }) async {
     final toolDefs = tools ?? const <ToolDefinition>[];
@@ -86,6 +87,8 @@ class LlamaCppProvider extends OpenAIProvider implements FimCapable {
         maxTokens: maxTokens,
         temperature: temperature,
         tools: toolDefs,
+        numCtx: numCtx,
+        thinkingEffort: thinkingEffort,
         onPartialResponse: onPartialResponse,
       );
     }

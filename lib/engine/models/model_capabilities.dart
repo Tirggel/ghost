@@ -8,6 +8,10 @@
 // This file is pure Dart (no Flutter imports) so the engine, the headless ACP
 // CLI and the Flutter UI share exactly one vocabulary.
 
+import 'thinking_effort.dart';
+
+export 'thinking_effort.dart';
+
 /// Where a capability statement came from.
 enum CapabilitySource {
   /// Authoritative metadata from the provider's own API (OpenRouter model
@@ -168,14 +172,19 @@ class ModelCapabilityInfo {
   const ModelCapabilityInfo({
     required this.capabilities,
     required this.source,
+    this.thinking = const ThinkingSupport.unsupported(),
     this.detail,
     this.resolvedAt,
   });
 
-  factory ModelCapabilityInfo.unknown([String? detail]) {
+  factory ModelCapabilityInfo.unknown([
+    String? detail,
+    ThinkingSupport thinking = const ThinkingSupport.unsupported(),
+  ]) {
     return ModelCapabilityInfo(
       capabilities: const ModelCapabilities.unknown(),
       source: CapabilitySource.unknown,
+      thinking: thinking,
       detail: detail,
     );
   }
@@ -193,15 +202,21 @@ class ModelCapabilityInfo {
     final capabilities = rawCaps is Map
         ? ModelCapabilities.fromJson(Map<String, dynamic>.from(rawCaps))
         : const ModelCapabilities.unknown();
+    final rawThinking = json['thinking'];
+    final thinking = rawThinking is Map
+        ? ThinkingSupport.fromJson(Map<String, dynamic>.from(rawThinking))
+        : const ThinkingSupport.unsupported();
     return ModelCapabilityInfo(
       capabilities: capabilities,
       source: source,
+      thinking: thinking,
       detail: json['detail'] as String?,
     );
   }
 
   final ModelCapabilities capabilities;
   final CapabilitySource source;
+  final ThinkingSupport thinking;
 
   /// Short human-readable explanation (e.g. "openrouter model catalogue").
   final String? detail;
@@ -214,8 +229,25 @@ class ModelCapabilityInfo {
     'capabilities': capabilities.toJson(),
     'source': source.name,
     'known': capabilities.isKnown,
+    'thinking': thinking.toJson(),
     if (detail != null) 'detail': detail,
   };
+
+  ModelCapabilityInfo copyWith({
+    ModelCapabilities? capabilities,
+    CapabilitySource? source,
+    ThinkingSupport? thinking,
+    String? detail,
+    DateTime? resolvedAt,
+  }) {
+    return ModelCapabilityInfo(
+      capabilities: capabilities ?? this.capabilities,
+      source: source ?? this.source,
+      thinking: thinking ?? this.thinking,
+      detail: detail ?? this.detail,
+      resolvedAt: resolvedAt ?? this.resolvedAt,
+    );
+  }
 
   @override
   String toString() =>

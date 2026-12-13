@@ -21,6 +21,7 @@ import 'envelope_stream_extractor.dart';
 import 'http_client_pool.dart';
 import 'schema_adapter.dart';
 import 'model_capability_resolver.dart';
+import 'model_catalog_filter.dart';
 import 'stream_chunk_coalescer.dart';
 
 final _log = Logger('Ghost.OllamaProvider');
@@ -105,6 +106,7 @@ class OllamaProvider implements AIModelProvider, FimCapable {
     int maxTokens = 4096,
     double temperature = 0.7,
     List<ToolDefinition>? tools,
+    ThinkingEffort? thinkingEffort,
     void Function(String chunk)? onPartialResponse,
   }) async {
     final toolDefs = tools ?? const <ToolDefinition>[];
@@ -129,11 +131,29 @@ class OllamaProvider implements AIModelProvider, FimCapable {
       options['num_predict'] = maxTokens == 4096 ? defaultMaxTokens : maxTokens;
     }
 
+    final thinkingSupport =
+        ThinkingSupportResolver.resolve(_providerId, modelId);
+    final effectiveEffort =
+        (thinkingEffort != null && thinkingEffort != ThinkingEffort.auto)
+            ? thinkingSupport.clamp(thinkingEffort)
+            : null;
+    dynamic ollamaThinkParam;
+    if (effectiveEffort == ThinkingEffort.off) {
+      ollamaThinkParam = false;
+    } else if (effectiveEffort != null &&
+        effectiveEffort != ThinkingEffort.auto &&
+        thinkingSupport.supported) {
+      ollamaThinkParam = model.toLowerCase().contains('gpt-oss')
+          ? effectiveEffort.openaiApiValue
+          : true;
+    }
+
     final body = <String, dynamic>{
       'model': model,
       'messages': apiMessages,
       'stream': onPartialResponse != null,
       'options': options,
+      if (ollamaThinkParam != null) 'think': ollamaThinkParam,
       if (enforcement.mode == SchemaMode.nativeTools &&
           enforcement.nativeTools.isNotEmpty)
         'tools': enforcement.nativeTools,
@@ -522,14 +542,17 @@ class OllamaProvider implements AIModelProvider, FimCapable {
     }
   }
 
-  /// Lists installed models via `/api/tags`.
-  static Future<List<String>> listModels({
+  /// Lists installed model entries via `/api/tags`.
+  static Future<List<ModelCatalogEntry>> listModelEntries({
     String baseUrl = 'http://localhost:11434',
     http.Client? httpClient,
   }) async {
     var url = baseUrl.trim();
     while (url.endsWith('/')) {
       url = url.substring(0, url.length - 1);
+    }
+    if (url.endsWith('/v1')) {
+      url = url.substring(0, url.length - 3);
     }
     final client = httpClient ?? ProviderHttpPool.shared;
     final response = await client
@@ -543,6 +566,24 @@ class OllamaProvider implements AIModelProvider, FimCapable {
         .whereType<Map>()
         .map((m) => (m['name'] ?? m['model'] ?? '').toString())
         .where((name) => name.isNotEmpty)
+        .map((name) => ModelCatalogEntry(id: name))
         .toList();
+  }
+
+  /// Lists installed models via `/api/tags`.
+  static Future<List<String>> listModels({
+    String baseUrl = 'http://localhost:11434',
+    http.Client? httpClient,
+    ModelListPurpose purpose = ModelListPurpose.chat,
+  }) async {
+    final entries = await listModelEntries(
+      baseUrl: baseUrl,
+      httpClient: httpClient,
+    );
+    return ModelCatalogFilter.filterAndSort(
+      provider: 'ollama',
+      entries: entries,
+      purpose: purpose,
+    );
   }
 }
