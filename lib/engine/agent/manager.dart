@@ -886,6 +886,7 @@ class AgentManager {
     await _skillsSubscription?.cancel();
     await _skillInstalledSubscription?.cancel();
     await _skillDeletedSubscription?.cancel();
+    skillManager.dispose();
     for (final task in _cronTasks.values) {
       await task.cancel();
     }

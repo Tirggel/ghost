@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -6,6 +8,10 @@ import '../../providers/gateway_provider.dart';
 import '../../providers/locale_provider.dart';
 import '../../providers/setup_wizard_provider.dart';
 import '../../core/constants.dart';
+import '../../core/internal_gateway.dart';
+import '../../core/platform_storage.dart';
+import '../../core/secure_storage_impl.dart';
+import '../../main.dart' show MainApp;
 import '../widgets/app_styles.dart';
 
 import '../widgets/app_dialogs.dart';
@@ -78,12 +84,45 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         final client = ref.read(gatewayClientProvider);
 
         // Try to reach the gateway to trigger a full server-side wipe
+        var resetDoneOnGateway = false;
         try {
           await client.connect().timeout(const Duration(seconds: 3));
           await client.call('config.factoryReset', {'confirm': 'CONFIRM_RESET'});
+          resetDoneOnGateway = true;
         } catch (e) {
           _log.warning('Gateway unreachable for factory reset, proceeding with local wipe: $e');
         }
+
+        if (!resetDoneOnGateway) {
+          try {
+            await InternalGatewayManager().stop();
+          } catch (_) {}
+          try {
+            await FlutterSecureStorageImpl().deleteVault();
+          } catch (_) {}
+          try {
+            await Hive.close();
+          } catch (_) {}
+          if (!kIsWeb) {
+            try {
+              final ghostDir = Directory(await PlatformStorage.getGhostDir());
+              if (await ghostDir.exists()) {
+                for (final entity in ghostDir.listSync()) {
+                  await entity.delete(recursive: true);
+                }
+              }
+            } catch (e) {
+              _log.warning('Local ghost directory wipe failed: $e');
+            }
+          }
+        }
+
+        final restartState = PendingRestartState(
+          title: 'settings.maintenance.reset_success_title'.tr(),
+          message: 'settings.maintenance.reset_success_content'.tr(),
+          isReset: true,
+        );
+        ref.read(pendingRestartProvider.notifier).requireRestart(restartState);
 
         // Always clear local state (Token & Gateway URL)
         await ref.read(authTokenProvider.notifier).logout();
@@ -91,24 +130,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             .read(gatewayUrlProvider.notifier)
             .setUrl(AppConstants.defaultGatewayUrl);
 
-        if (mounted) {
-          await showDialog<void>(
+        if (!MainApp.isActive && mounted) {
+          await AppAlertDialog.showRestartRequired(
             context: context,
-            barrierDismissible: false,
-            builder: (ctx) => AppAlertDialog(
-              title: Text('settings.maintenance.reset_success_title'.tr()),
-              content: Text('settings.maintenance.reset_success_content'.tr()),
-              actions: [
-                TextButton(
-                  onPressed: () => exit(0),
-                  child: Text(
-                    'settings.maintenance.restart_button'.tr(),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, color: AppColors.primary),
-                  ),
-                ),
-              ],
-            ),
+            title: restartState.title,
+            message: restartState.message,
+            buttonLabel: 'settings.maintenance.restart_button'.tr(),
           );
         }
       } catch (e) {

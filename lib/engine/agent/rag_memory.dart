@@ -72,7 +72,9 @@ class RAGMemoryEngine {
   /// Exposes the underlying ObjectBox [Store] so co-located engines (e.g. Ontology)
   /// can share the same database instance without opening a second LMDB store.
   Store? get store => _store;
-  
+
+  static const String backupFileName = 'rag_backup.json';
+
   final _uuid = const Uuid();
 
   /// Initialize the ObjectBox store.
@@ -87,6 +89,20 @@ class RAGMemoryEngine {
       _store = await openStore(directory: dbDir.path);
       _box = _store!.box<RAGChunk>();
       _initialized = true;
+
+      // Apply pending portable JSON restore if present (created during config.restore)
+      final pendingBackup = File(p.join(stateDir, backupFileName));
+      if (await pendingBackup.exists()) {
+        try {
+          final raw = await pendingBackup.readAsString();
+          await restore(raw);
+          await pendingBackup.delete();
+          _log.info('Applied pending RAG memory restore from ${pendingBackup.path}');
+        } catch (e) {
+          _log.warning('Failed to apply pending RAG backup: $e');
+        }
+      }
+
       _log.info('RAG Memory initialized at $stateDir/objectbox_rag');
     } catch (e) {
       _log.severe('Failed to initialize RAG Memory (ObjectBox): $e');

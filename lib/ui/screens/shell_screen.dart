@@ -171,10 +171,9 @@ class _ShellScreenState extends ConsumerState<ShellScreen> {
       errors.add('settings.integrations.google_startup_warning'.tr());
     }
 
-    // 2. API Key Check
-    final provider = config.agent.provider ?? 'openai';
-
-    if (!config.isProviderConfigured(provider)) {
+    // 2. API Key Check (skip local providers, which do not use API keys)
+    if (config.isMissingRequiredApiKey) {
+      final provider = config.agent.provider ?? 'openai';
       errors.add(
         'settings.api_keys.startup_warning'.tr(
           namedArgs: {'provider': provider},

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -14,33 +15,105 @@ class FlutterSecureStorageImpl implements SecureStorage {
   );
 
   static const String _indexKey = '_ghost_secure_keys_index';
+  static Future<void> _indexQueue = Future<void>.value();
+
+  static const List<String> _knownStaticKeys = [
+    'auth_token',
+    'client_token',
+    'agent_config',
+    'user_config',
+    'channels_config',
+    'tools_config',
+    'session_config',
+    'identity_config',
+    'integrations_config',
+    'security_config',
+    'memory_config',
+    'custom_agents_config',
+    'billing_config',
+    'migration_v1_done',
+    'skills_optout_migration_v1_done',
+    'model_capability_overrides',
+    'google_client_id_web',
+    'google_client_id_desktop',
+    'google_client_secret',
+    'google_access_token',
+    'google_api_key',
+    'grok_api_key',
+    'telegram_bot_token',
+    'ms_graph_access_token',
+    'ms_client_id',
+    'payment_card_number',
+    'payment_card_expiry',
+    'payment_card_cvv',
+    'payment_card_holder',
+    'payment_card_transactions',
+    'reown_project_id',
+    'agent_wallet_private_key',
+    'active_chain_id',
+    'show_personal_wallet',
+    'show_agent_wallet',
+    'show_binance',
+    'binance_api_key',
+    'binance_secret_key',
+    'show_binance_demo',
+    'binance_demo_api_key',
+    'binance_demo_secret_key',
+  ];
+
+  static List<String> _allKnownKeys() {
+    final keys = <String>[..._knownStaticKeys];
+    for (final p in AppConstants.aiProviders) {
+      final id = p['id']!;
+      if (AppConstants.isLocalProvider(id)) {
+        keys.add('${id}_base_url');
+      } else {
+        keys.add('${id}_api_key');
+      }
+    }
+    for (final c in AppConstants.chatChannels) {
+      keys.add('${c['id']}_token');
+    }
+    return keys;
+  }
+
+  Future<void> _runSerializedIndex(Future<void> Function() task) {
+    final next = _indexQueue.then((_) => task(), onError: (_) => task());
+    _indexQueue = next.catchError((_) {});
+    return next;
+  }
 
   Future<void> _addToIndex(String key) async {
     if (!kIsWeb && Platform.isLinux) {
       if (key == _indexKey) return;
-      try {
-        final raw = await _storage.read(key: _indexKey);
-        final List<String> keys = raw != null ? List<String>.from(jsonDecode(raw) as List) : [];
-        if (!keys.contains(key)) {
-          keys.add(key);
-          await _storage.write(key: _indexKey, value: jsonEncode(keys));
-        }
-      } catch (_) {}
+      await _runSerializedIndex(() async {
+        try {
+          final raw = await _storage.read(key: _indexKey);
+          final List<String> keys =
+              raw != null ? List<String>.from(jsonDecode(raw) as List) : [];
+          if (!keys.contains(key)) {
+            keys.add(key);
+            await _storage.write(key: _indexKey, value: jsonEncode(keys));
+          }
+        } catch (_) {}
+      });
     }
   }
 
   Future<void> _removeFromIndex(String key) async {
     if (!kIsWeb && Platform.isLinux) {
       if (key == _indexKey) return;
-      try {
-        final raw = await _storage.read(key: _indexKey);
-        if (raw != null) {
-          final List<String> keys = List<String>.from(jsonDecode(raw) as List);
-          if (keys.remove(key)) {
-            await _storage.write(key: _indexKey, value: jsonEncode(keys));
+      await _runSerializedIndex(() async {
+        try {
+          final raw = await _storage.read(key: _indexKey);
+          if (raw != null) {
+            final List<String> keys = List<String>.from(jsonDecode(raw) as List);
+            if (keys.remove(key)) {
+              await _storage.write(key: _indexKey, value: jsonEncode(keys));
+            }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      });
     }
   }
 
@@ -75,60 +148,25 @@ class FlutterSecureStorageImpl implements SecureStorage {
 
     // On Linux, avoid using _storage.readAll() as it is known to freeze/hang indefinitely
     // with certain libsecret setups.
-    
     final activeKeys = <String>{};
-    
-    // 1. Core Base Keys
-    final baseKeys = [
-      'auth_token',
-      'client_token',
-      'agent_config',
-      'user_config',
-      'channels_config',
-      'tools_config',
-      'session_config',
-      'identity_config',
-      'integrations_config',
-      'security_config',
-    ];
-    activeKeys.addAll(baseKeys);
 
-    // 2. Discover from Index
+    // 1. Discover from Index
     try {
       final raw = await _storage.read(key: _indexKey);
       if (raw != null) {
-        activeKeys.addAll(List<String>.from(jsonDecode(raw) as List));
+        for (final k in List<String>.from(jsonDecode(raw) as List)) {
+          if (k != _indexKey && await _storage.containsKey(key: k)) {
+            activeKeys.add(k);
+          }
+        }
       }
     } catch (_) {}
 
-    // 3. Fallback discovery (for keys added before the index feature)
-    final dynamicKeys = [
-      'google_client_id_web',
-      'google_client_id_desktop',
-      'google_client_secret',
-      'google_access_token',
-      'google_api_key',
-      'telegram_bot_token',
-      'ms_graph_access_token',
-      'ms_client_id',
-    ];
-
-    for (final p in AppConstants.aiProviders) {
-      final id = p['id']!;
-      if (AppConstants.isLocalProvider(id)) {
-        dynamicKeys.add('${id}_base_url');
-      } else {
-        dynamicKeys.add('${id}_api_key');
-      }
-    }
-    for (final c in AppConstants.chatChannels) {
-      dynamicKeys.add('${c['id']}_token');
-    }
-
-    for (final key in dynamicKeys) {
-      if (await _storage.containsKey(key: key)) {
+    // 2. Fallback discovery across all known Ghost keys
+    for (final key in _allKnownKeys()) {
+      if (!activeKeys.contains(key) && await _storage.containsKey(key: key)) {
         activeKeys.add(key);
-        await _addToIndex(key); // Auto-migrate to index
+        await _addToIndex(key);
       }
     }
 
@@ -143,13 +181,25 @@ class FlutterSecureStorageImpl implements SecureStorage {
   @override
   Future<void> deleteVault() async {
     try {
-      final keys = await listKeys();
-      for (final key in keys) {
-        // Overwrite before deleting to ensure data is gone even if delete fails
-        await _storage.write(key: key, value: '');
-        await _storage.delete(key: key);
+      final keysToDelete = <String>{};
+      try {
+        keysToDelete.addAll(await listKeys());
+      } catch (_) {}
+      if (!kIsWeb && Platform.isLinux) {
+        keysToDelete.addAll(_allKnownKeys());
       }
-      await _storage.delete(key: _indexKey);
+      for (final key in keysToDelete) {
+        try {
+          // Overwrite before deleting to ensure data is gone even if delete fails
+          await _storage.write(key: key, value: '');
+          await _storage.delete(key: key);
+        } catch (_) {}
+      }
+      try {
+        await _runSerializedIndex(() async {
+          await _storage.delete(key: _indexKey);
+        });
+      } catch (_) {}
     } catch (_) {}
     try {
       if (!kIsWeb && !Platform.isLinux) {

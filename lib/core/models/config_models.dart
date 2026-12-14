@@ -755,6 +755,18 @@ class AppConfig {
     return vaultKeys.contains(keyName);
   }
 
+  /// True when the active agent provider needs an API key at startup and none
+  /// is stored in the vault. Local providers (e.g. `openvino`, `ollama`,
+  /// `llama_cpp`) do not use API keys and fall back to localhost defaults when
+  /// their local server is not currently running.
+  bool get isMissingRequiredApiKey {
+    final provider = agent.provider ?? 'openai';
+    if (AppConstants.isLocalProvider(provider)) {
+      return false;
+    }
+    return !isProviderConfigured(provider);
+  }
+
   List<Map<String, String>> getAvailableProviders(
     List<Map<String, String>> allProviders,
   ) {

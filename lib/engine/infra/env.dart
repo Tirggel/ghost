@@ -52,11 +52,50 @@ class Env {
   /// Gateway auth token override.
   static String? get authToken => getGhost('AUTH_TOKEN');
 
+  static String? _platformDocumentsDirOverride;
+  static String? _platformDownloadsDirOverride;
+
+  /// Allows the Flutter host layer (e.g. `path_provider` on Windows/macOS/iOS)
+  /// to provide the OS-native user Documents directory when no
+  /// `FLUTTERGHOST_WORKSPACE_DIR` override is configured.
+  static void setPlatformDocumentsDir(String? path) {
+    final trimmed = path?.trim();
+    _platformDocumentsDirOverride =
+        (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
+  /// Allows the Flutter host layer (e.g. `path_provider`) to provide the
+  /// OS-native user Downloads directory.
+  static void setPlatformDownloadsDir(String? path) {
+    final trimmed = path?.trim();
+    _platformDownloadsDirOverride =
+        (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
   /// Home directory.
-  static String get homeDir {
-    return Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
+  static String get homeDir => _resolveHomeDir(
+        isWindows: Platform.isWindows,
+        environment: Platform.environment,
+      );
+
+  static String _resolveHomeDir({
+    required bool isWindows,
+    required Map<String, String> environment,
+  }) {
+    if (isWindows) {
+      final userProfile = environment['USERPROFILE']?.trim();
+      if (userProfile != null && userProfile.isNotEmpty) return userProfile;
+      final homeDrive = environment['HOMEDRIVE']?.trim() ?? '';
+      final homePath = environment['HOMEPATH']?.trim() ?? '';
+      if (homeDrive.isNotEmpty || homePath.isNotEmpty) {
+        return '$homeDrive$homePath';
+      }
+    }
+    final home = environment['HOME']?.trim();
+    if (home != null && home.isNotEmpty) return home;
+    final userProfile = environment['USERPROFILE']?.trim();
+    if (userProfile != null && userProfile.isNotEmpty) return userProfile;
+    return '.';
   }
 
   /// Default Ghost state directory.
@@ -64,9 +103,193 @@ class Env {
     return stateDir ?? '$homeDir/.ghost';
   }
 
-  /// Default workspace directory.
+  /// Default user Documents directory for the current OS.
+  static String get defaultDocumentsDir =>
+      _platformDocumentsDirOverride ?? resolveDefaultDocumentsDir();
+
+  /// Default user Downloads directory for the current OS.
+  static String get defaultDownloadsDir =>
+      _platformDownloadsDirOverride ?? resolveDefaultDownloadsDir();
+
+  /// Resolves the user's Documents directory across Windows, Linux, and Apple
+  /// (macOS / iOS) platforms using pure Dart (`dart:io` + `path`).
+  static String resolveDefaultDocumentsDir({
+    bool? isWindows,
+    bool? isMacOS,
+    bool? isIOS,
+    bool? isLinux,
+    Map<String, String>? environment,
+    String? userDirsFileContent,
+    bool Function(String path)? directoryExists,
+  }) =>
+      _resolveUserDirectory(
+        folderName: 'Documents',
+        localizedFallbacks: const ['Dokumente'],
+        xdgVarName: 'XDG_DOCUMENTS_DIR',
+        isWindows: isWindows,
+        isMacOS: isMacOS,
+        isIOS: isIOS,
+        isLinux: isLinux,
+        environment: environment,
+        userDirsFileContent: userDirsFileContent,
+        directoryExists: directoryExists,
+      );
+
+  /// Resolves the user's Downloads directory across Windows, Linux, and Apple
+  /// (macOS / iOS) platforms using pure Dart (`dart:io` + `path`).
+  static String resolveDefaultDownloadsDir({
+    bool? isWindows,
+    bool? isMacOS,
+    bool? isIOS,
+    bool? isLinux,
+    Map<String, String>? environment,
+    String? userDirsFileContent,
+    bool Function(String path)? directoryExists,
+  }) =>
+      _resolveUserDirectory(
+        folderName: 'Downloads',
+        localizedFallbacks: const ['Heruntergeladen'],
+        xdgVarName: 'XDG_DOWNLOAD_DIR',
+        isWindows: isWindows,
+        isMacOS: isMacOS,
+        isIOS: isIOS,
+        isLinux: isLinux,
+        environment: environment,
+        userDirsFileContent: userDirsFileContent,
+        directoryExists: directoryExists,
+      );
+
+  static String _resolveUserDirectory({
+    required String folderName,
+    required List<String> localizedFallbacks,
+    required String xdgVarName,
+    bool? isWindows,
+    bool? isMacOS,
+    bool? isIOS,
+    bool? isLinux,
+    Map<String, String>? environment,
+    String? userDirsFileContent,
+    bool Function(String path)? directoryExists,
+  }) {
+    final win = isWindows ?? Platform.isWindows;
+    final mac = isMacOS ?? Platform.isMacOS;
+    final ios = isIOS ?? Platform.isIOS;
+    final linux = isLinux ?? Platform.isLinux;
+    final env = environment ?? Platform.environment;
+    final existsFn =
+        directoryExists ?? ((path) => Directory(path).existsSync());
+    final ctx = win ? p.windows : p.posix;
+
+    final resolvedHome = _resolveHomeDir(isWindows: win, environment: env);
+
+    if (mac || ios) {
+      return ctx.normalize(ctx.join(resolvedHome, folderName));
+    }
+
+    if (win) {
+      final standardDir = ctx.normalize(ctx.join(resolvedHome, folderName));
+      if (existsFn(standardDir)) {
+        return standardDir;
+      }
+      for (final key in const [
+        'OneDrive',
+        'OneDriveConsumer',
+        'OneDriveCommercial',
+      ]) {
+        final oneDriveRoot = env[key]?.trim();
+        if (oneDriveRoot != null && oneDriveRoot.isNotEmpty) {
+          final oneDriveDir =
+              ctx.normalize(ctx.join(oneDriveRoot, folderName));
+          if (existsFn(oneDriveDir)) {
+            return oneDriveDir;
+          }
+        }
+      }
+      for (final fallback in localizedFallbacks) {
+        final localized = ctx.normalize(ctx.join(resolvedHome, fallback));
+        if (existsFn(localized)) {
+          return localized;
+        }
+      }
+      return standardDir;
+    }
+
+    if (linux) {
+      final canonicalHome = ctx.normalize(resolvedHome);
+
+      String? normalizeLinuxCandidate(String raw) {
+        var cleaned = raw.trim();
+        if (cleaned.isEmpty) return null;
+        if ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+            (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+          if (cleaned.length >= 2) {
+            cleaned = cleaned.substring(1, cleaned.length - 1).trim();
+          }
+        }
+        if (cleaned.isEmpty) return null;
+        cleaned = cleaned
+            .replaceAll(r'${HOME}', resolvedHome)
+            .replaceAll(r'$HOME', resolvedHome);
+        if (!ctx.isAbsolute(cleaned)) return null;
+        final normalized = ctx.normalize(cleaned);
+        // Ignore disabled XDG dirs pointing to $HOME itself or '/'.
+        if (normalized == canonicalHome ||
+            normalized == ctx.rootPrefix(normalized)) {
+          return null;
+        }
+        return normalized;
+      }
+
+      final envXdg = env[xdgVarName];
+      if (envXdg != null) {
+        final candidate = normalizeLinuxCandidate(envXdg);
+        if (candidate != null) return candidate;
+      }
+
+      String? configText = userDirsFileContent;
+      if (configText == null) {
+        final xdgConfigHome = env['XDG_CONFIG_HOME']?.trim();
+        final configBase = (xdgConfigHome != null && xdgConfigHome.isNotEmpty)
+            ? xdgConfigHome
+            : ctx.join(resolvedHome, '.config');
+        final userDirsFile = File(ctx.join(configBase, 'user-dirs.dirs'));
+        if (userDirsFile.existsSync()) {
+          try {
+            configText = userDirsFile.readAsStringSync();
+          } catch (_) {}
+        }
+      }
+      if (configText != null) {
+        final match = RegExp(
+          '^\\s*${RegExp.escape(xdgVarName)}\\s*=\\s*(.+?)\\s*\$',
+          multiLine: true,
+        ).firstMatch(configText);
+        if (match != null) {
+          final candidate = normalizeLinuxCandidate(match.group(1)!);
+          if (candidate != null) return candidate;
+        }
+      }
+
+      final standardDir = ctx.normalize(ctx.join(resolvedHome, folderName));
+      if (existsFn(standardDir)) return standardDir;
+      for (final fallback in localizedFallbacks) {
+        final localized = ctx.normalize(ctx.join(resolvedHome, fallback));
+        if (existsFn(localized)) return localized;
+      }
+      return standardDir;
+    }
+
+    return ctx.normalize(ctx.join(resolvedHome, folderName));
+  }
+
+  /// Default workspace directory (`FLUTTERGHOST_WORKSPACE_DIR` override, or
+  /// the user's Documents folder across Windows, Linux, and Apple platforms).
   static String get defaultWorkspaceDir {
-    return workspaceDir ?? '$defaultStateDir/workspace';
+    final override = workspaceDir?.trim();
+    if (override != null && override.isNotEmpty) {
+      return override;
+    }
+    return defaultDocumentsDir;
   }
 
 

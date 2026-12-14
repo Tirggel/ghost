@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_logger/easy_logger.dart';
@@ -7,6 +8,7 @@ import 'core/theme.dart';
 import 'providers/gateway_provider.dart';
 import 'ui/screens/auth_screen.dart';
 import 'ui/screens/shell_screen.dart';
+import 'ui/widgets/app_styles.dart';
 import 'core/internal_gateway.dart';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -52,11 +54,35 @@ void main() async {
   );
 }
 
-class MainApp extends ConsumerWidget {
+class MainApp extends ConsumerStatefulWidget {
   const MainApp({super.key});
 
+  /// Whether [MainApp] is mounted as the root host widget.
+  /// Standalone widget tests without [MainApp] fall back to showing a dialog.
+  static bool isActive = false;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MainApp> createState() => _MainAppState();
+}
+
+class _MainAppState extends ConsumerState<MainApp> {
+  bool _isAutoConnecting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    MainApp.isActive = true;
+  }
+
+  @override
+  void dispose() {
+    MainApp.isActive = false;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pendingRestart = ref.watch(pendingRestartProvider);
     final authStatus = ref.watch(connectionStatusProvider);
     final savedTokenAsync = ref.watch(authTokenProvider);
     final gatewayUrlAsync = ref.watch(gatewayUrlProvider);
@@ -65,31 +91,38 @@ class MainApp extends ConsumerWidget {
     final isInitializing =
         savedTokenAsync.isLoading || gatewayUrlAsync.isLoading;
 
-    // Auto-connect if we have a token but are disconnected or in error state.
-    if (!isInitializing &&
+    // Auto-connect if we have a token but are disconnected or in error state,
+    // unless a reset/restore restart is already pending or an attempt is active.
+    if (pendingRestart == null &&
+        !_isAutoConnecting &&
+        !isInitializing &&
         savedToken != null &&
         (authStatus.value == ConnectionStatus.disconnected ||
             authStatus.value == ConnectionStatus.error)) {
+      _isAutoConnecting = true;
       Future.microtask(() async {
-        // If it was an error, wait a bit before retrying to avoid spamming
-        if (authStatus.value == ConnectionStatus.error) {
-          await Future<void>.delayed(const Duration(seconds: 2));
-        }
-
-        final client = ref.read(gatewayClientProvider);
         try {
-          await client.connect();
-          final success = await client.login(savedToken);
-          if (!success) {
-            // Auto-login failed (e.g., token was reset) — clear it and trigger re-discovery
-            await ref.read(authTokenProvider.notifier).logout();
-            ref.invalidate(authTokenProvider);
+          // If it was an error, wait a bit before retrying to avoid spamming
+          if (authStatus.value == ConnectionStatus.error) {
+            await Future<void>.delayed(const Duration(seconds: 2));
           }
-        } catch (_) {}
+          if (ref.read(pendingRestartProvider) != null) return;
+
+          final client = ref.read(gatewayClientProvider);
+          await client.connect();
+          if (ref.read(pendingRestartProvider) != null) return;
+          if (client.currentStatus != ConnectionStatus.connected) return;
+          final success = await client.login(savedToken);
+          if (!success && ref.read(pendingRestartProvider) == null) {
+            // Auto-login failed (e.g., token was reset) — clear token and show login screen.
+            await ref.read(authTokenProvider.notifier).logout();
+          }
+        } catch (_) {
+        } finally {
+          _isAutoConnecting = false;
+        }
       });
     }
-
-    // (The restoring state is now handled by modal dialogs that require the user to exit the app.)
 
     return MaterialApp(
       title: AppConstants.appName,
@@ -110,7 +143,9 @@ class MainApp extends ConsumerWidget {
       locale: context.locale,
       builder: (context, child) {
         return Scaffold(
-          body: child!,
+          body: pendingRestart != null
+              ? RestartRequiredScreen(state: pendingRestart)
+              : child!,
           resizeToAvoidBottomInset: false, // Inner screens handle this
         );
       },
@@ -153,6 +188,115 @@ class MainApp extends ConsumerWidget {
         error: e.toString(),
         onAction: () => ref.read(authTokenProvider.notifier).logout(),
         actionLabel: 'auth.back_to_login'.tr(),
+      ),
+    );
+  }
+}
+
+class RestartRequiredScreen extends StatelessWidget {
+  const RestartRequiredScreen({
+    super.key,
+    required this.state,
+    this.onClose,
+  });
+
+  final PendingRestartState state;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final showToken =
+        !InternalGatewayManager().isRunning &&
+        state.token != null &&
+        state.token!.isNotEmpty;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Center(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 460),
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(28),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppConstants.buttonBorderRadius),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    state.isReset
+                        ? Icons.restart_alt_rounded
+                        : Icons.check_circle_outline_rounded,
+                    color: AppColors.primary,
+                    size: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      state.title,
+                      style: const TextStyle(
+                        fontSize: AppConstants.fontSizeHeading,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textMain,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                state.message,
+                style: const TextStyle(
+                  fontSize: AppConstants.fontSizeBody,
+                  color: AppColors.textDim,
+                  height: 1.45,
+                ),
+              ),
+              if (showToken) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'settings.maintenance.restore_token_label'.tr(),
+                  style: const TextStyle(
+                    fontSize: AppConstants.fontSizeSmall,
+                    color: AppColors.textDim,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: SelectableText(
+                    state.token!,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: AppConstants.fontSizeSmall,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+              AppSaveButton(
+                label: state.isReset
+                    ? 'settings.maintenance.restart_button'
+                    : 'settings.maintenance.close_app_button',
+                icon: Icons.power_settings_new_rounded,
+                expand: true,
+                onPressed: onClose ?? () => exit(0),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

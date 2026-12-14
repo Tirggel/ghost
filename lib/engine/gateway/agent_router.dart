@@ -1265,7 +1265,7 @@ class AgentRouter {
       );
     }
     // No explicit workspace on the message/session: default to the active
-    // project workspace (not ~/.ghost/workspace), so local coding tools operate
+    // project workspace (not the default Documents workspace), so local coding tools operate
     // inside the project the user is looking at.
     final activePath = wm.resolveActiveWorkspacePath(cfg);
     _log.info('No workspace override; using active workspace: $activePath');

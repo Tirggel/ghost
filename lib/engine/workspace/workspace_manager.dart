@@ -57,7 +57,7 @@ class WorkspaceManager {
 
   static const Uuid _uuid = Uuid();
 
-  /// Returns the virtual default workspace entry (`~/.ghost/workspace`).
+  /// Returns the virtual default workspace entry (user's Documents folder).
   WorkspaceProject buildDefaultProject() {
     final exists = Directory(defaultWorkspaceDir).existsSync();
     final git = exists

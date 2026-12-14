@@ -826,7 +826,7 @@ class _ActiveWorkspaceBadge extends StatelessWidget {
           ? 'workspaces.general_chat_tooltip'.tr()
           : (active.rootPath.isNotEmpty
               ? active.rootPath
-              : '~/.ghost/workspace'),
+              : '~/Documents'),
       child: PopupMenuButton<String>(
         key: const ValueKey('chat_active_workspace_badge'),
         tooltip: 'workspaces.switch_tooltip'.tr(),

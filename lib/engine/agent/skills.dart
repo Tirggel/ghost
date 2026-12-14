@@ -38,6 +38,7 @@ class SkillManager {
   Stream<String> get onSkillDeleted => _skillDeletedController.stream;
 
   StreamSubscription<FileSystemEvent>? _watchSubscription;
+  Timer? _watchDebounce;
 
   void _emitSkillsChanged() {
     if (!_skillsChangedController.isClosed) {
@@ -57,12 +58,11 @@ class SkillManager {
   void _startWatching() {
     final dir = Directory(skillsDir);
     if (!dir.existsSync()) return;
-    
-    Timer? debounceTimer;
+
     try {
       _watchSubscription = dir.watch(recursive: true).listen((event) {
-        debounceTimer?.cancel();
-        debounceTimer = Timer(const Duration(milliseconds: 500), () {
+        _watchDebounce?.cancel();
+        _watchDebounce = Timer(const Duration(milliseconds: 500), () {
           if (!_skillsChangedController.isClosed) {
             _skillsChangedController.add(null);
           }
@@ -74,7 +74,10 @@ class SkillManager {
   }
 
   void dispose() {
+    _watchDebounce?.cancel();
+    _watchDebounce = null;
     _watchSubscription?.cancel();
+    _watchSubscription = null;
     _skillsChangedController.close();
     _skillInstalledController.close();
     _skillDeletedController.close();

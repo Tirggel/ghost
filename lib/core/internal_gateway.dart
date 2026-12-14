@@ -7,6 +7,7 @@ import '../engine.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'platform_storage.dart';
@@ -156,6 +157,24 @@ class InternalGatewayManager {
         );
       }
 
+      final memoryJson = await storage.get('memory_config');
+      if (memoryJson != null) {
+        config = config.copyWith(
+          memory: MemoryConfig.fromJson(
+            jsonDecode(memoryJson) as Map<String, dynamic>,
+          ),
+        );
+      }
+
+      final sessionJson = await storage.get('session_config');
+      if (sessionJson != null) {
+        config = config.copyWith(
+          session: SessionConfig.fromJson(
+            jsonDecode(sessionJson) as Map<String, dynamic>,
+          ),
+        );
+      }
+
       // 3. Auto-provision token and handle fresh start (Monolith UX)
       if (isFreshStart || config.gateway.auth.tokenHash == null) {
         _log.info(
@@ -163,14 +182,10 @@ class InternalGatewayManager {
         );
 
         if (isFreshStart) {
-          // If the file was deleted, wipe essential config from the vault
-          // to ensure a true "Factory Reset" experience.
-          await storage.remove('agent_config');
-          await storage.remove('user_config');
-          await storage.remove('identity_config');
-          await storage.remove('custom_agents_config');
-          await storage.remove('channels_config');
-          _log.info('Cleared essential vault keys for fresh start.');
+          // If ghost.json was deleted, wipe the vault completely to guarantee
+          // a true clean-slate start with no leftover keys or profiles.
+          await storage.deleteVault();
+          _log.info('Cleared vault for fresh start.');
         }
 
         final tokenData = GatewayAuth.generateAuthToken();
@@ -200,6 +215,18 @@ class InternalGatewayManager {
         if (existingToken != null && existingToken.isNotEmpty) {
           await storage.set('client_token', existingToken);
           _log.info('Synced existing auth_token to client_token after start.');
+        } else if (config.gateway.auth.mode == AuthMode.token) {
+          // e.g. config restored without vault — provision a local token so UI isn't locked out.
+          final tokenData = GatewayAuth.generateAuthToken();
+          config = config.copyWith(
+            gateway: config.gateway.copyWith(
+              auth: config.gateway.auth.copyWith(tokenHash: tokenData.hash),
+            ),
+          );
+          await saveConfig(config, configPath);
+          await storage.set('auth_token', tokenData.raw);
+          await storage.set('client_token', tokenData.raw);
+          _log.info('Provisioned fresh local auth_token for restored config.');
         }
       }
 
@@ -213,7 +240,10 @@ class InternalGatewayManager {
       );
 
       // 4. Initialize Core Components
-      final sessionStore = SessionStore(encryptionKey: sessionKey);
+      final sessionStore = SessionStore(
+        encryptionKey: sessionKey,
+        stateDir: stateDir,
+      );
       final sessionManager = SessionManager(store: sessionStore);
       await sessionManager.loadAll();
 
@@ -244,6 +274,39 @@ class InternalGatewayManager {
       await taskManager.initialize();
 
       // 5. Initialize Agent Manager & Workspace
+      if (!kIsWeb &&
+          (Platform.isWindows ||
+              Platform.isMacOS ||
+              Platform.isIOS ||
+              Platform.isAndroid ||
+              Platform.isLinux)) {
+        try {
+          final downloadsPath = await PlatformStorage.getDownloadsDir();
+          Env.setPlatformDownloadsDir(downloadsPath);
+        } catch (_) {}
+      }
+      if (Env.workspaceDir == null || Env.workspaceDir!.trim().isEmpty) {
+        if (!kIsWeb &&
+            (Platform.isWindows ||
+                Platform.isMacOS ||
+                Platform.isIOS ||
+                Platform.isAndroid)) {
+          try {
+            final docDir = await getApplicationDocumentsDirectory();
+            final docPath = p.canonicalize(docDir.path);
+            final homePath = p.canonicalize(Env.homeDir);
+            if (docPath.isNotEmpty &&
+                docPath != homePath &&
+                docPath != p.rootPrefix(docPath)) {
+              Env.setPlatformDocumentsDir(docPath);
+            }
+          } catch (e) {
+            _log.fine(
+              'Could not resolve OS documents directory via path_provider: $e',
+            );
+          }
+        }
+      }
       final workspaceManager = WorkspaceManager(stateDir: stateDir);
       config = workspaceManager.migrateLegacyWorkspaceIfNeeded(config);
       final resolvedWorkspaceDir =
@@ -422,6 +485,10 @@ class InternalGatewayManager {
         agentManager: _agentManager!,
         channelManager: channelManager,
         automationManager: _automationManager,
+        onBeforeSystemWipe: () async {
+          _emailPoller?.stop();
+          await _emailManager?.close();
+        },
       ).register();
 
       WorkspaceRouter(

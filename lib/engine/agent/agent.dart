@@ -159,7 +159,7 @@ class Agent {
     void Function(String activity)? onActivityUpdate,
   }) async {
     // Always work with an absolute, symlink-resolved project root so file tools
-    // never silently fall back to the default ~/.ghost/workspace.
+    // never silently fall back to the default Documents workspace.
     final effectiveWorkspaceDir = _absoluteWorkspacePath(
       (workspaceDirOverride != null && workspaceDirOverride.trim().isNotEmpty)
           ? workspaceDirOverride.trim()
@@ -3098,7 +3098,7 @@ class Agent {
             '$codingWorkspaceDir\n'
             'This is the active project. Pass paths RELATIVE to this root '
             '(e.g. "lib/main.dart") to read_file, list_dir, edit_file and '
-            'apply_patch. Never use ~/.ghost/workspace or paths outside '
+            'apply_patch. Never use the default workspace directory or paths outside '
             'this project.\n';
 
     return '$baseSystemPrompt'

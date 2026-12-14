@@ -28,7 +28,7 @@ class CodingWorkspaceEditPolicy {
 
   /// True when [toolName] with [arguments] edits a file inside [workspaceDir],
   /// the coding route is active and the workspace is a real project (not the
-  /// global `~/.ghost/workspace` default).
+  /// global Documents default workspace).
   static bool isExempt({
     required String toolName,
     required Map<String, dynamic> arguments,

@@ -97,10 +97,16 @@ class HiveSecureStorage implements SecureStorage {
 
   @override
   Future<void> deleteVault() async {
-    await _ensureOpen();
-    await _box.clear();
-    await _box.close();
-    await Hive.deleteBoxFromDisk(_boxName);
+    try {
+      await _ensureOpen();
+      await _box.clear();
+      await _box.close();
+    } catch (e) {
+      _log.warning('Could not cleanly clear vault box before deletion: $e');
+    }
+    try {
+      await Hive.deleteBoxFromDisk(_boxName);
+    } catch (_) {}
     _initialized = false;
     _log.info('Vault deleted from disk');
   }

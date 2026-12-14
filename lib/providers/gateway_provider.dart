@@ -627,7 +627,9 @@ class ConfigNotifier extends Notifier<AppConfig> {
       if (msg['method'] == 'skills.changed' ||
           msg['method'] == 'design.changed' ||
           msg['method'] == 'config.changed') {
-        refresh();
+        if (ref.read(pendingRestartProvider) == null) {
+          refresh();
+        }
       }
     });
     ref.onDispose(() => sub.cancel());
@@ -2126,3 +2128,35 @@ class SessionSearchNotifier extends Notifier<Set<String>> {
     return localMatches;
   }
 }
+
+class PendingRestartState {
+  const PendingRestartState({
+    required this.title,
+    required this.message,
+    this.token,
+    this.isReset = false,
+  });
+
+  final String title;
+  final String message;
+  final String? token;
+  final bool isReset;
+}
+
+class PendingRestartNotifier extends Notifier<PendingRestartState?> {
+  @override
+  PendingRestartState? build() => null;
+
+  void requireRestart(PendingRestartState restartState) {
+    state = restartState;
+  }
+
+  void clear() {
+    state = null;
+  }
+}
+
+final pendingRestartProvider =
+    NotifierProvider<PendingRestartNotifier, PendingRestartState?>(
+      PendingRestartNotifier.new,
+    );

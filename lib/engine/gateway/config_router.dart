@@ -12,11 +12,13 @@ import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart';
 import '../config/io.dart';
 import '../config/secure_storage.dart';
+import '../gateway/auth.dart';
 import '../gateway/server.dart';
 import '../gateway/protocol.dart';
 import '../infra/errors.dart';
 import '../agent/manager.dart';
 import '../agent/ontology/ontology_store_service.dart';
+import '../agent/rag_memory.dart';
 import '../agent/providers/factory.dart';
 import '../agent/providers/local_provider_detection.dart';
 import '../agent/providers/model_capability_resolver.dart';
@@ -24,6 +26,7 @@ import '../agent/providers/model_catalog_filter.dart';
 import '../automations/automation_manager.dart';
 import '../config/config.dart';
 import '../channels/manager.dart';
+import '../sessions/store.dart';
 import '../channels/telegram.dart';
 import '../tools/google_workspace.dart';
 import '../tools/microsoft_graph.dart';
@@ -40,6 +43,7 @@ class ConfigRouter {
     required this.agentManager,
     required this.channelManager,
     this.automationManager,
+    this.onBeforeSystemWipe,
   });
 
   final GatewayServer gateway;
@@ -48,6 +52,8 @@ class ConfigRouter {
   final AgentManager agentManager;
   final ChannelManager channelManager;
   final AutomationManager? automationManager;
+  final Future<void> Function()? onBeforeSystemWipe;
+  bool _isMaintenanceInProgress = false;
 
   static const String backupManifestFileName = 'backup_manifest.json';
   static const List<String> allBackupSections = [
@@ -77,6 +83,9 @@ class ConfigRouter {
   void register() {
     // 1. Get current config info
     gateway.rpcRegistry.register('config.get', (params, context) async {
+      if (_isMaintenanceInProgress) {
+        throw ProtocolError('System maintenance in progress');
+      }
       // Optimize: Only run migrations if not already marked as done in vault
       final migrationDone = await storage.get('migration_v1_done') == 'true';
       if (!migrationDone) {
@@ -1448,47 +1457,52 @@ class ConfigRouter {
         );
       }
       _log.info('Factory reset requested via RPC');
-
-      // 1. Properly shutdown all managers and releases file handles
+      _isMaintenanceInProgress = true;
       try {
-        await automationManager?.shutdown();
-        await agentManager.ontologyStoreService.clear(reseedDefaults: false);
-        await channelManager.shutdown();
-        await agentManager.shutdown(); // Closes memory engines & ObjectBox stores
-        await agentManager.sessionManager.shutdown(); // Closes session store
-      } catch (e) {
-        _log.warning('Error during managers shutdown: $e');
-      }
-
-      // 2. Final vault/storage cleanup
-      try {
-        await storage
-            .deleteVault(); // Specifically closes and deletes the vault box
-        // Do not call storage.close() because we might need it, or it breaks things
-      } catch (e) {
-        _log.warning('Could not cleanup storage/vault: $e');
-      }
-
-      // 3. Final safety measure: close ALL other open Hive boxes
-      try {
-        await Hive.close();
-      } catch (e) {
-        _log.warning('Error closing remaining Hive boxes: $e');
-      }
-
-      // 4. Delete ~/.ghost directory contents
-      final ghostDir = Directory(p.dirname(configPath));
-      if (await ghostDir.exists()) {
+        // 1. Properly shutdown all managers and release file handles
         try {
-          // Delete everything inside recursive except the directory itself to avoid issues
-          final entities = ghostDir.listSync();
-          for (final entity in entities) {
-            await entity.delete(recursive: true);
-          }
-          _log.info('Deleted all data in ${ghostDir.path}');
+          await onBeforeSystemWipe?.call();
+          await automationManager?.shutdown();
+          await agentManager.ontologyStoreService.clear(reseedDefaults: false);
+          await channelManager.shutdown();
+          await agentManager.shutdown(); // Closes memory engines & ObjectBox stores
+          await agentManager.sessionManager.shutdown(); // Closes session store
         } catch (e) {
-          _log.severe('Failed to delete ghost directory: $e');
+          _log.warning('Error during managers shutdown: $e');
         }
+
+        // 2. Final vault/storage cleanup
+        try {
+          await storage
+              .deleteVault(); // Specifically closes and deletes the vault
+          LocalProviderCache.clear();
+        } catch (e) {
+          _log.warning('Could not cleanup storage/vault: $e');
+        }
+
+        // 3. Final safety measure: close ALL other open Hive boxes
+        try {
+          await Hive.close();
+        } catch (e) {
+          _log.warning('Error closing remaining Hive boxes: $e');
+        }
+
+        // 4. Delete ~/.ghost directory contents
+        final ghostDir = Directory(p.dirname(configPath));
+        if (await ghostDir.exists()) {
+          try {
+            // Delete everything inside recursive except the directory itself to avoid issues
+            final entities = ghostDir.listSync();
+            for (final entity in entities) {
+              await entity.delete(recursive: true);
+            }
+            _log.info('Deleted all data in ${ghostDir.path}');
+          } catch (e) {
+            _log.severe('Failed to delete ghost directory: $e');
+          }
+        }
+      } finally {
+        _isMaintenanceInProgress = false;
       }
 
       // Schedule the restart for later so we can return the RPC response first
@@ -1520,18 +1534,33 @@ class ConfigRouter {
         throw ProtocolError('Config directory not found');
       }
 
-      // Parse optional sections list; if absent, back up everything
-      final sectionsList = (params?['sections'] as List<dynamic>?)
-          ?.map((e) => e.toString().trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
-      final sectionsSet = sectionsList != null
-          ? Set<String>.from(sectionsList)
-          : <String>{};
-      final backupAll = sectionsSet.isEmpty;
+      // Parse optional sections list; if omitted (`null`), back up everything.
+      // An explicit empty list (`[]`) is rejected so unselected backups never leak everything.
+      final rawSections = params?['sections'];
+      List<String>? sectionsList;
+      if (rawSections != null) {
+        if (rawSections is! List) {
+          throw ProtocolError('Ungültiger Parameter "sections"');
+        }
+        sectionsList = rawSections
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (sectionsList.isEmpty) {
+          throw ProtocolError(
+            'Mindestens ein Backup-Bereich muss ausgewählt werden.',
+          );
+        }
+      }
+      final sectionsSet =
+          sectionsList != null ? Set<String>.from(sectionsList) : <String>{};
+      final backupAll = sectionsList == null;
       final effectiveSections = backupAll
           ? List<String>.from(allBackupSections)
           : allBackupSections.where(sectionsSet.contains).toList();
+      if (effectiveSections.isEmpty) {
+        throw ProtocolError('Keine gültigen Backup-Bereiche ausgewählt.');
+      }
 
       _log.info('Backup sections: ${backupAll ? "all" : effectiveSections}');
 
@@ -1539,35 +1568,25 @@ class ConfigRouter {
         final encoder = ZipFileEncoder();
         final tempZipPath = p.join(
           Directory.systemTemp.path,
-          'ghost-backup-${DateTime.now().millisecondsSinceEpoch}.zip',
+          'ghost-backup-${DateTime.now().microsecondsSinceEpoch}.zip',
         );
         encoder.create(tempZipPath);
 
         // Helper: should a section be included?
         bool include(String name) => backupAll || sectionsSet.contains(name);
 
-        // 1. Config files (ghost.json + hive boxes)
+        // 1. Config files (ghost.json + config-specific hive boxes/dbs)
         if (include('config')) {
           for (final entity in ghostDir.listSync()) {
             final name = p.basename(entity.path);
-            // Skip specialized directories (handled in their own sections), vault.json, and temp files
-            if (name == 'sessions' ||
-                name == 'vault.json' ||
-                name == OntologyStoreService.backupFileName ||
-                name == backupManifestFileName ||
-                name == 'skills' ||
-                name == 'design-systems' ||
-                name == 'automations' ||
-                name == 'memory' ||
-                name == 'rag' ||
-                name == 'objectbox_rag' ||
-                name == 'objectbox_ontology') {
+            if (_nonConfigRootNames.contains(name) ||
+                _shouldSkipArchiveFile(name)) {
               continue;
             }
             if (entity is File) {
               await encoder.addFile(entity, name);
             } else if (entity is Directory) {
-              await encoder.addDirectory(entity, includeDirName: true);
+              await _addDirectoryFiltered(encoder, entity, name);
             }
           }
         }
@@ -1576,7 +1595,40 @@ class ConfigRouter {
         if (include('sessions')) {
           final sessionsDir = Directory(p.join(ghostDir.path, 'sessions'));
           if (await sessionsDir.exists()) {
-            await encoder.addDirectory(sessionsDir, includeDirName: true);
+            await _addDirectoryFiltered(encoder, sessionsDir, 'sessions');
+          }
+
+          if (agentManager.sessionManager.store.isInitialized) {
+            final tempSessionsFile = File(
+              p.join(
+                Directory.systemTemp.path,
+                '${SessionStore.backupFileName}.${DateTime.now().microsecondsSinceEpoch}',
+              ),
+            );
+            try {
+              await agentManager.sessionManager.store.exportJsonlToFile(
+                tempSessionsFile.path,
+              );
+              await encoder.addFile(
+                tempSessionsFile,
+                SessionStore.backupFileName,
+              );
+            } finally {
+              if (await tempSessionsFile.exists()) {
+                await tempSessionsFile.delete();
+              }
+            }
+          } else {
+            for (final fileName in const [
+              'data-tressor.hive',
+              'data-tressor.hivec',
+              SessionStore.backupFileName,
+            ]) {
+              final f = File(p.join(ghostDir.path, fileName));
+              if (await f.exists()) {
+                await encoder.addFile(f, fileName);
+              }
+            }
           }
         }
 
@@ -1584,7 +1636,7 @@ class ConfigRouter {
         if (include('skills')) {
           final skillsDir = Directory(p.join(ghostDir.path, 'skills'));
           if (await skillsDir.exists()) {
-            await encoder.addDirectory(skillsDir, includeDirName: true);
+            await _addDirectoryFiltered(encoder, skillsDir, 'skills');
           }
         }
 
@@ -1592,7 +1644,7 @@ class ConfigRouter {
         if (include('design')) {
           final dsDir = Directory(p.join(ghostDir.path, 'design-systems'));
           if (await dsDir.exists()) {
-            await encoder.addDirectory(dsDir, includeDirName: true);
+            await _addDirectoryFiltered(encoder, dsDir, 'design-systems');
           }
         }
 
@@ -1600,16 +1652,55 @@ class ConfigRouter {
         if (include('automations')) {
           final automationsDir = Directory(p.join(ghostDir.path, 'automations'));
           if (await automationsDir.exists()) {
-            await encoder.addDirectory(automationsDir, includeDirName: true);
+            await _addDirectoryFiltered(encoder, automationsDir, 'automations');
           }
         }
 
         // 4. Memory (standard + RAG vector database, decoupled from ontology)
         if (include('memory')) {
-          for (final dirName in ['memory', 'rag', 'objectbox_rag']) {
+          for (final dirName in const ['memory', 'rag']) {
             final dir = Directory(p.join(ghostDir.path, dirName));
             if (await dir.exists()) {
-              await encoder.addDirectory(dir, includeDirName: true);
+              await _addDirectoryFiltered(encoder, dir, dirName);
+            }
+          }
+          for (final fileName in const [
+            'memory_chunks.hive',
+            'memory_chunks.hivec',
+            'memory.db',
+          ]) {
+            final file = File(p.join(ghostDir.path, fileName));
+            if (await file.exists()) {
+              await encoder.addFile(file, fileName);
+            }
+          }
+
+          if (include('ontology')) {
+            // Both memory and ontology are selected — include shared ObjectBox directory.
+            final obxRagDir = Directory(p.join(ghostDir.path, 'objectbox_rag'));
+            if (await obxRagDir.exists()) {
+              await _addDirectoryFiltered(encoder, obxRagDir, 'objectbox_rag');
+            }
+          } else {
+            // Memory selected WITHOUT ontology: export portable RAG JSON only
+            // so no ontology records inside objectbox_rag/data.mdb enter the ZIP.
+            final ragJson = await agentManager.ragMemoryEngine.backup();
+            final ragBackupFile = File(
+              p.join(
+                Directory.systemTemp.path,
+                '${RAGMemoryEngine.backupFileName}.${DateTime.now().microsecondsSinceEpoch}',
+              ),
+            );
+            try {
+              await ragBackupFile.writeAsString(ragJson);
+              await encoder.addFile(
+                ragBackupFile,
+                RAGMemoryEngine.backupFileName,
+              );
+            } finally {
+              if (await ragBackupFile.exists()) {
+                await ragBackupFile.delete();
+              }
             }
           }
         }
@@ -1620,9 +1711,10 @@ class ConfigRouter {
           final standaloneOntologyDir =
               Directory(p.join(ghostDir.path, 'objectbox_ontology'));
           if (await standaloneOntologyDir.exists()) {
-            await encoder.addDirectory(
+            await _addDirectoryFiltered(
+              encoder,
               standaloneOntologyDir,
-              includeDirName: true,
+              'objectbox_ontology',
             );
           }
 
@@ -1635,12 +1727,17 @@ class ConfigRouter {
                 '${OntologyStoreService.backupFileName}.${DateTime.now().microsecondsSinceEpoch}',
               ),
             );
-            await ontologyBackupFile.writeAsString(ontologyJson);
-            await encoder.addFile(
-              ontologyBackupFile,
-              OntologyStoreService.backupFileName,
-            );
-            await ontologyBackupFile.delete();
+            try {
+              await ontologyBackupFile.writeAsString(ontologyJson);
+              await encoder.addFile(
+                ontologyBackupFile,
+                OntologyStoreService.backupFileName,
+              );
+            } finally {
+              if (await ontologyBackupFile.exists()) {
+                await ontologyBackupFile.delete();
+              }
+            }
             ontologyIncluded = true;
             _log.info('Ontology knowledge graph exported to backup zip');
           } catch (e) {
@@ -1655,15 +1752,23 @@ class ConfigRouter {
             final vaultData = <String, String>{};
             for (final k in keys) {
               final v = await storage.get(k);
-              if (v != null) vaultData[k] = v;
+              if (v != null && v.isNotEmpty) vaultData[k] = v;
             }
             if (vaultData.isNotEmpty) {
               final vaultJsonFile = File(
-                p.join(Directory.systemTemp.path, 'vault.json'),
+                p.join(
+                  Directory.systemTemp.path,
+                  'vault.json.${DateTime.now().microsecondsSinceEpoch}',
+                ),
               );
-              await vaultJsonFile.writeAsString(jsonEncode(vaultData));
-              await encoder.addFile(vaultJsonFile, 'vault.json');
-              await vaultJsonFile.delete();
+              try {
+                await vaultJsonFile.writeAsString(jsonEncode(vaultData));
+                await encoder.addFile(vaultJsonFile, 'vault.json');
+              } finally {
+                if (await vaultJsonFile.exists()) {
+                  await vaultJsonFile.delete();
+                }
+              }
               _log.info('Vault secrets exported to backup zip');
             }
           } catch (e) {
@@ -1678,23 +1783,30 @@ class ConfigRouter {
             '$backupManifestFileName.${DateTime.now().microsecondsSinceEpoch}',
           ),
         );
-        await manifestFile.writeAsString(
-          jsonEncode({
-            'version': 1,
-            'createdAt': DateTime.now().toIso8601String(),
-            'sections': effectiveSections,
-            'ontologyIncluded': ontologyIncluded,
-          }),
-        );
-        await encoder.addFile(manifestFile, backupManifestFileName);
-        await manifestFile.delete();
+        try {
+          await manifestFile.writeAsString(
+            jsonEncode({
+              'version': 1,
+              'createdAt': DateTime.now().toIso8601String(),
+              'sections': effectiveSections,
+              'ontologyIncluded': ontologyIncluded,
+            }),
+          );
+          await encoder.addFile(manifestFile, backupManifestFileName);
+        } finally {
+          if (await manifestFile.exists()) {
+            await manifestFile.delete();
+          }
+        }
 
         await encoder.close();
 
         // Return the temp file path — the client reads it directly from disk.
         // This avoids sending hundreds of MB of base64 over WebSocket.
+        final now = DateTime.now();
+        String two(int n) => n.toString().padLeft(2, '0');
         final filename =
-            'ghost-backup-${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}.zip';
+            'ghost-backup-${now.year}-${two(now.month)}-${two(now.day)}_${two(now.hour)}-${two(now.minute)}-${two(now.second)}.zip';
         return {
           'status': 'ok',
           'path': tempZipPath,
@@ -1856,8 +1968,22 @@ class ConfigRouter {
         }
       }
 
+      _isMaintenanceInProgress = true;
       try {
         final ghostDir = Directory(p.dirname(configPath));
+        final canonicalGhostDir = p.canonicalize(ghostDir.path);
+
+        var archiveHasRagBackupJson = false;
+        var archiveHasObjectBoxRag = false;
+        for (final file in archive) {
+          if (!file.isFile) continue;
+          final rel = _normalizeArchiveEntry(file.name, commonPrefix);
+          if (rel == RAGMemoryEngine.backupFileName) {
+            archiveHasRagBackupJson = true;
+          } else if (rel == 'objectbox_rag' || rel.startsWith('objectbox_rag/')) {
+            archiveHasObjectBoxRag = true;
+          }
+        }
 
         // If doing a partial restore that replaces memory (objectbox_rag) without ontology,
         // preserve the current live ontology snapshot before closing ObjectBox.
@@ -1865,6 +1991,7 @@ class ConfigRouter {
         if (!isFullSystemRestore &&
             effectiveSections.contains('memory') &&
             !effectiveSections.contains('ontology') &&
+            archiveHasObjectBoxRag &&
             agentManager.ontologyStoreService.isInitialized) {
           try {
             preservedLiveOntologyJson =
@@ -1874,18 +2001,26 @@ class ConfigRouter {
           }
         }
 
-        // 1. Prepare managers and release file handles
+        // 1. Prepare ALL managers and release ALL file/Hive handles before wiping
+        await onBeforeSystemWipe?.call();
         await automationManager?.shutdown();
         await agentManager.ontologyStoreService.close();
         await agentManager.ragMemoryEngine.close();
+        await channelManager.shutdown();
         await agentManager.shutdown();
+        await agentManager.sessionManager.shutdown();
+        await Hive.close();
+
+        // Always wipe the vault beforehand on full/config or vault restores so
+        // no residual secrets, tokens, or chat/config entries remain.
         if (isFullSystemRestore || effectiveSections.contains('vault')) {
           try {
             await storage.deleteVault();
           } catch (_) {}
+          LocalProviderCache.clear();
         }
 
-        // 2. Wipe full ghostDir (Case A) OR selectively wipe only target section dirs (Case B2)
+        // 2. Wipe full ghostDir (Case A) OR selectively wipe only target section files/dirs (Case B2)
         if (isFullSystemRestore) {
           if (await ghostDir.exists()) {
             for (final entity in ghostDir.listSync()) {
@@ -1898,34 +2033,49 @@ class ConfigRouter {
           if (!await ghostDir.exists()) {
             await ghostDir.create(recursive: true);
           }
-          await _deleteSectionDirectories(ghostDir, effectiveSections);
+          await _deleteSectionDirectories(
+            ghostDir,
+            effectiveSections,
+            deleteObjectBoxRag: archiveHasObjectBoxRag || !archiveHasRagBackupJson,
+          );
         }
 
         // 3. Extract entries matching effectiveSections
         final filterBySection = inspection.hasManifest || requestedSections != null;
         for (final file in archive) {
           final rel = _normalizeArchiveEntry(file.name, commonPrefix);
-          if (rel.isEmpty || rel == backupManifestFileName) continue;
+          if (rel.isEmpty ||
+              rel == backupManifestFileName ||
+              _shouldSkipArchiveFile(p.posix.basename(rel))) {
+            continue;
+          }
 
           if (filterBySection &&
               !effectiveSections.contains(_sectionForArchivePath(rel))) {
             continue;
           }
 
+          final targetPath = p.normalize(p.join(canonicalGhostDir, rel));
+          if (targetPath != canonicalGhostDir &&
+              !p.isWithin(canonicalGhostDir, targetPath)) {
+            _log.warning('Skipping unsafe archive path: $rel');
+            continue;
+          }
+
           if (file.isFile) {
             final data = file.content as List<int>;
-            final outFile = File(p.join(ghostDir.path, rel));
+            final outFile = File(targetPath);
             await outFile.parent.create(recursive: true);
             await outFile.writeAsBytes(data);
           } else {
-            await Directory(p.join(ghostDir.path, rel))
-                .create(recursive: true);
+            await Directory(targetPath).create(recursive: true);
           }
         }
 
         // 4. Shared-ObjectBox Isolation when memory is restored without ontology
         if (effectiveSections.contains('memory') &&
-            !effectiveSections.contains('ontology')) {
+            !effectiveSections.contains('ontology') &&
+            archiveHasObjectBoxRag) {
           final pendingOntologyBackup =
               File(p.join(ghostDir.path, OntologyStoreService.backupFileName));
           if (preservedLiveOntologyJson != null) {
@@ -1956,7 +2106,10 @@ class ConfigRouter {
               final raw = await vaultJsonFile.readAsString();
               final data = jsonDecode(raw) as Map<String, dynamic>;
               for (final entry in data.entries) {
-                await storage.set(entry.key, entry.value.toString());
+                final val = entry.value.toString();
+                if (val.isNotEmpty) {
+                  await storage.set(entry.key, val);
+                }
               }
               await vaultJsonFile.delete();
               _log.info('Vault secrets restored from backup zip');
@@ -1964,11 +2117,53 @@ class ConfigRouter {
           } catch (e) {
             _log.warning('Could not restore vault from backup: $e');
           }
+          // Remove any legacy Hive vault artifacts so MigrationService cannot re-import stale keys
+          for (final legacyVaultName in const ['vault.hive', 'vault.hivec', 'vault.lock']) {
+            final f = File(p.join(ghostDir.path, legacyVaultName));
+            if (await f.exists()) {
+              await f.delete();
+            }
+          }
         }
 
-        // 6. Re-initialize storage with restored keys
+        // 6. Ensure auth_token and ghost.json tokenHash stay consistent and local UI never gets locked out
+        var restoredConfig = await loadConfig(configPath);
+        if (isFullSystemRestore) {
+          if (restoredConfig.gateway.auth.mode == AuthMode.token) {
+            if (restoredToken == null || restoredToken.isEmpty) {
+              final tokenData = GatewayAuth.generateAuthToken();
+              restoredConfig = restoredConfig.copyWith(
+                gateway: restoredConfig.gateway.copyWith(
+                  auth: restoredConfig.gateway.auth.copyWith(
+                    tokenHash: tokenData.hash,
+                  ),
+                ),
+              );
+              await saveConfig(restoredConfig, configPath);
+              await storage.set('auth_token', tokenData.raw);
+              await storage.set('client_token', tokenData.raw);
+              restoredToken = tokenData.raw;
+            } else {
+              await storage.set('client_token', restoredToken);
+            }
+          }
+        } else if (effectiveSections.contains('vault') &&
+            restoredToken != null &&
+            restoredToken.isNotEmpty &&
+            restoredConfig.gateway.auth.mode == AuthMode.token) {
+          restoredConfig = restoredConfig.copyWith(
+            gateway: restoredConfig.gateway.copyWith(
+              auth: restoredConfig.gateway.auth.copyWith(
+                tokenHash: GatewayAuth.hashToken(restoredToken.toLowerCase()),
+              ),
+            ),
+          );
+          await saveConfig(restoredConfig, configPath);
+          await storage.set('client_token', restoredToken);
+        }
+
+        // 7. Re-initialize storage with restored keys
         try {
-          final restoredConfig = await loadConfig(configPath);
           final tokenHash = restoredConfig.gateway.auth.tokenHash;
           final passwordHash = restoredConfig.gateway.auth.passwordHash;
           final seedString =
@@ -1995,6 +2190,8 @@ class ConfigRouter {
       } catch (e) {
         _log.severe('Restore failed: $e');
         throw ProtocolError('Wiederherstellung fehlgeschlagen: $e');
+      } finally {
+        _isMaintenanceInProgress = false;
       }
 
       return {
@@ -2072,9 +2269,62 @@ class ConfigRouter {
     );
   }
 
+  static const Set<String> _nonConfigRootNames = {
+    'sessions',
+    'data-tressor.hive',
+    'data-tressor.hivec',
+    'data-tressor.lock',
+    SessionStore.backupFileName,
+    'vault.json',
+    'vault.hive',
+    'vault.hivec',
+    'vault.lock',
+    'client_token',
+    OntologyStoreService.backupFileName,
+    'objectbox_ontology',
+    backupManifestFileName,
+    'skills',
+    'design-systems',
+    'automations',
+    'memory',
+    'rag',
+    'objectbox_rag',
+    'memory_chunks.hive',
+    'memory_chunks.hivec',
+    'memory_chunks.lock',
+    'memory.db',
+    RAGMemoryEngine.backupFileName,
+  };
+
+  static bool _shouldSkipArchiveFile(String basename) {
+    if (basename.isEmpty) return true;
+    if (basename == 'lock.mdb') return true;
+    if (basename.endsWith('.lock')) return true;
+    if (basename.endsWith('.tmp')) return true;
+    if (basename.startsWith('ghost-backup-') && basename.endsWith('.zip')) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _addDirectoryFiltered(
+    ZipFileEncoder encoder,
+    Directory dir,
+    String archiveRoot,
+  ) async {
+    for (final entity in dir.listSync(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final base = p.basename(entity.path);
+      if (_shouldSkipArchiveFile(base)) continue;
+      final relParts = p.split(p.relative(entity.path, from: dir.path));
+      final archivePath = p.posix.joinAll([archiveRoot, ...relParts]);
+      await encoder.addFile(entity, archivePath);
+    }
+  }
+
   static String _normalizeArchiveEntry(String rawName, String commonPrefix) {
     var filename = p.posix.normalize(rawName.replaceAll('\\', '/'));
-    if (filename.contains('..')) return '';
+    if (filename.contains('..') || p.posix.isAbsolute(filename)) return '';
     if (commonPrefix.isNotEmpty && filename.startsWith(commonPrefix)) {
       filename = filename.substring(commonPrefix.length);
     }
@@ -2087,8 +2337,16 @@ class ConfigRouter {
     final top = normalized.split('/').first;
     switch (top) {
       case 'vault.json':
+      case 'vault.hive':
+      case 'vault.hivec':
+      case 'vault.lock':
+      case 'client_token':
         return 'vault';
       case 'sessions':
+      case 'data-tressor.hive':
+      case 'data-tressor.hivec':
+      case 'data-tressor.lock':
+      case SessionStore.backupFileName:
         return 'sessions';
       case 'skills':
         return 'skills';
@@ -2099,6 +2357,11 @@ class ConfigRouter {
       case 'memory':
       case 'rag':
       case 'objectbox_rag':
+      case 'memory_chunks.hive':
+      case 'memory_chunks.hivec':
+      case 'memory_chunks.lock':
+      case 'memory.db':
+      case RAGMemoryEngine.backupFileName:
         return 'memory';
       case 'objectbox_ontology':
       case OntologyStoreService.backupFileName:
@@ -2110,8 +2373,9 @@ class ConfigRouter {
 
   Future<void> _deleteSectionDirectories(
     Directory ghostDir,
-    Set<String> sections,
-  ) async {
+    Set<String> sections, {
+    bool deleteObjectBoxRag = true,
+  }) async {
     Future<void> deleteIfExists(String relative) async {
       final dir = Directory(p.join(ghostDir.path, relative));
       if (await dir.exists()) {
@@ -2123,14 +2387,34 @@ class ConfigRouter {
       }
     }
 
-    if (sections.contains('sessions')) await deleteIfExists('sessions');
+    if (sections.contains('vault')) {
+      await deleteIfExists('vault.json');
+      await deleteIfExists('vault.hive');
+      await deleteIfExists('vault.hivec');
+      await deleteIfExists('vault.lock');
+      await deleteIfExists('client_token');
+    }
+    if (sections.contains('sessions')) {
+      await deleteIfExists('sessions');
+      await deleteIfExists('data-tressor.hive');
+      await deleteIfExists('data-tressor.hivec');
+      await deleteIfExists('data-tressor.lock');
+      await deleteIfExists(SessionStore.backupFileName);
+    }
     if (sections.contains('skills')) await deleteIfExists('skills');
     if (sections.contains('design')) await deleteIfExists('design-systems');
     if (sections.contains('automations')) await deleteIfExists('automations');
     if (sections.contains('memory')) {
       await deleteIfExists('memory');
       await deleteIfExists('rag');
-      await deleteIfExists('objectbox_rag');
+      await deleteIfExists('memory_chunks.hive');
+      await deleteIfExists('memory_chunks.hivec');
+      await deleteIfExists('memory_chunks.lock');
+      await deleteIfExists('memory.db');
+      await deleteIfExists(RAGMemoryEngine.backupFileName);
+      if (deleteObjectBoxRag) {
+        await deleteIfExists('objectbox_rag');
+      }
     }
     if (sections.contains('ontology')) {
       await deleteIfExists('objectbox_ontology');

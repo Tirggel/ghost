@@ -576,7 +576,7 @@ class _WorkspaceProjectTileState extends State<_WorkspaceProjectTile> {
   bool _newChatHovered = false;
 
   String _formatCompactPath(String rawPath) {
-    if (rawPath.trim().isEmpty) return '~/.ghost/workspace';
+    if (rawPath.trim().isEmpty) return '~/Documents';
     final normalized = rawPath.replaceAll('\\', '/');
     final homeMatch =
         RegExp(r'^(/home/[^/]+|/Users/[^/]+|[A-Za-z]:/Users/[^/]+)')

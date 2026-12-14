@@ -2,10 +2,12 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:hive_ce/hive.dart';
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
 
 import '../agent/skill_hitl_approval.dart';
 import '../models/message.dart';
@@ -20,17 +22,21 @@ final _log = Logger('Ghost.SessionStore');
 /// existing messages (including Base64 attachments) on every message append.
 /// Legacy single-array transcripts (`<sessionId>`) remain transparently readable.
 class SessionStore {
-  SessionStore({required this.encryptionKey});
+  SessionStore({required this.encryptionKey, this.stateDir});
 
   /// The 32-byte encryption key for the Hive box.
   final Uint8List encryptionKey;
+  final String? stateDir;
 
   static const _boxName = 'data-tressor';
+  static const String backupFileName = 'sessions_backup.jsonl';
   static const _metaPrefix = '__meta__:';
   static const _msgPrefix = '__msg__:';
 
   bool _initialized = false;
   late LazyBox<String> _box;
+
+  bool get isInitialized => _initialized;
 
   final Set<String> _knownSessionIds = {};
   final Set<String> _hasLegacyKey = {};
@@ -45,8 +51,71 @@ class SessionStore {
       _boxName,
       encryptionCipher: HiveAesCipher(encryptionKey),
     );
+    await _importPendingBackupIfPresent();
     _rebuildKeyIndex();
     _initialized = true;
+  }
+
+  Future<void> _importPendingBackupIfPresent() async {
+    final dir = stateDir;
+    if (dir == null || dir.isEmpty) return;
+    final pendingFile = File(p.join(dir, backupFileName));
+    if (!await pendingFile.exists()) return;
+
+    try {
+      await _box.clear();
+      final batch = <String, String>{};
+      var importedCount = 0;
+      final lines = pendingFile
+          .openRead()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+      await for (final line in lines) {
+        if (line.trim().isEmpty) continue;
+        final decoded = jsonDecode(line);
+        if (decoded is! Map) continue;
+        final key = decoded['k']?.toString();
+        final value = decoded['v']?.toString();
+        if (key == null || key.isEmpty || value == null) continue;
+        batch[key] = value;
+        importedCount++;
+        if (batch.length >= 100) {
+          await _box.putAll(batch);
+          batch.clear();
+        }
+      }
+      if (batch.isNotEmpty) {
+        await _box.putAll(batch);
+      }
+      await _box.flush();
+      await pendingFile.delete();
+      _log.info('Applied pending session backup ($importedCount entries)');
+    } catch (e) {
+      _log.warning('Failed to apply pending session backup: $e');
+    }
+  }
+
+  /// Exports all encrypted session entries as portable JSONL to [filePath].
+  /// Returns the number of exported entries.
+  Future<int> exportJsonlToFile(String filePath) async {
+    await _ensureOpen();
+    final outFile = File(filePath);
+    await outFile.parent.create(recursive: true);
+    final sink = outFile.openWrite(encoding: utf8);
+    var count = 0;
+    try {
+      for (final rawKey in _box.keys) {
+        final key = rawKey.toString();
+        final value = await _box.get(rawKey);
+        if (value == null) continue;
+        sink.writeln(jsonEncode({'k': key, 'v': value}));
+        count++;
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    return count;
   }
 
   void _rebuildKeyIndex() {

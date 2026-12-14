@@ -52,7 +52,7 @@ class _CreateProjectDialogState extends ConsumerState<CreateProjectDialog> {
       return p.dirname(active.rootPath);
     }
     if (wsState.defaultWorkspacePath.trim().isNotEmpty) {
-      return p.dirname(wsState.defaultWorkspacePath);
+      return wsState.defaultWorkspacePath.trim();
     }
     return '';
   }

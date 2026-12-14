@@ -1,10 +1,15 @@
 
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import '../../../../core/constants.dart';
+import '../../../../core/internal_gateway.dart';
+import '../../../../core/platform_storage.dart';
+import '../../../../main.dart' show MainApp;
 import '../../../../providers/gateway_provider.dart';
 import '../../../widgets/app_dialogs.dart';
 import '../../../widgets/app_snackbar.dart';
@@ -18,6 +23,7 @@ class MaintenanceTab extends ConsumerStatefulWidget {
     this.topPadding,
     this.onSaveBackupFile,
     this.onPickRestoreFile,
+    this.resolveDownloadsDir,
   });
 
   final VoidCallback? onBack;
@@ -26,6 +32,7 @@ class MaintenanceTab extends ConsumerStatefulWidget {
   final Future<String?> Function(String filename, List<int> bytes)?
       onSaveBackupFile;
   final Future<String?> Function()? onPickRestoreFile;
+  final Future<String> Function()? resolveDownloadsDir;
 
   @override
   ConsumerState<MaintenanceTab> createState() => _MaintenanceTabState();
@@ -151,38 +158,53 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
       await _runAction('reset', () async {
         final gateway = ref.read(gatewayClientProvider);
         await gateway.call('config.factoryReset', {'confirm': 'CONFIRM_RESET'});
-        
+
+        final restartState = PendingRestartState(
+          title: 'settings.maintenance.reset_success_title'.tr(),
+          message: 'settings.maintenance.reset_success_content'.tr(),
+          isReset: true,
+        );
+        ref.read(pendingRestartProvider.notifier).requireRestart(restartState);
+
         // Also clear local state to allow fresh discovery on restart
         await ref.read(authTokenProvider.notifier).logout();
-        
-        if (mounted) {
-          // Show persistent dialog instead of snackbar
-          await showDialog<void>(
+
+        if (!MainApp.isActive && mounted) {
+          await AppAlertDialog.showRestartRequired(
             context: context,
-            barrierDismissible: false,
-            builder: (ctx) => AppAlertDialog(
-              title: Text('settings.maintenance.reset_success_title'.tr()),
-              content: Text('settings.maintenance.reset_success_content'.tr()),
-              actions: [
-                TextButton(
-                  onPressed: () => exit(0),
-                  child: Text(
-                    'settings.maintenance.restart_button'.tr(),
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary),
-                  ),
-                ),
-              ],
-            ),
+            title: restartState.title,
+            message: restartState.message,
+            buttonLabel: 'settings.maintenance.restart_button'.tr(),
           );
         }
       });
     }
   }
 
+  Future<String> _saveBytesToDownloads(String filename, List<int> bytes) async {
+    final downloadsDir = await (widget.resolveDownloadsDir?.call() ??
+        PlatformStorage.getDownloadsDir());
+    await Directory(downloadsDir).create(recursive: true);
+
+    var targetPath = p.join(downloadsDir, filename);
+    if (await File(targetPath).exists()) {
+      final ext = p.extension(filename);
+      final stem = p.basenameWithoutExtension(filename);
+      var counter = 1;
+      do {
+        targetPath = p.join(downloadsDir, '$stem-$counter$ext');
+        counter++;
+      } while (await File(targetPath).exists());
+    }
+
+    await File(targetPath).writeAsBytes(bytes, flush: true);
+    return targetPath;
+  }
+
   Future<void> _onBackup() async {
     // Show section selection dialog
     final sections = await _showBackupSectionDialog();
-    if (sections == null) return; // User cancelled
+    if (sections == null || sections.isEmpty) return; // User cancelled
 
     await _runAction('backup', () async {
       final gateway = ref.read(gatewayClientProvider);
@@ -195,22 +217,36 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
       final filename = response['filename'] as String? ?? 'ghost-backup.zip';
 
       if (tempPath != null) {
-        final bytes = await File(tempPath).readAsBytes();
-        await File(tempPath).delete(); // Clean up temp file
+        final tempFile = File(tempPath);
+        try {
+          final bytes = await tempFile.readAsBytes();
+          String? savedPath;
+          if (widget.onSaveBackupFile != null) {
+            savedPath = await widget.onSaveBackupFile!(filename, bytes);
+          } else if (kIsWeb) {
+            savedPath = await FilePicker.saveFile(
+              dialogTitle: 'settings.maintenance.backup_button'.tr(),
+              fileName: filename,
+              bytes: bytes,
+            );
+          } else {
+            savedPath = await _saveBytesToDownloads(filename, bytes);
+          }
 
-        final result = widget.onSaveBackupFile != null
-            ? await widget.onSaveBackupFile!(filename, bytes)
-            : await FilePicker.saveFile(
-                dialogTitle: 'settings.maintenance.backup_button'.tr(),
-                fileName: filename,
-                bytes: bytes,
-              );
-
-        if (result != null && mounted) {
-          AppSnackBar.showSuccess(
-            context,
-            'settings.maintenance.backup_success'.tr(),
-          );
+          if (savedPath != null && mounted) {
+            AppSnackBar.showSuccess(
+              context,
+              kIsWeb
+                  ? 'settings.maintenance.backup_success'.tr()
+                  : 'settings.maintenance.backup_success_path'.tr(
+                      namedArgs: {'path': savedPath},
+                    ),
+            );
+          }
+        } finally {
+          if (await tempFile.exists()) {
+            await tempFile.delete();
+          }
         }
       }
     });
@@ -219,7 +255,7 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
   /// Shows a dialog to let the user pick which sections to include in the backup.
   /// Returns the selected sections set, or null if cancelled.
   Future<Set<String>?> _showBackupSectionDialog() async {
-    final selected = <String>{
+    const initial = <String>{
       'config',
       'vault',
       'sessions',
@@ -230,13 +266,10 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
       'ontology',
     };
 
-    final confirmed = await showDialog<bool>(
+    return showDialog<Set<String>>(
       context: context,
-      builder: (ctx) => _BackupSectionDialog(initialSelected: selected),
+      builder: (ctx) => const _BackupSectionDialog(initialSelected: initial),
     );
-
-    if (confirmed != true) return null;
-    return selected;
   }
 
   Future<void> _onRestore() async {
@@ -244,9 +277,14 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
     if (widget.onPickRestoreFile != null) {
       filePath = await widget.onPickRestoreFile!();
     } else {
+      final initialDir = kIsWeb
+          ? null
+          : await (widget.resolveDownloadsDir?.call() ??
+              PlatformStorage.getDownloadsDir());
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['zip'],
+        initialDirectory: initialDir,
       );
       if (result != null && result.files.single.path != null) {
         filePath = result.files.single.path!;
@@ -286,13 +324,10 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
 
     await _runAction('restore', () async {
       final gateway = ref.read(gatewayClientProvider);
-      final needsTokenClear = selectedSections.contains('config') ||
-          selectedSections.contains('vault');
-
-      // Clear stale token only when config or vault is replaced (gateway restarts)
-      if (needsTokenClear) {
-        await ref.read(authTokenProvider.notifier).clearLocalToken();
-      }
+      final pendingRestartNotifier = ref.read(pendingRestartProvider.notifier);
+      final configNotifier = ref.read(configProvider.notifier);
+      final restartTitle = 'settings.maintenance.restore_restart_title'.tr();
+      final restartMessage = 'settings.maintenance.restore_restart_content'.tr();
 
       final response = await gateway.call('config.restore', {
         'path': filePath,
@@ -304,10 +339,8 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
           (resMap['status'] == 'restoring');
       final restoredToken = resMap['token'] as String?;
 
-      if (!mounted) return;
-
       if (!restartRequired) {
-        await ref.read(configProvider.notifier).refresh();
+        await configNotifier.refresh();
         if (!mounted) return;
         final sectionLabels = selectedSections
             .map((key) => _BackupSectionMeta.labelFor(key).tr())
@@ -321,47 +354,22 @@ class _MaintenanceTabState extends ConsumerState<MaintenanceTab> with SettingsSa
         return;
       }
 
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AppAlertDialog(
-          title: const Text('System wiederhergestellt'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Das System wurde erfolgreich wiederhergestellt. Bitte starte die App neu.',
-              ),
-              if (restoredToken != null) ...[
-                const SizedBox(height: 16),
-                const Text('Dein neuer Token lautet:'),
-                const SizedBox(height: 8),
-                SelectableText(
-                  restoredToken,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => exit(0),
-              child: const Text(
-                'App schließen',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
-                ),
-              ),
-            ),
-          ],
-        ),
+      final restartState = PendingRestartState(
+        title: restartTitle,
+        message: restartMessage,
+        token: restoredToken,
       );
+      pendingRestartNotifier.requireRestart(restartState);
+
+      if (!MainApp.isActive && mounted) {
+        await AppAlertDialog.showRestartRequired(
+          context: context,
+          title: restartState.title,
+          message: restartState.message,
+          token: restoredToken,
+          showToken: !InternalGatewayManager().isRunning,
+        );
+      }
     });
   }
 
@@ -479,9 +487,6 @@ class _BackupSectionDialogState extends State<_BackupSectionDialog> {
                           _selected.remove(key);
                         }
                       });
-                      widget.initialSelected
-                        ..clear()
-                        ..addAll(_selected);
                     },
                   );
                 }),
@@ -492,11 +497,13 @@ class _BackupSectionDialogState extends State<_BackupSectionDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
+          onPressed: () => Navigator.of(context).pop(null),
           child: Text('common.cancel'.tr()),
         ),
         TextButton(
-          onPressed: _selected.isEmpty ? null : () => Navigator.of(context).pop(true),
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(Set<String>.from(_selected)),
           child: Text(
             'settings.maintenance.backup_button'.tr(),
             style: TextStyle(

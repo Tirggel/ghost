@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../../core/constants.dart';
@@ -140,6 +141,70 @@ class AppAlertDialog extends StatelessWidget {
               style: const TextStyle(
                 color: AppColors.primary,
                 fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Standard non-dismissible dialog informing the user a restart is required.
+  static Future<void> showRestartRequired({
+    required BuildContext context,
+    required String title,
+    required String message,
+    String? token,
+    bool showToken = false,
+    String? buttonLabel,
+    VoidCallback? onConfirm,
+  }) {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AppAlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              message,
+              style: const TextStyle(
+                height: 1.45,
+                fontSize: AppConstants.fontSizeBody,
+                color: AppColors.textDim,
+              ),
+            ),
+            if (showToken && token != null && token.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                'settings.maintenance.restore_token_label'.tr(),
+                style: const TextStyle(
+                  fontSize: AppConstants.fontSizeSmall,
+                  color: AppColors.textDim,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                token,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: onConfirm ?? () => exit(0),
+            child: Text(
+              buttonLabel ?? 'settings.maintenance.close_app_button'.tr(),
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: AppColors.primary,
               ),
             ),
           ),
