@@ -6,18 +6,21 @@ Ghost supports high-performance, local Speech-to-Text (STT) and Text-to-Speech (
 
 ## ⚙️ Prerequisites
 
-Before using Python-based voice scripts on messaging channels, ensure the following are installed on your host system:
+Running Ghost's platform installer (`install.bat` / `install.ps1` on Windows, `install.sh` on Linux/macOS) automatically installs **FFmpeg**, creates `scripts/.venv` (Python 3.10–3.13), and installs `faster-whisper` and `piper-tts`. Channel STT/TTS automatically uses `scripts/.venv` via `Env.resolvePythonExecutable()`.
+
+For manual setup, ensure the following are installed on your host system:
 
 ### 1. System Dependencies
-- **Python 3.10+**
+- **Python 3.10–3.13**
 - **FFmpeg**: Required for `.wav` → `.ogg` (Opus) conversion (`ffmpeg -version`).
-- **Piper TTS**: Required for local neural speech synthesis.
+- **Piper TTS**: Required for local neural speech synthesis (installed into `scripts/.venv` via `piper-tts`).
 
 ### 2. Python Packages
-Install the required libraries from `docs/installation/requirements.txt`:
+Install the required libraries into `scripts/.venv` from `docs/installation/requirements.txt`:
 
 ```bash
-pip install -r docs/installation/requirements.txt
+python3.11 -m venv scripts/.venv
+scripts/.venv/bin/python -m pip install -r docs/installation/requirements.txt
 ```
 *Includes `faster-whisper` for gateway STT and `piper-tts` for TTS.*
 

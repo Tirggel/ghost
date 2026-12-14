@@ -1,39 +1,73 @@
 # Ghost Installation Guide (English)
 
-This guide provides detailed instructions on how to set up, build, and configure Ghost from source.
+This guide covers both **one-step setup for prebuilt GitHub Releases** and **building Ghost from source** on Windows, Linux, and macOS.
 
 ---
 
-## 🚀 Quick Start
+## ⚡ Quick Install (Prebuilt GitHub Releases)
 
-### 1. Clone & Install Dependencies
-Clone the repository and install Flutter/Dart dependencies:
+Download the latest archive for your OS from **[GitHub Releases](https://github.com/Tirggel/ghost/releases)** (`ghost-windows-x64.zip`, `ghost-linux-x64.tar.gz`, or `ghost-macos-universal.zip`), extract it, and run the bundled installer inside the extracted folder:
+
+- **Windows:**
+  Double-click `install.bat`, or run in PowerShell:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Start
+  ```
+- **Linux:**
+  ```bash
+  chmod +x install.sh
+  ./install.sh --start
+  ```
+- **macOS:**
+  ```bash
+  chmod +x install.sh
+  ./install.sh --start
+  ```
+
+### What the installer sets up automatically
+1. **OS Runtime Dependencies & DLLs:**
+   - **Windows:** Checks and installs **Microsoft Visual C++ 2015–2022 Redistributable (x64)** (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` — required by Flutter, ObjectBox, Sherpa-ONNX, and ONNX Runtime) and **FFmpeg**.
+   - **Linux:** Installs required GTK3, `libsecret`, `jsoncpp`, ALSA, `zenity`, `ffmpeg`, `curl`, and Python `venv` packages via `apt`, `dnf`, `pacman`, or `zypper`.
+   - **macOS:** Clears Gatekeeper quarantine (`com.apple.quarantine`) on `Ghost.app` / `ghost_acp` and installs `ffmpeg` + Python 3.11 via Homebrew (or `uv` if Homebrew is absent).
+2. **ObjectBox Native Library (`6.0.0-rc`):** Verifies or downloads `objectbox.dll` / `libobjectbox.so` / `libobjectbox.dylib` into the expected runtime location.
+3. **Python 3.10–3.13 Environment (`scripts/.venv`):** Locates or installs a compatible Python (`3.10–3.13`, since `onnxruntime` does not provide wheels for `3.14+`), creates `scripts/.venv`, and installs all dependencies from `scripts/requirements.txt` (`onnxruntime`, `transformers`, `numpy`, `faster-whisper`, `piper-tts`, `pathvalidate`, `gdown`).
+4. **System-1 & Voice Models (`scripts/models/`):** Downloads `ghost_system1_int8.onnx` (and companion models) from [Google Drive](https://drive.google.com/drive/folders/1DcD1mZ6AsOcS8GClzL-eivzxu09XyECi?usp=sharing) into `scripts/models/` and pre-caches the ModernBERT tokenizer. (Set `GHOST_SYSTEM1_MODEL_URL` to override with a direct URL, or pass `--skip-system1` / `-SkipSystem1` to skip.)
+
+Once finished, start `ghost.exe` (Windows), `./ghost` (Linux), or `Ghost.app` (macOS). On first launch, the interactive **Setup Wizard** guides you through configuration (or restores an existing backup ZIP).
+
+---
+
+## 🛠️ Developer Setup (Build from Source)
+
+### 1. Clone & Run the Automated Installer
+Clone the repository and run the same platform installer from the repo root—it detects `pubspec.yaml` and automatically installs build toolchains (on Linux), ObjectBox (`6.0.0-rc`), `scripts/.venv`, and the System-1 model:
 ```bash
 git clone https://github.com/Tirggel/ghost.git
 cd ghost
 flutter pub get
 ```
+- **Linux:** `bash docs/installation/scripts/install.sh` (or `install_linux.sh`)
+- **macOS:** `bash docs/installation/scripts/install.sh` (or `install_mac.sh`)
+- **Windows:** `powershell -ExecutionPolicy Bypass -File docs\installation\scripts\install.ps1`
 
-### 2. Prerequisites
+### 2. Manual Prerequisites (Reference)
 - **Dart SDK `^3.14.0` & Flutter SDK `3.50.1`** ([Flutter Install](https://docs.flutter.dev/get-started/install)). Flutter 3.50.1 bundles Dart 3.14.0; older Flutter releases are rejected by `pubspec.yaml`.
 - **Python 3.10–3.13** (Required for System-1 Decision Middleware and channel STT/TTS scripts; no `onnxruntime` wheels exist for Python 3.14+):
   ```bash
-  pip install -r docs/installation/requirements.txt
+  python3.11 -m venv scripts/.venv
+  scripts/.venv/bin/python -m pip install -r docs/installation/requirements.txt
   ```
-- **ObjectBox Native Library (`6.0.0-rc`)**: Required for RAG Memory and the Native Ontology Knowledge Graph. It must match the Dart packages `objectbox` / `objectbox_flutter_libs` 6.0.0-rc.1.
-  - **Linux:** `bash docs/installation/scripts/install_linux.sh`
-  - **macOS:** `bash docs/installation/scripts/install_mac.sh`
-  - **Windows:** `powershell -ExecutionPolicy Bypass -File docs/installation/scripts/install.ps1`
+- **ObjectBox Native Library (`6.0.0-rc`)**: Required for RAG Memory and the Native Ontology Knowledge Graph. Must match the Dart packages `objectbox` / `objectbox_flutter_libs` 6.0.0-rc.1.
 - **Desktop build toolchains** (only needed when building from source):
   - **Linux:** Clang, CMake, Ninja, `pkg-config`, `libgtk-3-dev`, `liblzma-dev`, `libstdc++-12-dev`, `libsecret-1-dev`, `libjsoncpp-dev`, `libasound2-dev`
   - **macOS:** Xcode with the macOS 11.0+ SDK
-  - **Windows:** Visual Studio 2022 with the Desktop development with C++ workload
+  - **Windows:** Visual Studio 2022 with the Desktop development with C++ workload (and Visual C++ 2015–2022 Redistributable x64 on target machines)
 
 > [!IMPORTANT]
 > Upgrading from `v0.4.0` moves Ghost from ObjectBox 5.x to 6.0.0-rc. Create a **system backup** under **Settings → Reset → Backup** before upgrading. The ObjectBox data model itself (`modelVersion` 5) is unchanged.
 
 ### 3. Run Ghost
-The easiest way to run Ghost is to start the integrated application. The **Integrated Engine** (gateway, agent loop, ObjectBox stores, Kanban orchestrator, and Automations scheduler) starts automatically within the app:
+The easiest way to run Ghost from source is to start the integrated application. The **Integrated Engine** (gateway, agent loop, ObjectBox stores, Kanban orchestrator, and Automations scheduler) starts automatically within the app:
 ```bash
 flutter run
 ```
@@ -71,16 +105,16 @@ Open **Settings → Toolbox → Coding & MCP** to verify endpoints, edit models/
 
 ---
 
-## 🛡️ System-1 Decision Middleware Setup (Optional)
+## 🛡️ System-1 Decision Middleware Setup (Automatic via Installer)
 
-Ghost includes a local non-autoregressive decision middleware powered by ModernBERT INT8 ONNX. Use **Python 3.10–3.13** (no `onnxruntime` wheels for 3.14+):
+Ghost includes a local non-autoregressive decision middleware powered by ModernBERT INT8 ONNX. Running the platform installer (`install.bat` / `install.ps1` on Windows or `install.sh` on Linux/macOS) sets everything up automatically. For manual setup (requiring **Python 3.10–3.13**, as no `onnxruntime` wheels exist for 3.14+):
 1. **Python Dependencies**:
    ```bash
    python3.11 -m venv scripts/.venv        # or: uv venv --python 3.11 scripts/.venv
    scripts/.venv/bin/python -m pip install -r docs/installation/requirements.txt
    ```
-   `System1Service.resolvePythonExecutable()` prefers `scripts/.venv/bin/python`, so a virtualenv is all it takes to enable System-1.
-2. **Model File**: Ensure `ghost_system1_int8.onnx` is placed at `scripts/models/ghost_system1_int8.onnx`.
+   `Env.resolvePythonExecutable()` (used by `System1Service` and channel STT/TTS) automatically prefers `scripts/.venv`, so a virtualenv is all it takes to enable System-1 and voice scripts.
+2. **Model File**: Ensure `ghost_system1_int8.onnx` is placed at `scripts/models/ghost_system1_int8.onnx` (downloaded automatically by the installer from [Google Drive](https://drive.google.com/drive/folders/1DcD1mZ6AsOcS8GClzL-eivzxu09XyECi?usp=sharing)).
 3. **Activation**: Open **Settings → Security** and toggle **System-1 Decision Middleware**.
 
 ---
@@ -117,7 +151,7 @@ To compile a standalone release bundle for your current OS (including bundled na
 
 ### Multi-Platform CI/CD via GitHub Actions
 Because Flutter Desktop requires native platform toolchains (MSVC on Windows, Xcode on macOS, Clang/GTK3 on Linux), Ghost includes an automated workflow in [`.github/workflows/build-releases.yml`](../../.github/workflows/build-releases.yml):
-- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.6.0 && git push origin v0.6.0`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
+- **Automatic Release on Tag**: Pushing a version tag (`git tag v0.6.1 && git push origin v0.6.1`) compiles **Linux (`x64`)**, **Windows (`x64`)**, and **macOS (`Universal`)** in parallel and publishes `ghost-linux-x64.tar.gz`, `ghost-windows-x64.zip`, and `ghost-macos-universal.zip` to **GitHub Releases**.
 - **Manual Trigger**: Run the workflow anytime under the **Actions** tab on GitHub via **Run workflow**.
 
 ---

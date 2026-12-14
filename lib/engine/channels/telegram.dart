@@ -213,7 +213,7 @@ class TelegramChannel extends Channel {
       }
 
       final result = await Process.run(
-        Platform.isWindows ? 'python' : 'python3',
+        Env.resolvePythonExecutable(),
         [sttScript, tempFile.path],
       );
 

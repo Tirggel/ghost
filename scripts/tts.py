@@ -37,9 +37,14 @@ def main():
     # `echo "text" | piper --model en_US-lessac-low --output_file output.wav`
     
     try:
-        # Assuming piper is installed and in path
+        # Prefer piper binary inside the active virtualenv next to sys.executable
         temp_wav = args.output_file + ".wav"
-        piper_cmd = ["piper", "--model", args.model, "--output_file", temp_wav]
+        venv_piper = os.path.join(
+            os.path.dirname(sys.executable),
+            "piper.exe" if os.name == "nt" else "piper",
+        )
+        piper_bin = venv_piper if os.path.exists(venv_piper) else "piper"
+        piper_cmd = [piper_bin, "--model", args.model, "--output_file", temp_wav]
         
         process = subprocess.Popen(piper_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         stdout, stderr = process.communicate(input=args.text)

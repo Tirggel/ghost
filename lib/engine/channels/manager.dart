@@ -531,7 +531,7 @@ class ChannelManager {
               tempDir.path, 'tg_voice_response_${const Uuid().v4()}.ogg');
 
           final result = await Process.run(
-            Platform.isWindows ? 'python' : 'python3',
+            Env.resolvePythonExecutable(),
             [ttsScript, lastMsg.content, audioFile],
           );
 

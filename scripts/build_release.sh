@@ -26,7 +26,10 @@ if [[ "$OS_NAME" == "Linux" ]]; then
     cp -r build/cli/linux_x64/bundle/lib/* ghost-releases/linux/lib/ 2>/dev/null || true
   fi
   chmod +x ghost-releases/linux/ghost_acp
-  cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/linux/scripts/
+  cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py scripts/requirements-system1.txt ghost-releases/linux/scripts/
+  cp docs/installation/requirements.txt ghost-releases/linux/scripts/requirements.txt
+  cp docs/installation/scripts/install.sh ghost-releases/linux/install.sh
+  chmod +x ghost-releases/linux/install.sh
   if [ -d scripts/models ]; then
     mkdir -p ghost-releases/linux/scripts/models
     cp -r scripts/models/* ghost-releases/linux/scripts/models/ 2>/dev/null || true
@@ -46,9 +49,13 @@ elif [[ "$OS_NAME" == "Darwin" ]]; then
     cp -r build/cli/macos/bundle/lib/* ghost-releases/mac/lib/ 2>/dev/null || true
   fi
   chmod +x ghost-releases/mac/ghost_acp
-  cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/mac/scripts/
+  cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py scripts/requirements-system1.txt ghost-releases/mac/scripts/
+  cp docs/installation/requirements.txt ghost-releases/mac/scripts/requirements.txt
+  cp docs/installation/scripts/install.sh ghost-releases/mac/install.sh
+  chmod +x ghost-releases/mac/install.sh
   mkdir -p ghost-releases/mac/Ghost.app/Contents/Resources/scripts
-  cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/mac/Ghost.app/Contents/Resources/scripts/
+  cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py scripts/requirements-system1.txt ghost-releases/mac/Ghost.app/Contents/Resources/scripts/
+  cp docs/installation/requirements.txt ghost-releases/mac/Ghost.app/Contents/Resources/scripts/requirements.txt
   if [ -d scripts/models ]; then
     mkdir -p ghost-releases/mac/scripts/models
     cp -r scripts/models/* ghost-releases/mac/scripts/models/ 2>/dev/null || true

@@ -8,7 +8,7 @@ class AppConstants {
       GlobalKey<ScaffoldMessengerState>();
 
   static const String appName = 'Ghost';
-  static const String appVersion = 'v0.6.0-beta';
+  static const String appVersion = 'v0.6.1-beta';
   static const String logoGhost = 'assets/icons/logo/ghost.png';
 
   // UI Constants

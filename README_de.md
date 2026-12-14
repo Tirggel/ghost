@@ -12,7 +12,7 @@
 > *   **Konten & Daten**: Nutzen Sie Ghost ausschließlich mit **Test-Accounts** für verbundene Dienste (APIs, Google Workspace, etc.). Verwenden Sie niemals Ihre echten Primär- oder Produktions-Accounts.
 > *   **Haftungsausschluss**: Die Nutzung erfolgt auf eigene Gefahr in einer **sicheren, isolierten Umgebung**. Es wird keine Haftung für Schäden, Datenverlust oder unerwartete Aktionen der KI übernommen.
 
-**Version 0.6.0 (Beta)** &nbsp; &bull; &nbsp; <a href="https://aquawitchcode.dev/">Entwickler-Website</a> &nbsp; &bull; &nbsp; <a href="README.md">English</a>
+**Version 0.6.1 (Beta)** &nbsp; &bull; &nbsp; <a href="https://aquawitchcode.dev/">Entwickler-Website</a> &nbsp; &bull; &nbsp; <a href="README.md">English</a>
 
 **Ghost** ist ein schlanker, selbst-gehosteter persönlicher KI-Assistent, der mit den von Google entwickelten Technologien [Dart](https://github.com/dart-lang) und [Flutter](https://github.com/flutter) realisiert wurde.
 
@@ -35,11 +35,17 @@ Ghost bietet eine moderne, integrierte Architektur:
 
 ## 🚀 Installation & Setup
 
-> 💡 **Tipp**: Wenn du Ghost einfach nur nutzen möchtest, kannst du die fertig zusammengestellten Desktop-Programme für **Linux**, **Windows** und **macOS** direkt unter **[GitHub Releases](https://github.com/Tirggel/ghost/releases)** (oder lokal unter **[ghost-releases](./ghost-releases)**) herunterladen 😊
->
-> *Die folgende Installationsanleitung richtet sich an **Entwickler**, die Ghost selbst bauen oder modifizieren möchten.*
+> 💡 **Tipp**: Wenn du Ghost einfach nur nutzen möchtest, lade dir das fertige Desktop-Release für **Linux**, **Windows** oder **macOS** direkt unter **[GitHub Releases](https://github.com/Tirggel/ghost/releases)** (oder lokal unter **[ghost-releases](./ghost-releases)**) herunter, entpacke das Archiv, führe das enthaltene **Install-Skript** aus und starte Ghost 😊
 
-Um mit Ghost zu starten, folge bitte unserer detaillierten Installationsanleitung:
+### ⚡ Ein-Klick-Setup (Fertiges Release)
+
+Jedes Release-Archiv enthält ein passendes Install-Skript für dein System. Es richtet automatisch alle benötigten System-Runtimes (inkl. **Microsoft Visual C++ Redistributable x64 DLLs** unter Windows, GTK3/ALSA/libsecret unter Linux sowie Gatekeeper-Freigabe unter macOS), **ObjectBox (`6.0.0-rc`)**, **FFmpeg**, **Python 3.10–3.13** (`scripts/.venv` samt Requirements) ein und lädt das **System-1-ONNX-Modell** automatisch in `scripts/models/` herunter:
+
+- **Windows:** Doppelklick auf `install.bat` (oder `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Start`), danach `ghost.exe` starten.
+- **Linux:** `chmod +x install.sh && ./install.sh --start` ausführen (oder danach `./ghost` starten).
+- **macOS:** `chmod +x install.sh && ./install.sh --start` ausführen (oder danach `Ghost.app` öffnen).
+
+Für Builds aus dem Quellcode oder manuelle Konfigurationen folge unserer ausführlichen Installationsanleitung:
 
 👉 **[Installation & Setup Guide (English)](docs/installation/INSTALLATION_EN.md)**
 👉 **[Installs- & Setup-Anleitung (Deutsch)](docs/installation/INSTALLATION_DE.md)**

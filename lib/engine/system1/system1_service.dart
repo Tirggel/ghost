@@ -79,28 +79,9 @@ class System1Service {
 
   /// Resolves the most appropriate python binary, prioritizing local venv.
   String resolvePythonExecutable() {
-    final scriptsDir = Env.scriptsDir;
-    
-    // 1. Check venv inside scripts directory
-    final venvBin = Platform.isWindows
-        ? p.join(scriptsDir, '.venv', 'Scripts', 'python.exe')
-        : p.join(scriptsDir, '.venv', 'bin', 'python');
-    if (File(venvBin).existsSync()) {
-      _log.fine('Found virtualenv python at: $venvBin');
-      return venvBin;
-    }
-
-    // 2. Check root workspace venv if running in development
-    final rootVenv = Platform.isWindows
-        ? p.join(Directory.current.path, '.venv', 'Scripts', 'python.exe')
-        : p.join(Directory.current.path, '.venv', 'bin', 'python');
-    if (File(rootVenv).existsSync()) {
-      _log.fine('Found root virtualenv python at: $rootVenv');
-      return rootVenv;
-    }
-
-    // 3. Fallback to system python
-    return Platform.isWindows ? 'python' : 'python3';
+    final exe = Env.resolvePythonExecutable();
+    _log.fine('Resolved Python executable: $exe');
+    return exe;
   }
 
   /// Check whether the daemon process is alive and running.

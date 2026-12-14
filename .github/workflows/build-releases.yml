@@ -69,7 +69,10 @@ jobs:
           if [ -f /usr/lib/libobjectbox.so ]; then
             cp /usr/lib/libobjectbox.so ghost-releases/linux/lib/
           fi
-          cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/linux/scripts/
+          cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py scripts/requirements-system1.txt ghost-releases/linux/scripts/
+          cp docs/installation/requirements.txt ghost-releases/linux/scripts/requirements.txt
+          cp docs/installation/scripts/install.sh ghost-releases/linux/install.sh
+          chmod +x ghost-releases/linux/install.sh
           tar -czvf ghost-linux-x64.tar.gz -C ghost-releases/linux .
 
       - name: Upload Linux Artifact
@@ -125,7 +128,9 @@ jobs:
           if (Test-Path "download/objectbox/lib/objectbox.dll") {
             Copy-Item -Path "download/objectbox/lib/objectbox.dll" -Destination "ghost-releases/windows/" -Force
           }
-          Copy-Item -Path "scripts/stt.py", "scripts/tts.py", "scripts/system1_daemon.py" -Destination "ghost-releases/windows/scripts/" -Force
+          Copy-Item -Path "scripts/stt.py", "scripts/tts.py", "scripts/system1_daemon.py", "scripts/requirements-system1.txt" -Destination "ghost-releases/windows/scripts/" -Force
+          Copy-Item -Path "docs/installation/requirements.txt" -Destination "ghost-releases/windows/scripts/requirements.txt" -Force
+          Copy-Item -Path "docs/installation/scripts/install.ps1", "docs/installation/scripts/install.bat" -Destination "ghost-releases/windows/" -Force
           Compress-Archive -Path "ghost-releases/windows/*" -DestinationPath "ghost-windows-x64.zip" -Force
 
       - name: Upload Windows Artifact
@@ -181,9 +186,13 @@ jobs:
             mkdir -p ghost-releases/mac/Ghost.app/Contents/Frameworks
             cp download/objectbox/lib/libobjectbox.dylib ghost-releases/mac/Ghost.app/Contents/Frameworks/
           fi
-          cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/mac/scripts/
+          cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py scripts/requirements-system1.txt ghost-releases/mac/scripts/
+          cp docs/installation/requirements.txt ghost-releases/mac/scripts/requirements.txt
+          cp docs/installation/scripts/install.sh ghost-releases/mac/install.sh
+          chmod +x ghost-releases/mac/install.sh
           mkdir -p ghost-releases/mac/Ghost.app/Contents/Resources/scripts
-          cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py ghost-releases/mac/Ghost.app/Contents/Resources/scripts/
+          cp scripts/stt.py scripts/tts.py scripts/system1_daemon.py scripts/requirements-system1.txt ghost-releases/mac/Ghost.app/Contents/Resources/scripts/
+          cp docs/installation/requirements.txt ghost-releases/mac/Ghost.app/Contents/Resources/scripts/requirements.txt
           cd ghost-releases/mac && zip -r ../../ghost-macos-universal.zip .
 
       - name: Upload macOS Artifact

@@ -89,11 +89,16 @@ class Env {
       final macResourcesScripts = Directory(
         p.normalize(p.join(resolvedExeDir, '..', 'Resources', 'scripts')),
       );
-      if (macResourcesScripts.existsSync()) return macResourcesScripts.path;
-
       final macOuterScripts = Directory(
         p.normalize(p.join(resolvedExeDir, '..', '..', '..', 'scripts')),
       );
+      if (macOuterScripts.existsSync() &&
+          (!macResourcesScripts.existsSync() ||
+              Directory(p.join(macOuterScripts.path, '.venv')).existsSync() ||
+              Directory(p.join(macOuterScripts.path, 'models')).existsSync())) {
+        return macOuterScripts.path;
+      }
+      if (macResourcesScripts.existsSync()) return macResourcesScripts.path;
       if (macOuterScripts.existsSync()) return macOuterScripts.path;
     }
 
@@ -112,5 +117,26 @@ class Env {
 
     // Fallback to the old logic
     return p.join(exeDir, 'scripts');
+  }
+
+  /// Resolves the preferred Python interpreter, prioritizing `scripts/.venv`
+  /// and workspace `.venv` before falling back to system `python`/`python3`.
+  static String resolvePythonExecutable() {
+    final dir = scriptsDir;
+    final venvBin = Platform.isWindows
+        ? p.join(dir, '.venv', 'Scripts', 'python.exe')
+        : p.join(dir, '.venv', 'bin', 'python');
+    if (File(venvBin).existsSync()) {
+      return venvBin;
+    }
+
+    final rootVenv = Platform.isWindows
+        ? p.join(Directory.current.path, '.venv', 'Scripts', 'python.exe')
+        : p.join(Directory.current.path, '.venv', 'bin', 'python');
+    if (File(rootVenv).existsSync()) {
+      return rootVenv;
+    }
+
+    return Platform.isWindows ? 'python' : 'python3';
   }
 }

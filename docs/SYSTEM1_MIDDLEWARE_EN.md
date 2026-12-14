@@ -59,16 +59,18 @@ The middleware is managed by the Dart service [`System1Service`](../lib/engine/s
 
 ## ⚙️ Prerequisites & Setup
 
-The daemon requires `onnxruntime` and `transformers` (see [`scripts/requirements-system1.txt`](../scripts/requirements-system1.txt)) and **Python 3.10 – 3.13**; no `onnxruntime` wheels exist for Python 3.14+.
+The platform installer (`install.bat` / `install.ps1` on Windows, `install.sh` on Linux/macOS) sets up System-1 automatically: it creates `scripts/.venv` with **Python 3.10–3.13**, installs all packages from [`docs/installation/requirements.txt`](../docs/installation/requirements.txt) (or [`scripts/requirements-system1.txt`](../scripts/requirements-system1.txt)), and downloads `ghost_system1_int8.onnx` from [Google Drive](https://drive.google.com/drive/folders/1DcD1mZ6AsOcS8GClzL-eivzxu09XyECi?usp=sharing) into `scripts/models/`.
 
-`System1Service.resolvePythonExecutable()` automatically prefers `scripts/.venv/bin/python`, so a virtualenv is all it takes to enable System-1:
+For manual setup (**Python 3.10 – 3.13** required; no `onnxruntime` wheels exist for Python 3.14+):
+
+`Env.resolvePythonExecutable()` (called by `System1Service.resolvePythonExecutable()`) automatically prefers `scripts/.venv`, so a virtualenv is all it takes to enable System-1:
 
 ```bash
 python3.11 -m venv scripts/.venv        # or: uv venv --python 3.11 scripts/.venv
 scripts/.venv/bin/python -m pip install -r scripts/requirements-system1.txt
 ```
 
-The tokenizer (`answerdotai/ModernBERT-base`) is loaded from the Hugging Face cache on first start; the ONNX model ships at `scripts/models/ghost_system1_int8.onnx`. A `SYSTEM1_READY` line on stderr confirms readiness.
+The tokenizer (`answerdotai/ModernBERT-base`) is loaded from the Hugging Face cache on first start; the ONNX model lives at `scripts/models/ghost_system1_int8.onnx`. A `SYSTEM1_READY` line on stderr confirms readiness.
 
 ---
 

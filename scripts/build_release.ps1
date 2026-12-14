@@ -19,7 +19,9 @@ Copy-Item -Path "build/cli/windows_x64/bundle/bin/ghost_acp.exe" -Destination "g
 if (Test-Path "build/cli/windows_x64/bundle/lib") {
     Copy-Item -Path "build/cli/windows_x64/bundle/lib/*" -Destination "ghost-releases/windows/" -Recurse -Force
 }
-Copy-Item -Path "scripts/stt.py", "scripts/tts.py", "scripts/system1_daemon.py" -Destination "ghost-releases/windows/scripts/" -Force
+Copy-Item -Path "scripts/stt.py", "scripts/tts.py", "scripts/system1_daemon.py", "scripts/requirements-system1.txt" -Destination "ghost-releases/windows/scripts/" -Force
+Copy-Item -Path "docs/installation/requirements.txt" -Destination "ghost-releases/windows/scripts/requirements.txt" -Force
+Copy-Item -Path "docs/installation/scripts/install.ps1", "docs/installation/scripts/install.bat" -Destination "ghost-releases/windows/" -Force
 
 if (Test-Path "scripts/models") {
     New-Item -ItemType Directory -Force -Path "ghost-releases/windows/scripts/models" | Out-Null

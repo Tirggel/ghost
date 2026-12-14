@@ -12,7 +12,7 @@
 > *   **Accounts & Data**: Use Ghost exclusively with **test accounts** for connected services (APIs, Google Workspace, etc.). Never use your primary or production accounts.
 > *   **Disclaimer**: Use at your own risk in a **safe, isolated environment**. No responsibility or liability is accepted for any damage, data loss, or unintended actions performed by the AI.
 
-**Version 0.6.0 (Beta)** &nbsp; &bull; &nbsp; [Developer Website](https://aquawitchcode.dev/) &nbsp; &bull; &nbsp; [Deutsch](README_de.md)
+**Version 0.6.1 (Beta)** &nbsp; &bull; &nbsp; [Developer Website](https://aquawitchcode.dev/) &nbsp; &bull; &nbsp; [Deutsch](README_de.md)
 
 **Ghost** is a lightweight, self-hosted personal AI assistant built with Google's [Dart](https://github.com/dart-lang) and [Flutter](https://github.com/flutter) technologies.
 
@@ -35,11 +35,17 @@ Ghost features a modern, integrated architecture:
 
 ## 🚀 Installation & Setup
 
-> 💡 **Tip**: If you just want to use Ghost, you can download the ready-to-run desktop releases for **Linux**, **Windows**, and **macOS** directly from **[GitHub Releases](https://github.com/Tirggel/ghost/releases)** (or locally from **[ghost-releases](./ghost-releases)**) 😊
->
-> *The following installation guide is intended for **developers** who want to build or modify Ghost themselves.*
+> 💡 **Tip**: If you just want to use Ghost, download the ready-to-run desktop release for **Linux**, **Windows**, or **macOS** from **[GitHub Releases](https://github.com/Tirggel/ghost/releases)** (or locally from **[ghost-releases](./ghost-releases)**), unpack it, run the bundled **install script**, and launch Ghost 😊
 
-To get started with Ghost, please follow our detailed installation guide:
+### ⚡ One-Step Setup (Prebuilt Release)
+
+Each release archive includes a platform installer that automatically installs required OS runtimes (including **Microsoft Visual C++ Redistributable x64 DLLs** on Windows, GTK3/ALSA/secret runtimes on Linux, and Gatekeeper unblocking on macOS), **ObjectBox (`6.0.0-rc`)**, **FFmpeg**, **Python 3.10–3.13** (`scripts/.venv` + all requirements), and downloads the **System-1 ONNX model** into `scripts/models/`:
+
+- **Windows:** Double-click `install.bat` (or run `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Start`), then launch `ghost.exe`.
+- **Linux:** Run `chmod +x install.sh && ./install.sh --start` (or `./ghost` afterwards).
+- **macOS:** Run `chmod +x install.sh && ./install.sh --start` (or open `Ghost.app` afterwards).
+
+To build from source or configure optional components manually, follow our detailed installation guide:
 
 👉 **[Installation & Setup Guide (English)](docs/installation/INSTALLATION_EN.md)**
 👉 **[Installs- & Setup-Anleitung (Deutsch)](docs/installation/INSTALLATION_DE.md)**

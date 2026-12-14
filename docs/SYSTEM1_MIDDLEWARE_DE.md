@@ -59,16 +59,18 @@ Die Middleware wird durch den Dart-Dienst [`System1Service`](../lib/engine/syste
 
 ## ⚙️ Voraussetzungen & Einrichtung
 
-Der Daemon benötigt `onnxruntime` und `transformers` (siehe [`scripts/requirements-system1.txt`](../scripts/requirements-system1.txt)) sowie **Python 3.10 – 3.13**; für Python 3.14+ existieren keine `onnxruntime`-Wheels.
+Der Plattform-Installer (`install.bat` / `install.ps1` unter Windows bzw. `install.sh` unter Linux/macOS) richtet System-1 automatisch ein: Er legt `scripts/.venv` mit **Python 3.10–3.13** an, installiert alle Pakete aus [`docs/installation/requirements.txt`](../docs/installation/requirements.txt) (bzw. [`scripts/requirements-system1.txt`](../scripts/requirements-system1.txt)) und lädt `ghost_system1_int8.onnx` aus [Google Drive](https://drive.google.com/drive/folders/1DcD1mZ6AsOcS8GClzL-eivzxu09XyECi?usp=sharing) nach `scripts/models/` herunter.
 
-`System1Service.resolvePythonExecutable()` bevorzugt automatisch `scripts/.venv/bin/python`. Eine virtuelle Umgebung genügt also, um System-1 zu aktivieren:
+Für die manuelle Einrichtung (**Python 3.10 – 3.13** erforderlich; für Python 3.14+ existieren keine `onnxruntime`-Wheels):
+
+`Env.resolvePythonExecutable()` (genutzt von `System1Service.resolvePythonExecutable()`) bevorzugt automatisch `scripts/.venv`; eine virtuelle Umgebung genügt also, um System-1 zu aktivieren:
 
 ```bash
 python3.11 -m venv scripts/.venv        # oder: uv venv --python 3.11 scripts/.venv
 scripts/.venv/bin/python -m pip install -r scripts/requirements-system1.txt
 ```
 
-Der Tokenizer (`answerdotai/ModernBERT-base`) wird beim ersten Start aus dem Hugging-Face-Cache geladen, das ONNX-Modell liegt bereits unter `scripts/models/ghost_system1_int8.onnx`. Nach dem Start bestätigt `SYSTEM1_READY` auf stderr die Einsatzbereitschaft.
+Der Tokenizer (`answerdotai/ModernBERT-base`) wird beim ersten Start aus dem Hugging-Face-Cache geladen; das ONNX-Modell liegt unter `scripts/models/ghost_system1_int8.onnx`. Nach dem Start bestätigt `SYSTEM1_READY` auf stderr die Einsatzbereitschaft.
 
 ---
 

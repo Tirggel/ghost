@@ -6,18 +6,21 @@ Ghost unterstützt hochperformante, lokale Spracherkennung (STT) und Sprachsynth
 
 ## ⚙️ Voraussetzungen
 
-Für die Python-basierten Sprachskripte im Kanal-Gateway müssen folgende Komponenten auf dem Host-System installiert sein:
+Der Plattform-Installer von Ghost (`install.bat` / `install.ps1` unter Windows, `install.sh` unter Linux/macOS) installiert automatisch **FFmpeg**, legt `scripts/.venv` (Python 3.10–3.13) an und installiert `faster-whisper` sowie `piper-tts`. Die Kanal-STT/TTS-Pipeline nutzt `scripts/.venv` automatisch über `Env.resolvePythonExecutable()`.
+
+Für eine manuelle Einrichtung müssen folgende Komponenten auf dem Host-System installiert sein:
 
 ### 1. System-Abhängigkeiten
-- **Python 3.10+**
+- **Python 3.10–3.13**
 - **FFmpeg**: Erforderlich für die Konvertierung von `.wav` nach `.ogg` (Opus) (`ffmpeg -version`).
-- **Piper TTS**: Erforderlich für die lokale neuronale Sprachsynthese.
+- **Piper TTS**: Erforderlich für die lokale neuronale Sprachsynthese (wird via `piper-tts` in `scripts/.venv` installiert).
 
 ### 2. Python-Pakete
-Installiere die Abhängigkeiten aus `docs/installation/requirements.txt`:
+Installiere die Abhängigkeiten in `scripts/.venv` aus `docs/installation/requirements.txt`:
 
 ```bash
-pip install -r docs/installation/requirements.txt
+python3.11 -m venv scripts/.venv
+scripts/.venv/bin/python -m pip install -r docs/installation/requirements.txt
 ```
 *Beinhaltet `faster-whisper` für Gateway-STT und `piper-tts` für TTS.*
 
