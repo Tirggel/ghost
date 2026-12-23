@@ -109,6 +109,7 @@ class AgentManager {
       storage: storage,
       ontology: ontologyStoreService,
       skillManager: skillManager,
+      pluginMcpFilesResolver: pluginManager.getActivePluginMcpFiles,
       workspaceDir: workspaceDir,
     );
   }
@@ -215,6 +216,7 @@ class AgentManager {
     }
 
     final skillEntries = await skillsFuture;
+    unawaited(codingRuntime.refreshPluginMcpServers());
     final allInstalledSlugs = skillEntries.map((e) => e.skill.slug).toList();
 
     // Run one-time idempotent opt-out migration for existing agents

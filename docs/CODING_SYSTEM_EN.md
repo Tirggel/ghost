@@ -141,22 +141,30 @@ The router logs one line per turn:
 
 ---
 
-## 5. MCP Servers
+## 5. MCP Servers (Ontology, Plugins, Catalog & OAuth 2.1)
 
-MCP servers (`entityType: McpServer`) support **stdio** and **Streamable HTTP**
-transports.
+MCP servers support **stdio** and **Streamable HTTP** transports across three sources (`source`):
+- **`ontology`**: `McpServer` nodes (`mcpserver:dart|python|typescript`), seeded or managed manually.
+- **`plugin`**: `~/.ghost/plugins/<name>/mcp_config.json` (`pluginmcp:<plugin>:<id>`), strictly **opt-in** via `plugins.enabledMcpServers` (newly imported/installed servers always start `enabled: false`).
+- **`skill`**: Authorized user skills defining `mcp_command` (`skillmcp:<slug>`).
 
-- Started lazily on the first tool/lookup call; stopped after
-  `idleTimeoutSeconds` (default `120`).
-- At most `maxConcurrentMcpServers` (default `3`) run at once.
-- After a failure the server enters a 5-minute cooldown.
+Security and lifecycle rules:
+
+- Started lazily on the first tool/lookup call; stopped after `idleTimeoutSeconds` (default `120`) or immediately when the owning plugin is disabled/removed.
+- At most `maxConcurrentMcpServers` (default `3`) run at once; failures trigger a 5-minute cooldown.
 - Servers only see the active workspace as MCP `roots` (`file://<workspace>`).
-- stdio servers receive only the vault keys declared in `envKeys` plus
-  `PATH`, `HOME` and `TMP`.
-- Only servers matching the detected languages are attached; at most 24
-  `mcp__<server>__<tool>` tools are injected per turn.
-- Every MCP `tools/call` passes through the normal read-only policy,
-  HITL confirmation and System-1 payload risk scoring.
+- **Vault isolation**: Coding and plugin servers run with `forwardVaultEnv: false` and receive only declared `envKeys` or `${VAULT:KEY}` templates inside `env`/`headers` (no accidental Bearer fallback). Wallet/internal keys (`wallet_private_key`, `wallet_seed`, `wallet_mnemonic`, `binance_secret_key`, `auth_token`, `_*`) and `mcp_oauth_*` are always blocked.
+- **OAuth 2.1 (PKCE S256)**: Remote HTTP MCPs with `oauth.authRef` support discovery (RFC 9728 / RFC 8414), optional Dynamic Client Registration (RFC 7591), a `127.0.0.1:0` loopback callback with constant-time `state` verification, Vault persistence (`mcp_oauth_<authRef>`), automatic refresh, and a single `401` refresh retry. Status payloads never expose tokens.
+- **Progressive disclosure & non-coding usage**: Plugin/user MCP servers remain usable even when `coding.enabled: false`, as long as `coding.mcpEnabled: true`. Coding routes inject up to 24 `mcp__<server>__<tool>` definitions; outside coding routes agents use `mcp_list_servers` → `mcp_describe_server` → `mcp_call` with zero prompt bloat.
+- **HITL & System-1**: Every MCP `tools/call` (both `mcp__*` and `mcp_call`) passes through read-only checks (fail-closed against the server's declared `readOnlyTools`), HITL confirmation, and System-1 payload risk scoring.
+- **Curated MCP Catalog** under **Settings → Toolbox → Plugins**:
+  - **Context7** (`@upstash/context7-mcp@latest`, optional `CONTEXT7_API_KEY`)
+  - **Playwright** (`@playwright/mcp@latest --isolated --headless`)
+  - **GitHub (Remote MCP)** (`https://api.githubcopilot.com/mcp/`, `GITHUB_PERSONAL_ACCESS_TOKEN`)
+  - **PostgreSQL** (`@microsoft/postgres-mcp run`, optional `POSTGRES_DATABASE_URL` — use a dedicated read-only DB role / `--access-mode ro`; replaces the archived reference package)
+  - **Supabase** (`https://mcp.supabase.com/mcp`, OAuth 2.1)
+  - **Slack** (`https://mcp.slack.com/mcp`, OAuth 2.1; replaces archived `@modelcontextprotocol/server-slack`)
+- **`ui://` MCP Apps**: `ghost_mcp_list_resources` and `ghost_mcp_read_resource` work across ontology, plugin, and skill MCP servers.
 
 ---
 
@@ -166,7 +174,10 @@ transports.
 |---|---|---|
 | `ghost_coding_route` | Preview agent, endpoint, MCP servers and languages | yes |
 | `ghost_lookup_docs` | On-demand docs/signatures through the language MCP (max. 2500 chars) | yes |
-| `mcp_call` | Explicit allowlisted MCP tool call | no |
+| `mcp_list_servers` | Compact index of ontology, plugin, and skill MCP servers (including missing vault key names) | yes |
+| `mcp_describe_server` | Lazy-load compact tool specs for *one* enabled MCP server (max. 6000 chars) | yes |
+| `mcp_call` | Explicit allowlisted MCP tool call (fail-closed read-only check via `readOnlyTools`) | no |
+| `ghost_mcp_list_resources` / `ghost_mcp_read_resource` | Read `ui://` MCP App resources across ontology, plugin, and skill MCPs (CSP sandbox) | yes |
 | `apply_patch` | Compact atomic `SEARCH/REPLACE` blocks with verification | no |
 
 `apply_patch` and `edit_file` verify the written file through the language MCP
@@ -229,6 +240,8 @@ All methods are documented in the **[RPC API Reference](RPC_API_REFERENCE.md)**:
 - `coding.status`
 - `coding.endpoints.list` / `.probe` / `.update`
 - `coding.mcp.list` / `.setEnabled` / `.stop`
+- `mcp.catalog.list` / `.install`
+- `mcp.oauth.start` / `.status` / `.disconnect`
 - Event `coding.changed`
 
 ---

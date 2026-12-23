@@ -140,7 +140,11 @@ class ToolGroups {
       'apply_patch',
       'edit_file',
     ],
-    'group:mcp': ['mcp_call'],
+    'group:mcp': [
+      'mcp_list_servers',
+      'mcp_describe_server',
+      'mcp_call',
+    ],
     'group:blockchain': [
       'execute_blockchain_payment',
       'execute_token_swap',

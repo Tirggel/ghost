@@ -174,6 +174,14 @@ class PluginManager {
         .toList();
   }
 
+  /// Active plugin MCP configs for `CodingRuntime.pluginMcpFilesResolver`.
+  List<({String pluginName, String filePath})> getActivePluginMcpFiles() {
+    return _cached
+        .where((pl) => pl.enabled && pl.mcpServerCount > 0)
+        .map((pl) => (pluginName: pl.name, filePath: pl.mcpConfigFile))
+        .toList();
+  }
+
   /// Active plugin rule markdown files for `RulesLoader.pluginRuleFilesResolver`.
   List<({String pluginName, String filePath})> getActivePluginRuleFiles() {
     final files = <({String pluginName, String filePath})>[];
@@ -309,6 +317,55 @@ class PluginManager {
     final list = await listPlugins();
     _emitChanged();
     return list.firstWhere((pl) => pl.name == pluginName);
+  }
+
+  /// Writes a generated plugin bundle (e.g. from [McpCatalog]) into
+  /// `~/.ghost/plugins/<pluginName>/` while guarding against path traversal.
+  Future<PluginBundle> installGeneratedPlugin({
+    required String pluginName,
+    required Map<String, String> files,
+    bool overwrite = false,
+  }) async {
+    final cleanName = sanitizePluginName(pluginName);
+    if (cleanName.isEmpty || !_isValidPluginName(cleanName)) {
+      throw ArgumentError('Invalid plugin name: "$pluginName"');
+    }
+    if (!files.containsKey('plugin.json')) {
+      throw FormatException('Generated plugin is missing plugin.json.');
+    }
+
+    await Directory(pluginsDir).create(recursive: true);
+    final canonicalRoot = Directory(pluginsDir).resolveSymbolicLinksSync();
+    final targetDir = Directory(p.join(pluginsDir, cleanName));
+    if (await targetDir.exists()) {
+      if (!overwrite) {
+        throw StateError('Plugin "$cleanName" is already installed.');
+      }
+      final canonicalTarget = targetDir.resolveSymbolicLinksSync();
+      if (!p.isWithin(canonicalRoot, canonicalTarget)) {
+        throw StateError('Refusing to overwrite plugin outside plugins directory.');
+      }
+      await targetDir.delete(recursive: true);
+    }
+    await targetDir.create(recursive: true);
+
+    for (final entry in files.entries) {
+      final rel = p.posix.normalize(entry.key.replaceAll('\\', '/'));
+      if (rel.isEmpty ||
+          rel.startsWith('/') ||
+          rel == '..' ||
+          rel.startsWith('../') ||
+          rel.contains('/../')) {
+        continue;
+      }
+      final outFile = File(p.joinAll([targetDir.path, ...rel.split('/')]));
+      await outFile.parent.create(recursive: true);
+      await outFile.writeAsString(entry.value);
+    }
+
+    final list = await listPlugins();
+    _emitChanged();
+    return list.firstWhere((pl) => pl.name == cleanName);
   }
 
   /// Exports all installed plugin bundles as JSON for backup/restore.

@@ -516,6 +516,12 @@ class _CodingTabState extends ConsumerState<CodingTab>
     final enabled = server['enabled'] == true;
     final state = '${server['state'] ?? 'idle'}';
     final colour = _stateColour(state);
+    final source = '${server['source'] ?? 'ontology'}'.toLowerCase();
+    final sourceColor = source == 'plugin'
+        ? AppColors.primary
+        : source == 'skill'
+            ? AppColors.warning
+            : AppColors.textDim;
     final transport = '${server['transport'] ?? 'stdio'}';
     final command = '${server['command'] ?? ''}';
     final url = '${server['url'] ?? ''}';
@@ -524,6 +530,21 @@ class _CodingTabState extends ConsumerState<CodingTab>
             .where((e) => e.isNotEmpty)
             .join(', ') ??
         '';
+    final categories = (server['categories'] as List?)
+            ?.map((e) => '$e')
+            .where((e) => e.isNotEmpty)
+            .join(', ') ??
+        '';
+    final missingKeys = (server['missingVaultKeys'] as List?)
+            ?.map((e) => '$e')
+            .where((e) => e.isNotEmpty)
+            .toList() ??
+        const <String>[];
+
+    final tags = [
+      if (languages.isNotEmpty) languages,
+      if (categories.isNotEmpty && categories != languages) categories,
+    ].join(' · ');
 
     final location = transport == 'http'
         ? url
@@ -539,7 +560,7 @@ class _CodingTabState extends ConsumerState<CodingTab>
       ),
       title: '${server['label'] ?? server['key'] ?? ''}',
       subtitle: '$transport · $location'
-          '${languages.isEmpty ? '' : ' · $languages'}',
+          '${tags.isEmpty ? '' : ' · $tags'}',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -563,15 +584,60 @@ class _CodingTabState extends ConsumerState<CodingTab>
         ],
       ),
       onTap: () {},
-      child: Text(
-        '${server['key']}',
-        style: const TextStyle(
-          color: AppColors.textDim,
-          fontSize: AppConstants.fontSizeCaption,
-          fontFamily: 'monospace',
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _statusChip(_sourceLabel(source), sourceColor),
+              if (server['oauth'] is Map)
+                _statusChip(
+                  (server['oauth'] as Map)['connected'] == true
+                      ? 'settings.coding.oauth_connected'.tr()
+                      : 'settings.coding.oauth_required'.tr(),
+                  (server['oauth'] as Map)['connected'] == true
+                      ? AppColors.success
+                      : AppColors.warning,
+                ),
+              Text(
+                '${server['key']}',
+                style: const TextStyle(
+                  color: AppColors.textDim,
+                  fontSize: AppConstants.fontSizeCaption,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ],
+          ),
+          if (missingKeys.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'settings.coding.missing_vault_keys'.tr(
+                namedArgs: {'keys': missingKeys.join(', ')},
+              ),
+              style: const TextStyle(
+                color: AppColors.warning,
+                fontSize: AppConstants.fontSizeCaption,
+              ),
+            ),
+          ],
+        ],
       ),
     );
+  }
+
+  String _sourceLabel(String source) {
+    switch (source) {
+      case 'plugin':
+        return 'settings.coding.source_plugin'.tr();
+      case 'skill':
+        return 'settings.coding.source_skill'.tr();
+      default:
+        return 'settings.coding.source_ontology'.tr();
+    }
   }
 
   Color _stateColour(String state) {

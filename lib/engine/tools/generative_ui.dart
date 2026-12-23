@@ -113,14 +113,22 @@ class McpListResourcesTool extends Tool {
     if (serverKey.isEmpty) {
       return const ToolResult.error('Parameter "server" is required.');
     }
-    final match = codingRuntime.mcpServers().where(
-          (s) =>
-              s.canonicalKey == serverKey ||
-              s.canonicalKey == 'mcpserver:$serverKey' ||
-              s.label.toLowerCase() == serverKey.toLowerCase(),
-        ).firstOrNull;
+    final match = await codingRuntime.resolveMcpServer(
+      serverKey,
+      agentId: context.agentId,
+    );
     if (match == null) {
       return ToolResult.error('MCP server "$serverKey" not found.');
+    }
+    if (!codingRuntime.config.coding.mcpEnabled) {
+      return const ToolResult.error(
+        'MCP servers are globally disabled (coding.mcpEnabled = false).',
+      );
+    }
+    if (!match.enabled) {
+      return ToolResult.error(
+        'MCP server "${match.label}" (${match.canonicalKey}) is disabled.',
+      );
     }
 
     final resources = await codingRuntime.mcpManager.listResources(
@@ -177,14 +185,22 @@ class McpReadResourceTool extends Tool {
     if (serverKey.isEmpty || uri.isEmpty) {
       return const ToolResult.error('Parameters "server" and "uri" are required.');
     }
-    final match = codingRuntime.mcpServers().where(
-          (s) =>
-              s.canonicalKey == serverKey ||
-              s.canonicalKey == 'mcpserver:$serverKey' ||
-              s.label.toLowerCase() == serverKey.toLowerCase(),
-        ).firstOrNull;
+    final match = await codingRuntime.resolveMcpServer(
+      serverKey,
+      agentId: context.agentId,
+    );
     if (match == null) {
       return ToolResult.error('MCP server "$serverKey" not found.');
+    }
+    if (!codingRuntime.config.coding.mcpEnabled) {
+      return const ToolResult.error(
+        'MCP servers are globally disabled (coding.mcpEnabled = false).',
+      );
+    }
+    if (!match.enabled) {
+      return ToolResult.error(
+        'MCP server "${match.label}" (${match.canonicalKey}) is disabled.',
+      );
     }
 
     final outcome = await codingRuntime.mcpManager.readResource(

@@ -17,6 +17,8 @@ import 'package:path/path.dart' as p;
 
 import '../../config/secure_storage.dart';
 import '../../tools/exec.dart';
+import 'mcp_config_parser.dart';
+import 'mcp_oauth_client.dart';
 import 'mcp_server_config.dart';
 
 final _log = Logger('Ghost.Coding.Mcp');
@@ -105,13 +107,16 @@ class McpClientManager {
     this.cooldown = const Duration(minutes: 5),
     this.clientFactory,
     this.environmentBuilder,
+    McpOAuthClient? oauthClient,
     this.maxResultChars = 40000,
-  });
+  }) : oauthClient = oauthClient ??
+            (storage != null ? McpOAuthClient(storage: storage) : null);
 
   final SecureStorage? storage;
   final int maxServers;
   final Duration cooldown;
   final int maxResultChars;
+  final McpOAuthClient? oauthClient;
 
   /// Injectable for tests: builds a connected client for [config].
   final Future<mcp.McpClient> Function(
@@ -151,19 +156,23 @@ class McpClientManager {
     McpServerConfig config, {
     required String workspaceDir,
   }) async {
-    final connection = await _connect(config, workspaceDir: workspaceDir);
-    if (connection == null) return const [];
-    try {
-      final result = await connection.client
-          .listTools()
-          .timeout(Duration(milliseconds: config.startupTimeoutMs));
-      connection.tools = result.tools;
-      return result.tools;
-    } catch (e) {
-      _log.warning('MCP tools/list failed for ${config.canonicalKey}: $e');
-      _registerFailure(config.canonicalKey);
-      return const [];
-    }
+    return _withOAuthRetry(
+      config,
+      workspaceDir: workspaceDir,
+      onUnavailable: const <mcp.Tool>[],
+      action: (connection) async {
+        final result = await connection.client
+            .listTools()
+            .timeout(Duration(milliseconds: config.startupTimeoutMs));
+        connection.tools = result.tools;
+        return result.tools;
+      },
+      onError: (e) {
+        _log.warning('MCP tools/list failed for ${config.canonicalKey}: $e');
+        _registerFailure(config.canonicalKey);
+        return const <mcp.Tool>[];
+      },
+    );
   }
 
   /// Lists MCP resources (including `ui://` MCP App UI views) from [config].
@@ -264,38 +273,90 @@ class McpClientManager {
       );
     }
 
-    final connection = await _connect(config, workspaceDir: workspaceDir);
-    if (connection == null) {
-      return McpCallOutcome(
+    return _withOAuthRetry(
+      config,
+      workspaceDir: workspaceDir,
+      onUnavailable: McpCallOutcome(
         text: 'MCP server ${config.label} is unavailable.',
         isError: true,
         error: 'server_unavailable',
-      );
-    }
+      ),
+      action: (connection) async {
+        final result = await connection.client
+            .callTool(
+              mcp.CallToolRequest(name: tool, arguments: arguments),
+            )
+            .timeout(Duration(milliseconds: config.callTimeoutMs));
+        _touch(config.canonicalKey);
 
-    try {
-      final result = await connection.client
-          .callTool(
-            mcp.CallToolRequest(name: tool, arguments: arguments),
-          )
-          .timeout(Duration(milliseconds: config.callTimeoutMs));
-      _touch(config.canonicalKey);
+        final text = _renderResult(result);
+        return McpCallOutcome(
+          text: text,
+          isError: result.isError,
+          structured: result.structuredContent,
+        );
+      },
+      onError: (e) {
+        _log.warning('MCP tools/call "$tool" failed on ${config.canonicalKey}: $e');
+        _registerFailure(config.canonicalKey);
+        final message = _isUnauthorizedError(e) && config.usesOAuth
+            ? 'OAuth authorization expired or required for ${config.label}. '
+                'Reconnect in Settings → Toolbox → Plugins.'
+            : 'MCP tool "$tool" failed: $e';
+        return McpCallOutcome(
+          text: message,
+          isError: true,
+          error: '$e',
+        );
+      },
+    );
+  }
 
-      final text = _renderResult(result);
-      return McpCallOutcome(
-        text: text,
-        isError: result.isError,
-        structured: result.structuredContent,
+  Future<T> _withOAuthRetry<T>(
+    McpServerConfig config, {
+    required String workspaceDir,
+    required T onUnavailable,
+    required Future<T> Function(_McpConnection connection) action,
+    required T Function(Object error) onError,
+  }) async {
+    var retried = false;
+    while (true) {
+      final connection = await _connect(
+        config,
+        workspaceDir: workspaceDir,
+        forceOAuthRefresh: false,
+        bypassCooldown: retried,
       );
-    } catch (e) {
-      _log.warning('MCP tools/call "$tool" failed on ${config.canonicalKey}: $e');
-      _registerFailure(config.canonicalKey);
-      return McpCallOutcome(
-        text: 'MCP tool "$tool" failed: $e',
-        isError: true,
-        error: '$e',
-      );
+      if (connection == null) return onUnavailable;
+      try {
+        return await action(connection);
+      } catch (e) {
+        if (!retried &&
+            config.usesOAuth &&
+            oauthClient != null &&
+            _isUnauthorizedError(e)) {
+          retried = true;
+          _log.info(
+            'MCP HTTP 401 for ${config.canonicalKey} — refreshing OAuth token and retrying once.',
+          );
+          await closeServer(config.canonicalKey);
+          final refreshed = await oauthClient!.getValidToken(
+            config.authRef!,
+            forceRefresh: true,
+          );
+          if (refreshed == null) {
+            return onError(e);
+          }
+          continue;
+        }
+        return onError(e);
+      }
     }
+  }
+
+  static bool _isUnauthorizedError(Object error) {
+    final lower = error.toString().toLowerCase();
+    return lower.contains('401') || lower.contains('unauthorized');
   }
 
   String _renderResult(mcp.CallToolResult result) {
@@ -324,12 +385,14 @@ class McpClientManager {
   Future<_McpConnection?> _connect(
     McpServerConfig config, {
     required String workspaceDir,
+    bool forceOAuthRefresh = false,
+    bool bypassCooldown = false,
   }) async {
     if (!config.enabled) {
       _log.fine('MCP server ${config.canonicalKey} is disabled.');
       return null;
     }
-    if (_inCooldown(config.canonicalKey)) {
+    if (!bypassCooldown && !forceOAuthRefresh && _inCooldown(config.canonicalKey)) {
       return null;
     }
 
@@ -352,7 +415,11 @@ class McpClientManager {
           ? await clientFactory!(config, workspaceDir).timeout(
               Duration(milliseconds: config.startupTimeoutMs),
             )
-          : await _createClient(config, workspaceDir).timeout(
+          : await _createClient(
+              config,
+              workspaceDir,
+              forceOAuthRefresh: forceOAuthRefresh,
+            ).timeout(
               Duration(milliseconds: config.startupTimeoutMs),
             );
 
@@ -379,8 +446,9 @@ class McpClientManager {
 
   Future<mcp.McpClient> _createClient(
     McpServerConfig config,
-    String workspaceDir,
-  ) async {
+    String workspaceDir, {
+    bool forceOAuthRefresh = false,
+  }) async {
     final client = mcp.McpClient(
       mcp.Implementation(name: 'ghost', title: 'Ghost', version: '1.0'),
       options: mcp.McpClientOptions(
@@ -408,7 +476,7 @@ class McpClientManager {
     if (config.isStdio) {
       final environment = environmentBuilder != null
           ? await environmentBuilder!(config)
-          : await _buildEnvironment(config);
+          : await buildEnvironment(config);
       transport = mcp.StdioClientTransport(
         mcp.StdioServerParameters(
           command: config.command,
@@ -419,7 +487,15 @@ class McpClientManager {
         ),
       );
     } else {
-      final headers = await _httpHeaders(config);
+      final headers = await buildHttpHeaders(
+        config,
+        forceOAuthRefresh: forceOAuthRefresh,
+      );
+      if (config.usesOAuth && !headers.containsKey('Authorization')) {
+        throw StateError(
+          'OAuth authorization required for ${config.label}.',
+        );
+      }
       transport = mcp.StreamableHttpClientTransport(
         Uri.parse(config.url),
         opts: mcp.StreamableHttpClientTransportOptions(
@@ -441,9 +517,11 @@ class McpClientManager {
     return p.join(workspaceDir, cwd);
   }
 
-  /// Vault keys are forwarded selectively for coding MCP servers; authorized
-  /// installed skill MCP servers with `forwardVaultEnv` receive the vault env.
-  Future<Map<String, String>> _buildEnvironment(McpServerConfig config) async {
+  /// Vault keys are forwarded selectively for coding/plugin MCP servers;
+  /// authorized installed skill MCP servers with `forwardVaultEnv` receive
+  /// the vault env. Internal/wallet vault keys are always blocked from
+  /// selective forwarding and `${VAULT:...}` templates.
+  Future<Map<String, String>> buildEnvironment(McpServerConfig config) async {
     final full = await ExecTools.buildVaultEnvironment(storage);
     if (config.forwardVaultEnv) {
       return full;
@@ -466,30 +544,99 @@ class McpClientManager {
       if (value != null && value.isNotEmpty) result[key] = value;
     }
     for (final vaultKey in config.envKeys) {
+      if (isBlockedMcpVaultKey(vaultKey)) continue;
       final clean = vaultKey.startsWith('vault_')
           ? vaultKey.substring(6)
           : vaultKey;
+      if (isBlockedMcpVaultKey(clean)) continue;
       final envKey =
           clean.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_').toUpperCase();
-      final value = full[envKey] ?? full[clean.toUpperCase()];
+      final value =
+          full[envKey] ?? full[clean.toUpperCase()] ?? await _readVaultKey(vaultKey);
       if (value != null && value.isNotEmpty) result[envKey] = value;
+    }
+    for (final entry in config.envTemplates.entries) {
+      final resolved = await resolveVaultTemplate(entry.value, _readVaultKey);
+      if (resolved != null) {
+        result[entry.key] = resolved;
+      }
     }
     return result;
   }
 
-  Future<Map<String, String>> _httpHeaders(McpServerConfig config) async {
+  /// Resolves HTTP headers for Streamable HTTP MCP servers.
+  ///
+  /// Priority:
+  ///  1. OAuth 2.1 (`config.authRef`): fetches/refreshes the Vault token bundle
+  ///     and sets `Authorization: <type> <token>` (never falls back to `envKeys`).
+  ///  2. `config.headerTemplates`: resolves `${VAULT:KEY}` templates (missing/
+  ///     blocked keys omit that header, and no fallback Bearer token is fabricated).
+  ///  3. Legacy `envKeys` → `Authorization: Bearer <token>`.
+  Future<Map<String, String>> buildHttpHeaders(
+    McpServerConfig config, {
+    bool forceOAuthRefresh = false,
+  }) async {
     final headers = <String, String>{};
+    if (config.usesOAuth) {
+      for (final entry in config.headerTemplates.entries) {
+        if (entry.key.toLowerCase() == 'authorization') continue;
+        final resolved = await resolveVaultTemplate(entry.value, _readVaultKey);
+        if (resolved != null && resolved.isNotEmpty) {
+          headers[entry.key] = resolved;
+        }
+      }
+      if (oauthClient != null) {
+        final token = await oauthClient!.getValidToken(
+          config.authRef!,
+          forceRefresh: forceOAuthRefresh,
+        );
+        if (token != null && token.accessToken.isNotEmpty) {
+          headers['Authorization'] = '${token.tokenType} ${token.accessToken}';
+        }
+      }
+      return headers;
+    }
+    if (config.headerTemplates.isNotEmpty) {
+      for (final entry in config.headerTemplates.entries) {
+        final resolved = await resolveVaultTemplate(entry.value, _readVaultKey);
+        if (resolved != null && resolved.isNotEmpty) {
+          headers[entry.key] = resolved;
+        }
+      }
+      return headers;
+    }
     if (storage == null) return headers;
     for (final vaultKey in config.envKeys) {
-      try {
-        final token = await storage!.get(vaultKey);
-        if (token != null && token.isNotEmpty) {
-          headers['Authorization'] = 'Bearer $token';
-          break;
-        }
-      } catch (_) {}
+      final token = await _readVaultKey(vaultKey);
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+        break;
+      }
     }
     return headers;
+  }
+
+  Future<String?> _readVaultKey(String vaultKey) async {
+    if (storage == null || isBlockedMcpVaultKey(vaultKey)) return null;
+    try {
+      final direct = await storage!.get(vaultKey);
+      if (direct != null && direct.isNotEmpty) return direct;
+      final clean = vaultKey.startsWith('vault_')
+          ? vaultKey.substring(6)
+          : vaultKey;
+      if (isBlockedMcpVaultKey(clean)) return null;
+      if (clean != vaultKey) {
+        final stripped = await storage!.get(clean);
+        if (stripped != null && stripped.isNotEmpty) return stripped;
+      }
+      final upper =
+          clean.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_').toUpperCase();
+      final upperVal = await storage!.get(upper);
+      if (upperVal != null && upperVal.isNotEmpty) return upperVal;
+      final lowerVal = await storage!.get(clean.toLowerCase());
+      if (lowerVal != null && lowerVal.isNotEmpty) return lowerVal;
+    } catch (_) {}
+    return null;
   }
 
   void _touch(String serverKey) {
@@ -543,6 +690,14 @@ class McpClientManager {
     _log.fine('MCP server closed: $serverKey');
   }
 
+  /// Closes all running servers whose canonical key starts with [prefix].
+  Future<void> closeByPrefix(String prefix) async {
+    final keys = _connections.keys.where((k) => k.startsWith(prefix)).toList();
+    for (final key in keys) {
+      await closeServer(key);
+    }
+  }
+
   /// Closes all servers bound to a previous workspace.
   Future<void> closeForWorkspace(String workspaceDir) async {
     final stale = _connections.entries
@@ -560,6 +715,12 @@ class McpClientManager {
       await closeServer(key);
     }
     _cooldowns.clear();
+  }
+
+  /// Closes all running servers and cancels pending OAuth loopback listeners.
+  Future<void> dispose() async {
+    await closeAll();
+    await oauthClient?.dispose();
   }
 
   /// Marks the workspace as changed for all open servers.

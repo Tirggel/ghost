@@ -19,10 +19,13 @@ class CodingRpcRouter {
   CodingRpcRouter({
     required this.gateway,
     required this.runtime,
+    this.onSaveEnabledPluginMcpServers,
   });
 
   final GatewayServer gateway;
   final CodingRuntime runtime;
+  final Future<void> Function(List<String> enabledPluginMcpServers)?
+      onSaveEnabledPluginMcpServers;
 
   /// Registers all `coding.*` handlers on [gateway].
   void register() {
@@ -105,7 +108,8 @@ class CodingRpcRouter {
     });
 
     gateway.rpcRegistry.register('coding.mcp.list', (params, context) async {
-      return {'servers': _mcpPayloads()};
+      await runtime.refreshPluginMcpServers();
+      return {'servers': await _mcpPayloadsAsync()};
     });
 
     gateway.rpcRegistry.register('coding.mcp.setEnabled', (params, context) async {
@@ -118,11 +122,16 @@ class CodingRpcRouter {
         throw ProtocolError('Missing required parameter: enabled');
       }
       try {
-        await runtime.setMcpServerEnabled(key.trim(), enabled);
+        final nextEnabledPlugins =
+            await runtime.setMcpServerEnabled(key.trim(), enabled);
+        if (nextEnabledPlugins != null &&
+            onSaveEnabledPluginMcpServers != null) {
+          await onSaveEnabledPluginMcpServers!(nextEnabledPlugins);
+        }
         gateway.broadcast('coding.changed', {'action': 'mcp.toggle'});
         return {
           'status': 'ok',
-          'servers': _mcpPayloads(),
+          'servers': await _mcpPayloadsAsync(),
         };
       } on StateError catch (e) {
         throw ProtocolError(e.message);
@@ -138,13 +147,14 @@ class CodingRpcRouter {
       gateway.broadcast('coding.changed', {'action': 'mcp.stop'});
       return {
         'status': 'ok',
-        'servers': _mcpPayloads(),
+        'servers': await _mcpPayloadsAsync(),
       };
     });
 
     gateway.rpcRegistry.register('coding.status', (params, context) async {
+      await runtime.refreshPluginMcpServers();
       final endpoints = _endpointPayloads();
-      final servers = _mcpPayloads();
+      final servers = await _mcpPayloadsAsync();
       return {
         'enabled': runtime.config.coding.enabled,
         'autoRoute': runtime.config.coding.autoRoute,
@@ -188,23 +198,34 @@ class CodingRpcRouter {
     };
   }
 
-  List<Map<String, dynamic>> _mcpPayloads() {
-    return runtime.mcpServers().map((server) {
-      return {
+  Future<List<Map<String, dynamic>>> _mcpPayloadsAsync() async {
+    final servers = runtime.mcpServers();
+    final payloads = <Map<String, dynamic>>[];
+    for (final server in servers) {
+      final missing = await runtime.missingVaultKeys(server);
+      final oauth = await runtime.oauthStatus(server);
+      payloads.add({
         'key': server.canonicalKey,
         'label': server.label,
+        'source': server.source.name,
+        if (server.pluginName != null) 'pluginName': server.pluginName,
         'transport': server.transport.name,
         'command': server.command,
         'args': server.args,
         'url': server.url,
         'enabled': server.enabled,
         'languages': server.languages.toList(),
+        'categories': server.categories,
         'idleTimeoutSeconds': server.idleTimeoutSeconds,
         'lookupTools': server.lookupTools,
         'verifyTools': server.verifyTools,
+        'missingVaultKeys': missing,
+        if (server.authRef != null) 'authRef': server.authRef,
+        if (oauth != null) 'oauth': oauth,
         'state': runtime.mcpState(server.canonicalKey).name,
-      };
-    }).toList();
+      });
+    }
+    return payloads;
   }
 
   static String _providerTypeName(InferenceProviderType type) => switch (type) {

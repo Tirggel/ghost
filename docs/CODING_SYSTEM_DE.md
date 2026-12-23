@@ -145,23 +145,30 @@ Der Router loggt eine Zeile pro Turn:
 
 ---
 
-## 5. MCP-Server
+## 5. MCP-Server (Ontologie, Plugins, Katalog & OAuth 2.1)
 
-MCP-Server (`entityType: McpServer`) unterstützen **stdio** und **Streamable
-HTTP**.
+MCP-Server unterstützen **stdio** und **Streamable HTTP** und stammen aus drei Quellen (`source`):
+- **`ontology`**: `McpServer`-Knoten (`mcpserver:dart|python|typescript`), über den Seeder oder manuell verwaltet.
+- **`plugin`**: `~/.ghost/plugins/<name>/mcp_config.json` (`pluginmcp:<plugin>:<id>`), strikt **Opt-In** über `plugins.enabledMcpServers` (neu importierte/installierte Server starten immer `enabled: false`).
+- **`skill`**: Autorisierte User-Skills mit `mcp_command` (`skillmcp:<slug>`).
 
-- Start lazy beim ersten Tool-/Lookup-Aufruf; Stopp nach
-  `idleTimeoutSeconds` (Default `120`).
-- Höchstens `maxConcurrentMcpServers` (Default `3`) laufen gleichzeitig.
-- Nach einem Fehler folgt ein 5-minütiger Cooldown.
-- Server sehen ausschließlich den aktiven Workspace als MCP-`roots`
-  (`file://<workspace>`).
-- stdio-Server erhalten nur die in `envKeys` deklarierten Vault-Keys plus
-  `PATH`, `HOME` und `TMP`.
-- Nur Server für die erkannten Sprachen werden angebunden; maximal 24
-  `mcp__<server>__<tool>`-Tools pro Turn.
-- Jeder MCP-`tools/call` läuft durch die normale Read-only-Policy,
-  HITL-Bestätigung und System-1-Risikobewertung.
+Sicherheits- und Lifecycle-Regeln:
+
+- Start lazy beim ersten Tool-/Lookup-Aufruf; Stopp nach `idleTimeoutSeconds` (Default `120`) oder sofort beim Deaktivieren/Entfernen des Plugins.
+- Höchstens `maxConcurrentMcpServers` (Default `3`) laufen gleichzeitig; nach Fehlern folgt ein 5-minütiger Cooldown.
+- Server sehen ausschließlich den aktiven Workspace als MCP-`roots` (`file://<workspace>`).
+- **Vault-Isolation**: Coding- und Plugin-Server laufen mit `forwardVaultEnv: false` und erhalten nur deklarierte `envKeys` bzw. `${VAULT:KEY}`-Templates in `env`/`headers` (ohne zufälligen Bearer-Fallback). Wallet-/Intern-Keys (`wallet_private_key`, `wallet_seed`, `wallet_mnemonic`, `binance_secret_key`, `auth_token`, `_*`) sowie `mcp_oauth_*` sind grundsätzlich gesperrt.
+- **OAuth 2.1 (PKCE S256)**: Remote-HTTP-MCPs mit `oauth.authRef` unterstützen Discovery (RFC 9728 / RFC 8414), optionale Dynamic Client Registration (RFC 7591), Loopback-Callback auf `127.0.0.1:0` mit Constant-Time-`state`-Prüfung, Vault-Speicherung (`mcp_oauth_<authRef>`), automatisches Token-Refresh sowie einmaliges `401`-Retry. Status-Responses geben niemals Tokens zurück.
+- **Progressive Discovery & allgemeine Nutzung**: Nicht-codierende MCP-Server funktionieren auch bei `coding.enabled: false`, solange `coding.mcpEnabled: true` ist. Auf Coding-Routen werden höchstens 24 `mcp__<server>__<tool>`-Tools injiziert; außerhalb davon nutzen Agenten `mcp_list_servers` → `mcp_describe_server` → `mcp_call` ohne Prompt-Bloat.
+- **HITL & System-1**: Jeder MCP-`tools/call` (sowohl `mcp__*` als auch `mcp_call`) läuft durch die Read-only-Prüfung (fail-closed anhand `readOnlyTools` des Zielservers), HITL-Bestätigung und System-1-Risikobewertung.
+- **Kuratiertes Preset-Angebot (MCP-Katalog)** unter **Einstellungen → Toolbox → Plugins**:
+  - **Context7** (`@upstash/context7-mcp@latest`, `CONTEXT7_API_KEY` optional)
+  - **Playwright** (`@playwright/mcp@latest --isolated --headless`)
+  - **GitHub (Remote MCP)** (`https://api.githubcopilot.com/mcp/`, `GITHUB_PERSONAL_ACCESS_TOKEN`)
+  - **PostgreSQL** (`@microsoft/postgres-mcp run`, `POSTGRES_DATABASE_URL` optional — Read-Only-DB-Rolle/`--access-mode ro` empfohlen; ersetzt das archivierte Referenzpaket)
+  - **Supabase** (`https://mcp.supabase.com/mcp`, OAuth 2.1)
+  - **Slack** (`https://mcp.slack.com/mcp`, OAuth 2.1; ersetzt das archivierte `@modelcontextprotocol/server-slack`)
+- **`ui://`-MCP-Apps**: `ghost_mcp_list_resources` und `ghost_mcp_read_resource` funktionieren für Ontologie-, Plugin- und Skill-MCPs.
 
 ---
 
@@ -171,7 +178,10 @@ HTTP**.
 |---|---|---|
 | `ghost_coding_route` | Vorschau auf Agent, Endpunkt, MCP-Server und Sprachen | ja |
 | `ghost_lookup_docs` | Doku/Signaturen on demand über den Sprach-MCP (max. 2500 Zeichen) | ja |
-| `mcp_call` | Expliziter, allowlisteter MCP-Tool-Aufruf | nein |
+| `mcp_list_servers` | Kompakter Index aller Ontologie-, Plugin- und Skill-MCP-Server (inkl. fehlender Vault-Key-Namen) | ja |
+| `mcp_describe_server` | Lazy Tool-Liste und kompakte Parameter-Hinweise für *einen* aktivierten MCP-Server (max. 6000 Zeichen) | ja |
+| `mcp_call` | Expliziter, allowlisteter MCP-Tool-Aufruf (Read-only-Prüfung fail-closed via `readOnlyTools`) | nein |
+| `ghost_mcp_list_resources` / `ghost_mcp_read_resource` | `ui://`-MCP-App-Ressourcen aus Ontologie-, Plugin- und Skill-MCPs lesen (CSP-Sandbox) | ja |
 | `apply_patch` | Kompakte atomare `SEARCH/REPLACE`-Blöcke mit Verifikation | nein |
 
 `apply_patch` und `edit_file` verifizieren die geschriebene Datei über den
@@ -237,6 +247,8 @@ dokumentiert:
 - `coding.status`
 - `coding.endpoints.list` / `.probe` / `.update`
 - `coding.mcp.list` / `.setEnabled` / `.stop`
+- `mcp.catalog.list` / `.install`
+- `mcp.oauth.start` / `.status` / `.disconnect`
 - Event `coding.changed`
 
 ---

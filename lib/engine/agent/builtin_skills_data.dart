@@ -134,13 +134,15 @@ Commands execute with `runInShell: false` using explicit `command` + `args` and 
 ''',
     "docs/mcp-servers.md": r'''# Ghost MCP Server Configurations
 
-Ghost supports lazy stdio/HTTP MCP servers managed by `McpClientManager`:
-- Started lazily on first tool or resource call; stopped after `coding.mcpIdleTimeoutSeconds`.
+Ghost supports lazy stdio/HTTP MCP servers across ontology nodes (`mcpserver:*`), opt-in plugin bundles (`~/.ghost/plugins/<name>/mcp_config.json` → `pluginmcp:<plugin>:<id>`), and authorized MCP skills (`skillmcp:<slug>`):
+- Plugin MCP servers start **disabled** until opted into `plugins.enabledMcpServers` (and stop immediately when the plugin is disabled/removed).
+- Started lazily on first tool or resource call; stopped after `coding.mcpIdleTimeoutSeconds`. Non-coding MCPs work whenever `coding.mcpEnabled` is true (even if `coding.enabled` is false).
 - Sandboxed via `roots/list` returning only `file://<active workspace>`.
-- Environment receives only vault keys listed in `envKeys` plus safe `PATH`/`HOME`/`TMP`.
-- Tool names are injected as `mcp__<server>__<tool>`.
-- UI/app resources (`ui://...`) can be inspected with `ghost_mcp_list_resources` and `ghost_mcp_read_resource`.
-- Every `tools/call` runs through `Agent._executeToolWithHITL` and System-1 payload scoring.
+- Vault isolation: coding/plugin servers use `forwardVaultEnv: false` with `envKeys` or `${VAULT:KEY}` templates in `env`/`headers`; wallet keys, `auth_token`, and `mcp_oauth_*` are always blocked.
+- OAuth 2.1 (PKCE S256): remote HTTP servers declare `"oauth": { "authRef": "<id>" }` for RFC 9728/8414 discovery, optional RFC 7591 DCR, Vault token storage, refresh, and `401` retry.
+- Progressive disclosure: use `mcp_list_servers` → `mcp_describe_server` → `mcp_call` outside coding routes; coding routes inject `mcp__<server>__<tool>`.
+- UI/app resources (`ui://...`) work across all sources via `ghost_mcp_list_resources` and `ghost_mcp_read_resource`.
+- Every `tools/call` runs through `Agent._executeToolWithHITL` (fail-closed `readOnlyTools` check) and System-1 payload scoring.
 ''',
     "docs/plugins.md": r'''# Ghost Plugins (`~/.ghost/plugins/<name>/`)
 
@@ -335,8 +337,9 @@ All diagnostic logs go to `stderr`; `stdout` carries strictly JSON-RPC 2.0.
 - **Explicit Model Pin**: `session.modelExplicit == true` (set via UI model picker or `overrideModel: true`) disables auto routing; choosing `"auto"` / empty clears the pin.
 - **Local Tier Tool Policy**: On `costTier == local` (e.g., Ollama / llama.cpp 3B), tools narrow to `read_file`, `apply_patch`, `edit_file`, `list_dir`, plus active `mcp__*`, and max 1 tool call per step.
 - **Schema Enforcement**: `gbnf → json_schema → native_tools → plain` fallback chain.
-- **Lazy MCP Servers**: `McpClientManager` starts servers on first use, exposes only `file://<active workspace>` via `roots/list`, forwards only declared vault `envKeys`, supports `resources/list` + `resources/read` (`ui://`), and closes servers on idle timeout or workspace switch.
-- **Tools**: `ghost_coding_route`, `ghost_lookup_docs`, `mcp_call`, `apply_patch`, `ghost_mcp_list_resources`, `ghost_mcp_read_resource`.
+- **Lazy MCP Servers (Ontology, Plugins & Skills)**: `McpClientManager` starts servers on first use, exposes only `file://<active workspace>` via `roots/list`, isolates vault keys (`forwardVaultEnv: false`, `${VAULT:KEY}` templates, blocks wallet/`mcp_oauth_*` keys), supports `resources/list` + `resources/read` (`ui://`) across all sources, and closes servers on idle timeout, plugin disable/remove, or workspace switch.
+- **Opt-In Plugin `mcp_config.json`, Catalog & OAuth 2.1**: Plugin MCP servers (`pluginmcp:<plugin>:<id>`) start disabled until added to `plugins.enabledMcpServers`. The curated **MCP Catalog** (`mcp.catalog.list`/`.install`) offers Context7, Playwright, GitHub Remote MCP, PostgreSQL (`@microsoft/postgres-mcp`), Supabase (OAuth 2.1), and Slack (OAuth 2.1). `McpOAuthClient` implements RFC 9728/8414 discovery, optional RFC 7591 DCR, PKCE S256 loopback callback, Vault token persistence, refresh, and one `401` retry.
+- **Tools**: `ghost_coding_route`, `ghost_lookup_docs`, `mcp_list_servers`, `mcp_describe_server`, `mcp_call`, `apply_patch`, `ghost_mcp_list_resources`, `ghost_mcp_read_resource`.
 ''',
     "references/ontology-security.md": r'''# Ontology, System-1 & HITL Security
 

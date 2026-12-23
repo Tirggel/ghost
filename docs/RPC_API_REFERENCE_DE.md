@@ -391,13 +391,13 @@ Aktualisiert einen Endpunkt-Knoten in der Ontologie. Mindestens ein änderbares 
 - Sendet `coding.changed` mit `{"action": "endpoint.update"}`.
 
 ### `coding.mcp.list`
-Listet konfigurierte MCP-Server.
+Listet konfigurierte MCP-Server (Ontologie-Knoten und aktive Plugin-`mcp_config.json`-Server).
 **Antwort:**
-- `servers`: Array aus `{key, label, transport, command, args, url, enabled, languages, idleTimeoutSeconds, lookupTools, verifyTools, state}`.
-  `state` ist eins von `idle | running | cooldown | disabled`.
+- `servers`: Array aus `{key, label, source, pluginName?, transport, command, args, url, enabled, languages, categories, idleTimeoutSeconds, lookupTools, verifyTools, missingVaultKeys, authRef?, oauth?, state}`.
+  `source` ist `ontology | plugin | skill`; `state` ist `idle | running | cooldown | disabled`. `oauth` enthält ausschließlich nicht-geheime Felder (`{connected, expired, hasRefreshToken, pending, expiresAt?, scope?}`).
 
 ### `coding.mcp.setEnabled`
-Aktiviert oder deaktiviert einen MCP-Server (`key`: String, `enabled`: Bool). Deaktivieren stoppt einen laufenden Server.
+Aktiviert oder deaktiviert einen Ontologie- oder Plugin-MCP-Server (`key`: String, `enabled`: Bool). Deaktivieren stoppt einen laufenden Server; Plugin-Toggles (`pluginmcp:*`) werden in `config.plugins.enabledMcpServers` persistiert.
 **Antwort:**
 - `status`: `"ok"`, `servers`: vollständige Liste.
 - Sendet `coding.changed` mit `{"action": "mcp.toggle"}`.
@@ -624,7 +624,7 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 - `agent.runs_changed`: Laufende Subagenten aktualisiert `{ "activeCount": 2 }`
 - `workspaces.changed`: Projekt hinzugefügt, erstellt, ausgewählt, entfernt oder synchronisiert `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`
 - `config.changed` / `skills.changed` / `plugins.changed` / `design.changed`: Konfigurations-, Plugin- oder Asset-Änderungen
-- `coding.changed`: Inferenz-Endpunkt oder MCP-Server geändert `{ "action": "endpoint.update"|"mcp.toggle"|"mcp.stop" }`
+- `coding.changed`: Inferenz-Endpunkt oder MCP-Server geändert `{ "action": "endpoint.update"|"mcp.toggle"|"mcp.stop"|"mcp.catalog.install"|"mcp.oauth.disconnect" }`
 - `ontology.changed`: Änderungen an Knoten, Kanten oder Regeln im Knowledge Graph
 - `automations.changed`: Automation erstellt, aktualisiert, gelöscht oder Status geändert `{ "automationId": "...", "action": "..." }`
 - `automations.run_updated`: Live-Updates zu einem Automation-Lauf `{ "automationId": "...", "run": { ... } }`
@@ -640,13 +640,18 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 
 Implementiert im [`PluginRouter`](../lib/engine/gateway/plugin_router.dart):
 
-- `plugins.list`: Listet installierte Plugin-Bundles (`~/.ghost/plugins/`), `hooksEnabled`, `loadWorkspaceRules` und `trustedWorkspaceHooks`.
-- `plugins.setEnabled`: `{ "name": "...", "enabled": true|false }` — aktiviert/deaktiviert ein Bundle (Opt-Out via `plugins.disabled[]`).
-- `plugins.remove`: `{ "name": "..." }` — entfernt ein Bundle traversal-sicher.
-- `plugins.importZip`: `{ "zipBase64": "..." }` — importiert ein Plugin-ZIP (Traversal-Einträge werden verworfen).
+- `plugins.list`: Listet installierte Plugin-Bundles (`~/.ghost/plugins/`, inkl. `mcpServers[]` je Plugin mit Status, `missingVaultKeys` und nicht-geheimem `oauth`-Status), `enabledMcpServers`, `hooksEnabled`, `loadWorkspaceRules` und `trustedWorkspaceHooks`.
+- `plugins.setEnabled`: `{ "name": "...", "enabled": true|false }` — aktiviert/deaktiviert ein Bundle (Opt-Out via `plugins.disabled[]`; Deaktivieren stoppt laufende `pluginmcp:<name>:*`-Server).
+- `plugins.remove`: `{ "name": "..." }` — entfernt ein Bundle traversal-sicher (stoppt zugehörige MCP-Server und bereinigt `enabledMcpServers`).
+- `plugins.importZip`: `{ "zipBase64": "..." }` — importiert ein Plugin-ZIP (Traversal-Einträge werden verworfen; importierte MCP-Server starten deaktiviert).
 - `plugins.setHooksEnabled`: `{ "enabled": true|false }` — Master-Schalter für `hooks.json`.
 - `plugins.setRulesEnabled`: `{ "enabled": true|false }` — steuert automatisches Laden von `GEMINI.md`/`AGENTS.md` (nur Projekt-Workspaces) und Plugin-`rules/*.md` (48 KB/Datei, 96 KB Gesamtbudget).
 - `plugins.trustWorkspaceHooks`: `{ "workspaceDir": "...", "trusted": true|false }` — verwaltet das Opt-in-Trust-Gate für workspace-lokale `.ghost/hooks.json`.
+- `mcp.catalog.list`: Listet kuratierte offizielle MCP-Katalog-Presets (`context7`, `playwright`, `github`, `postgres`, `supabase`, `slack`) inkl. `installed`, `enabled`, `missingVaultKeys`, `requiresOAuth` und nicht-geheimem `oauth`-Status.
+- `mcp.catalog.install`: `{ "id": "...", "secrets"?: { ... }, "overwrite"?: false }` — schreibt ein reversibles Bundle unter `~/.ghost/plugins/mcp-<id>/` (startet deaktiviert); `secrets` akzeptiert nur vom Preset deklarierte, nicht blockierte Vault-Keys.
+- `mcp.oauth.start`: `{ "serverKey": "...", "clientId"?: "...", "clientSecret"?: "...", "scopes"?: [...] }` — startet einen OAuth-2.1-Loopback-Flow (`127.0.0.1:0`, PKCE S256) mit RFC-9728/8414-Discovery und optionaler RFC-7591-Registrierung; gibt `{ authRef, authorizationUrl, redirectUri }` zurück.
+- `mcp.oauth.status`: `{ "serverKey": "..." }` — liefert den nicht-geheimen OAuth-Status (`connected`, `expired`, `hasRefreshToken`, `pending`, `expiresAt?`, `scope?`).
+- `mcp.oauth.disconnect`: `{ "serverKey": "..." }` — bricht laufende Flows ab, löscht den Vault-Token (`mcp_oauth_*`) und schließt die aktive Verbindung.
 
 ---
 

@@ -1592,6 +1592,7 @@ class WorkspacesConfig {
 class PluginsConfig {
   const PluginsConfig({
     this.disabled = const [],
+    this.enabledMcpServers = const [],
     this.hooksEnabled = true,
     this.loadWorkspaceRules = true,
     this.trustedWorkspaceHooks = const [],
@@ -1601,6 +1602,11 @@ class PluginsConfig {
     return PluginsConfig(
       disabled: (json['disabled'] as List<dynamic>?)
               ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
+      enabledMcpServers: (json['enabledMcpServers'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim().toLowerCase())
               .where((e) => e.isNotEmpty)
               .toList() ??
           const [],
@@ -1617,6 +1623,10 @@ class PluginsConfig {
   /// Opt-out list of disabled plugin names under `~/.ghost/plugins/`.
   final List<String> disabled;
 
+  /// Opt-in list of enabled plugin MCP server keys (`pluginmcp:<plugin>:<id>`).
+  /// Imported plugin MCP servers stay disabled until explicitly enabled here.
+  final List<String> enabledMcpServers;
+
   /// Master toggle for lifecycle hooks (`hooks.json`).
   final bool hooksEnabled;
 
@@ -1629,6 +1639,7 @@ class PluginsConfig {
 
   Map<String, dynamic> toJson() => {
         'disabled': disabled,
+        'enabledMcpServers': enabledMcpServers,
         'hooksEnabled': hooksEnabled,
         'loadWorkspaceRules': loadWorkspaceRules,
         'trustedWorkspaceHooks': trustedWorkspaceHooks,
@@ -1636,12 +1647,14 @@ class PluginsConfig {
 
   PluginsConfig copyWith({
     List<String>? disabled,
+    List<String>? enabledMcpServers,
     bool? hooksEnabled,
     bool? loadWorkspaceRules,
     List<String>? trustedWorkspaceHooks,
   }) {
     return PluginsConfig(
       disabled: disabled ?? this.disabled,
+      enabledMcpServers: enabledMcpServers ?? this.enabledMcpServers,
       hooksEnabled: hooksEnabled ?? this.hooksEnabled,
       loadWorkspaceRules: loadWorkspaceRules ?? this.loadWorkspaceRules,
       trustedWorkspaceHooks:

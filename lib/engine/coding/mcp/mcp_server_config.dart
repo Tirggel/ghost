@@ -15,6 +15,13 @@ enum McpTransport {
   http,
 }
 
+/// Origin of an [McpServerConfig].
+enum McpServerSource {
+  ontology,
+  plugin,
+  skill,
+}
+
 /// Parsed `McpServer` definition.
 class McpServerConfig {
   const McpServerConfig({
@@ -26,7 +33,10 @@ class McpServerConfig {
     this.cwd,
     this.url = '',
     this.envKeys = const [],
+    this.envTemplates = const {},
+    this.headerTemplates = const {},
     this.languages = const {},
+    this.categories = const [],
     this.lookupTools = const [],
     this.verifyTools = const [],
     this.readOnlyTools = const [],
@@ -37,6 +47,11 @@ class McpServerConfig {
     this.maxTools = 40,
     this.enabled = true,
     this.forwardVaultEnv = false,
+    this.source = McpServerSource.ontology,
+    this.pluginName,
+    this.authRef,
+    this.oauthClientId,
+    this.oauthScopes = const [],
   });
 
   factory McpServerConfig.fromNode(OntologyNode node) {
@@ -57,6 +72,9 @@ class McpServerConfig {
     }
 
     final cwd = (meta['cwd'] as String?)?.trim();
+
+    final authRef = (meta['authRef'] as String?)?.trim();
+    final oauthClientId = (meta['oauthClientId'] as String?)?.trim();
 
     return McpServerConfig(
       canonicalKey: node.canonicalKey,
@@ -83,6 +101,10 @@ class McpServerConfig {
           _asInt(meta['callTimeoutMs'], 60000, min: 1000, max: 900000),
       maxTools: _asInt(meta['maxTools'], 40, min: 1, max: 200),
       enabled: meta['enabled'] as bool? ?? true,
+      authRef: authRef == null || authRef.isEmpty ? null : authRef,
+      oauthClientId:
+          oauthClientId == null || oauthClientId.isEmpty ? null : oauthClientId,
+      oauthScopes: _asStringList(meta['oauthScopes']),
     );
   }
 
@@ -104,7 +126,14 @@ class McpServerConfig {
   /// process. Nothing else from the vault leaks into MCP servers.
   final List<String> envKeys;
 
+  /// Literal env vars or `${VAULT:KEY}` templates for stdio servers.
+  final Map<String, String> envTemplates;
+
+  /// Literal HTTP headers or `${VAULT:KEY}` templates for HTTP servers.
+  final Map<String, String> headerTemplates;
+
   final Set<String> languages;
+  final List<String> categories;
   final List<String> lookupTools;
   final List<String> verifyTools;
   final List<String> readOnlyTools;
@@ -120,6 +149,50 @@ class McpServerConfig {
   /// the full Ghost vault environment (API keys, PATH, etc.) instead of only
   /// [envKeys].
   final bool forwardVaultEnv;
+
+  final McpServerSource source;
+  final String? pluginName;
+
+  /// Optional OAuth 2.1 token identifier stored in Vault as `mcp_oauth_<authRef>`.
+  final String? authRef;
+  final String? oauthClientId;
+  final List<String> oauthScopes;
+
+  bool get usesOAuth => authRef != null && authRef!.isNotEmpty;
+
+  McpServerConfig copyWith({
+    bool? enabled,
+  }) {
+    return McpServerConfig(
+      canonicalKey: canonicalKey,
+      label: label,
+      transport: transport,
+      command: command,
+      args: args,
+      cwd: cwd,
+      url: url,
+      envKeys: envKeys,
+      envTemplates: envTemplates,
+      headerTemplates: headerTemplates,
+      languages: languages,
+      categories: categories,
+      lookupTools: lookupTools,
+      verifyTools: verifyTools,
+      readOnlyTools: readOnlyTools,
+      allowedTools: allowedTools,
+      idleTimeoutSeconds: idleTimeoutSeconds,
+      startupTimeoutMs: startupTimeoutMs,
+      callTimeoutMs: callTimeoutMs,
+      maxTools: maxTools,
+      enabled: enabled ?? this.enabled,
+      forwardVaultEnv: forwardVaultEnv,
+      source: source,
+      pluginName: pluginName,
+      authRef: authRef,
+      oauthClientId: oauthClientId,
+      oauthScopes: oauthScopes,
+    );
+  }
 
   bool get isStdio => transport == McpTransport.stdio;
 
@@ -152,11 +225,15 @@ class McpServerConfig {
         if (cwd != null) 'cwd': cwd,
         if (url.isNotEmpty) 'url': url,
         if (envKeys.isNotEmpty) 'envKeys': envKeys,
+        if (categories.isNotEmpty) 'categories': categories,
         'languages': languages.toList(),
         if (lookupTools.isNotEmpty) 'lookupTools': lookupTools,
         if (verifyTools.isNotEmpty) 'verifyTools': verifyTools,
         if (readOnlyTools.isNotEmpty) 'readOnlyTools': readOnlyTools,
         if (allowedTools.isNotEmpty) 'allowedTools': allowedTools,
+        if (authRef != null) 'authRef': authRef,
+        if (oauthClientId != null) 'oauthClientId': oauthClientId,
+        if (oauthScopes.isNotEmpty) 'oauthScopes': oauthScopes,
         'idleTimeoutSeconds': idleTimeoutSeconds,
         'startupTimeoutMs': startupTimeoutMs,
         'callTimeoutMs': callTimeoutMs,

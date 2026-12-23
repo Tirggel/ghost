@@ -283,6 +283,8 @@ class SlashCommandToolPolicy {
     'ghost_load_skill',
     'ghost_coding_route',
     'ghost_lookup_docs',
+    'mcp_list_servers',
+    'mcp_describe_server',
     'web_search',
     'web_fetch',
   };

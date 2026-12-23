@@ -748,6 +748,8 @@ class Agent {
         'ghost_load_skill',
         'ghost_coding_route',
         'ghost_lookup_docs',
+        'mcp_list_servers',
+        'mcp_describe_server',
         'mcp_call',
         'apply_patch',
         'edit_file',
@@ -2005,8 +2007,9 @@ class Agent {
           'execute_token_swap',
         ];
         final isMcpCall = _isMcpToolCall(call.name);
-        final isReadOnlyMcp =
-            isMcpCall && (coding?.isReadOnlyMcpTool(call.name) ?? false);
+        final isReadOnlyMcp = isMcpCall &&
+            (coding?.isReadOnlyMcpInvocation(call.name, call.arguments) ??
+                false);
         if (sensitiveTools.contains(call.name) ||
             (isMcpCall && !isReadOnlyMcp)) {
           requiresHitl = true;
@@ -2528,6 +2531,8 @@ class Agent {
     'ghost_load_skill',
     'ghost_coding_route',
     'ghost_lookup_docs',
+    'mcp_list_servers',
+    'mcp_describe_server',
     'list_skills',
     'read_file',
     'read',

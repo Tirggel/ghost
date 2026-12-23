@@ -517,6 +517,15 @@ class InternalGatewayManager {
       CodingRpcRouter(
         gateway: _server!,
         runtime: _agentManager!.codingRuntime,
+        onSaveEnabledPluginMcpServers: (enabledServers) async {
+          final nextConfig = _agentManager!.config.copyWith(
+            plugins: _agentManager!.config.plugins.copyWith(
+              enabledMcpServers: enabledServers,
+            ),
+          );
+          await saveConfig(nextConfig, configPath);
+          await _agentManager!.updateConfig(nextConfig);
+        },
       ).register();
 
       AutomationRouter(
