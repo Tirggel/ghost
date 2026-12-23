@@ -9,6 +9,9 @@ import 'package:logging/logging.dart';
 import '../config/config.dart';
 import '../coding/coding_ontology_seeder.dart';
 import '../coding/coding_runtime.dart';
+import '../customizations/hook_runner.dart';
+import '../customizations/plugin_manager.dart';
+import '../customizations/rules_loader.dart';
 import '../config/io.dart';
 import '../config/secure_storage.dart';
 import '../models/message.dart';
@@ -65,6 +68,21 @@ class AgentManager {
     this.taskManager,
   }) {
     skillManager = SkillManager(stateDir: stateDir, storage: storage);
+    pluginManager = PluginManager(
+      stateDir: stateDir,
+      disabledPlugins: config.plugins.disabled,
+    );
+    hookRunner = HookRunner(
+      stateDir: stateDir,
+      enabled: config.plugins.hooksEnabled,
+      trustedWorkspaceHooks: config.plugins.trustedWorkspaceHooks,
+    );
+    rulesLoader = RulesLoader(
+      enabled: config.plugins.loadWorkspaceRules,
+    );
+    skillManager.pluginSkillsResolver = pluginManager.getActivePluginSkillRoots;
+    hookRunner.pluginHookFilesResolver = pluginManager.getActivePluginHookFiles;
+    rulesLoader.pluginRuleFilesResolver = pluginManager.getActivePluginRuleFiles;
     designSystemManager = DesignSystemManager(stateDir: stateDir);
     memoryEngine = MemoryEngine(
       config: config.memory,
@@ -133,6 +151,9 @@ class AgentManager {
 
   late Agent defaultAgent;
   late final SkillManager skillManager;
+  late final PluginManager pluginManager;
+  late final HookRunner hookRunner;
+  late final RulesLoader rulesLoader;
   late final DesignSystemManager designSystemManager;
   late final MemoryEngine memoryEngine;
   late final RAGMemoryEngine ragMemoryEngine;
@@ -175,8 +196,9 @@ class AgentManager {
       await ontologyStoreService.initialize(sharedStore: ragMemoryEngine.store);
       await ontologyStoreService.syncUserProfile(config.user);
     });
-    final skillsFuture = skillManager
+    final skillsFuture = pluginManager
         .initialize()
+        .then((_) => skillManager.initialize())
         .then((_) => skillManager.loadSkillsWithContent());
     final designSystemFuture = designSystemManager.initialize().then((_) async {
       if (config.agent.designSystem.isEmpty) return '';
@@ -224,6 +246,8 @@ class AgentManager {
       thinkingMode: config.agent.thinkingMode,
       coding: codingRuntime,
       securityBridge: securityBridge,
+      hookRunner: hookRunner,
+      rulesLoader: rulesLoader,
     );
     _defaultAgentReady = true;
 
@@ -365,6 +389,8 @@ class AgentManager {
           thinkingMode: agentConfig.thinkingMode,
           coding: codingRuntime,
           securityBridge: securityBridge,
+          hookRunner: hookRunner,
+          rulesLoader: rulesLoader,
         );
 
         _customAgents[agentConfig.id] = agent;
@@ -741,6 +767,11 @@ class AgentManager {
     defaultAgent.security = config.security;
     defaultAgent.userConfig = config.user;
     codingRuntime.updateConfig(config, workspaceDir: workspaceDir);
+    pluginManager.updateDisabledPlugins(config.plugins.disabled);
+    unawaited(pluginManager.listPlugins());
+    hookRunner.enabled = config.plugins.hooksEnabled;
+    hookRunner.trustedWorkspaceHooks = config.plugins.trustedWorkspaceHooks;
+    rulesLoader.enabled = config.plugins.loadWorkspaceRules;
     defaultAgent.autonomousPayments = config.billing.autonomous;
     defaultAgent.thinkingMode = config.agent.thinkingMode;
 
@@ -1424,6 +1455,7 @@ class AgentManager {
     _skillsSubscription?.cancel();
     _skillInstalledSubscription?.cancel();
     _skillDeletedSubscription?.cancel();
+    pluginManager.dispose();
     _configChangedController.close();
     activeRunTracker.dispose();
     System1Service.instance.dispose();

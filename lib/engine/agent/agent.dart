@@ -35,6 +35,8 @@ import '../infra/errors.dart';
 import '../coding/hitl_loop_guard.dart';
 import '../coding/tool_call_batch.dart';
 import '../channels/security_channel_bridge.dart';
+import '../customizations/hook_runner.dart';
+import '../customizations/rules_loader.dart';
 
 final _log = Logger('Ghost.Agent');
 
@@ -82,6 +84,8 @@ class Agent {
     this.thinkingMode = 'auto',
     this.coding,
     this.securityBridge,
+    this.hookRunner,
+    this.rulesLoader,
     Future<double?> Function({required String premise, required String hypothesis})?
         system1NoulOverride,
     Future<double?> Function({required String premise, required String hypothesis})?
@@ -116,6 +120,8 @@ class Agent {
   /// Optional coding subsystem (routing, MCP, verification). Null disables all
   /// coding features for this agent (behavior identical to pre-coding Ghost).
   final CodingRuntime? coding;
+  final HookRunner? hookRunner;
+  final RulesLoader? rulesLoader;
   ChannelSecurityBridge? securityBridge;
   SecurityConfig security;
   UserConfig userConfig;
@@ -700,6 +706,9 @@ class Agent {
         boostPerspectives: boostPerspectives,
       );
       final acpContextSection = acpContext.isNotEmpty ? '\n\n$acpContext' : '';
+      final workspaceRulesSection = (rulesLoader != null && rulesLoader!.enabled)
+          ? rulesLoader!.buildPromptSection(workspaceDir: effectiveWorkspaceDir)
+          : '';
 
       String buildCurrentSystemPrompt() {
         final availableSkillsIndex = _buildAvailableSkillsIndex();
@@ -710,6 +719,7 @@ class Agent {
           timeStr: turnTimeStr,
           codingWorkspaceDir: codingRoute == null ? null : effectiveWorkspaceDir,
           restrictNetwork: security.restrictNetwork,
+          workspaceRulesSection: workspaceRulesSection,
           contextString: contextString,
           ontologyContextString: ontologyContextString,
           acpContextSection: acpContextSection,
@@ -1980,6 +1990,7 @@ class Agent {
           'edit_file',
           'apply_patch',
           'delete_file',
+          'session_delete',
           'github',
           'github_pr',
           'github_commit',
@@ -2410,32 +2421,64 @@ class Agent {
 
     final effectiveWorkspaceDir = callWorkspaceDir;
 
+    // Lifecycle Hook: PreToolUse (runs strictly AFTER System-1 & HITL checks,
+    // so hooks can only add extra blocks — never bypass security gates).
+    if (hookRunner != null && hookRunner!.enabled) {
+      final preHook = await hookRunner!.run(
+        event: HookEvent.preToolUse,
+        workspaceDir: effectiveWorkspaceDir,
+        toolName: call.name,
+        payload: {'arguments': call.arguments, 'sessionId': sessionId},
+      );
+      if (preHook.blocked) {
+        return ToolResult.error(
+          'BLOCKED BY LIFECYCLE HOOK: ${preHook.blockReason}',
+        );
+      }
+    }
+
     // Injected MCP tools (`mcp__*`) are not part of the global registry:
     // dispatch them to the lazy MCP client instead (after all HITL/System-1
     // gates above). The generic `mcp_call` tool lives in [registry].
+    final ToolResult toolResult;
     if (call.name.startsWith('mcp__') && coding != null) {
-      return coding!.callMcpTool(
+      toolResult = await coding!.callMcpTool(
         toolName: call.name,
         arguments: call.arguments,
         workspaceDir: effectiveWorkspaceDir,
         sessionId: sessionId,
       );
+    } else {
+      toolResult = await registry.execute(
+        call.name,
+        call.arguments,
+        ToolContext(
+          sessionId: sessionId,
+          agentId: id,
+          workspaceDir: effectiveWorkspaceDir,
+          stateDir: stateDir,
+          activeProvider: activeProvider,
+          browserHeadless: browserHeadless,
+          restrictNetwork: security.restrictNetwork,
+          coding: coding,
+        ),
+      );
     }
 
-    return registry.execute(
-      call.name,
-      call.arguments,
-      ToolContext(
-        sessionId: sessionId,
-        agentId: id,
-        workspaceDir: effectiveWorkspaceDir,
-        stateDir: stateDir,
-        activeProvider: activeProvider,
-        browserHeadless: browserHeadless,
-        restrictNetwork: security.restrictNetwork,
-        coding: coding,
-      ),
-    );
+    if (hookRunner != null && hookRunner!.enabled) {
+      unawaited(
+        hookRunner!.run(
+          event: HookEvent.postToolUse,
+          workspaceDir: effectiveWorkspaceDir,
+          toolName: call.name,
+          payload: {
+            'sessionId': sessionId,
+            'isError': toolResult.isError,
+          },
+        ),
+      );
+    }
+    return toolResult;
   }
 
   /// Lightweight greeting detector used for the follow-up route decision.
@@ -3038,6 +3081,7 @@ class Agent {
     required String timeStr,
     String? codingWorkspaceDir,
     bool restrictNetwork = false,
+    String workspaceRulesSection = '',
     String contextString = '',
     String ontologyContextString = '',
     String acpContextSection = '',
@@ -3110,6 +3154,7 @@ class Agent {
         '$hitlSafetyInstruction'
         '$workspaceInstruction'
         '$codingWorkspaceInstruction'
+        '$workspaceRulesSection'
         '$availableSkillsIndex'
         '\n\n[SYSTEM: The current date and time is $timeStr]'
         '$contextString'

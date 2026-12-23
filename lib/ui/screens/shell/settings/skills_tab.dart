@@ -252,6 +252,7 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
               builder: (ctx) => _SkillEditDialog(
                 slug: slug,
                 name: (skill['name'] as String?) ?? slug,
+                readOnly: ((skill['source'] as String?) ?? 'user') != 'user',
               ),
             );
           },
@@ -333,9 +334,14 @@ class _SkillsTabState extends ConsumerState<SkillsTab> with SettingsSaveMixin {
 }
 
 class _SkillEditDialog extends ConsumerStatefulWidget {
-  const _SkillEditDialog({required this.slug, required this.name});
+  const _SkillEditDialog({
+    required this.slug,
+    required this.name,
+    this.readOnly = false,
+  });
   final String slug;
   final String name;
+  final bool readOnly;
 
   @override
   ConsumerState<_SkillEditDialog> createState() => _SkillEditDialogState();
@@ -372,31 +378,41 @@ class _SkillEditDialogState extends ConsumerState<_SkillEditDialog> {
   Widget build(BuildContext context) {
     return AppAlertDialog(
       title: Text(
-        'settings.skills.edit_title'.tr(namedArgs: {'name': widget.name}),
+        widget.readOnly
+            ? 'settings.skills.view_title'.tr(namedArgs: {'name': widget.name})
+            : 'settings.skills.edit_title'.tr(namedArgs: {'name': widget.name}),
       ),
       content: SizedBox(
         width: 800,
         height: 600,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : GhostCodeEditor(controller: _codeController, expands: true),
+            : GhostCodeEditor(
+                controller: _codeController,
+                expands: true,
+                readOnly: widget.readOnly,
+              ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text('common.cancel'.tr(), style: const TextStyle(color: AppColors.textDim)),
+          child: Text(
+            widget.readOnly ? 'common.close'.tr() : 'common.cancel'.tr(),
+            style: const TextStyle(color: AppColors.textDim),
+          ),
         ),
-        AppSaveButton(
-          onPressed: () async {
-            setState(() => _isSaving = true);
-            await ref
-                .read(configProvider.notifier)
-                .updateSkillMarkdown(widget.slug, _codeController.text);
-            if (context.mounted) Navigator.pop(context);
-          },
-          label: 'common.save',
-          isLoading: _isSaving,
-        ),
+        if (!widget.readOnly)
+          AppSaveButton(
+            onPressed: () async {
+              setState(() => _isSaving = true);
+              await ref
+                  .read(configProvider.notifier)
+                  .updateSkillMarkdown(widget.slug, _codeController.text);
+              if (context.mounted) Navigator.pop(context);
+            },
+            label: 'common.save',
+            isLoading: _isSaving,
+          ),
       ],
     );
   }

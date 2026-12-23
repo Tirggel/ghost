@@ -154,6 +154,15 @@ class _ChatInputFieldState extends ConsumerState<ChatInputField> {
       isImmediate: false,
     ),
     (
+      command: '/automation',
+      titleKey: 'chat.slash_commands.automation_title',
+      descKey: 'chat.slash_commands.automation_desc',
+      icon: Icons.schedule_outlined,
+      color: Colors.orangeAccent,
+      badgeKey: '',
+      isImmediate: false,
+    ),
+    (
       command: '/review',
       titleKey: 'chat.slash_commands.review_title',
       descKey: 'chat.slash_commands.review_desc',

@@ -61,6 +61,7 @@ class ConfigRouter {
     'vault',
     'sessions',
     'skills',
+    'plugins',
     'design',
     'automations',
     'memory',
@@ -1638,6 +1639,22 @@ class ConfigRouter {
           if (await skillsDir.exists()) {
             await _addDirectoryFiltered(encoder, skillsDir, 'skills');
           }
+          final policiesFile = File(p.join(ghostDir.path, 'skill_policies.json'));
+          if (await policiesFile.exists()) {
+            await encoder.addFile(policiesFile, 'skill_policies.json');
+          }
+        }
+
+        // 3.2. Plugins & Hooks
+        if (include('plugins')) {
+          final pluginsDir = Directory(p.join(ghostDir.path, 'plugins'));
+          if (await pluginsDir.exists()) {
+            await _addDirectoryFiltered(encoder, pluginsDir, 'plugins');
+          }
+          final hooksFile = File(p.join(ghostDir.path, 'hooks.json'));
+          if (await hooksFile.exists()) {
+            await encoder.addFile(hooksFile, 'hooks.json');
+          }
         }
 
         // 3.5. Design Systems
@@ -2284,6 +2301,9 @@ class ConfigRouter {
     'objectbox_ontology',
     backupManifestFileName,
     'skills',
+    'skill_policies.json',
+    'plugins',
+    'hooks.json',
     'design-systems',
     'automations',
     'memory',
@@ -2349,7 +2369,11 @@ class ConfigRouter {
       case SessionStore.backupFileName:
         return 'sessions';
       case 'skills':
+      case 'skill_policies.json':
         return 'skills';
+      case 'plugins':
+      case 'hooks.json':
+        return 'plugins';
       case 'design-systems':
         return 'design';
       case 'automations':
@@ -2401,7 +2425,14 @@ class ConfigRouter {
       await deleteIfExists('data-tressor.lock');
       await deleteIfExists(SessionStore.backupFileName);
     }
-    if (sections.contains('skills')) await deleteIfExists('skills');
+    if (sections.contains('skills')) {
+      await deleteIfExists('skills');
+      await deleteIfExists('skill_policies.json');
+    }
+    if (sections.contains('plugins')) {
+      await deleteIfExists('plugins');
+      await deleteIfExists('hooks.json');
+    }
     if (sections.contains('design')) await deleteIfExists('design-systems');
     if (sections.contains('automations')) await deleteIfExists('automations');
     if (sections.contains('memory')) {

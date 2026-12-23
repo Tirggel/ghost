@@ -43,7 +43,12 @@ export 'engine/agent/active_run_tracker.dart';
 export 'engine/agent/multi_agent_orchestrator.dart';
 export 'engine/agent/session_title_generator.dart';
 export 'engine/agent/slash_commands.dart';
+export 'engine/agent/ui_navigation.dart';
 export 'engine/agent/manager.dart'; // Wait, double engine? No, agent/manager.dart.
+export 'engine/agent/builtin_skills_loader.dart';
+export 'engine/customizations/hook_runner.dart';
+export 'engine/customizations/plugin_manager.dart';
+export 'engine/customizations/rules_loader.dart';
 export 'engine/agent/memory_system.dart';
 export 'engine/agent/ontology/agent_domain_taxonomy.dart';
 export 'engine/agent/ontology/ontology_models.dart';
@@ -78,6 +83,9 @@ export 'engine/tools/browser.dart';
 export 'engine/tools/memory.dart';
 export 'engine/tools/ontology.dart';
 export 'engine/tools/skills.dart';
+export 'engine/tools/swarm.dart';
+export 'engine/tools/generative_ui.dart';
+export 'engine/generative_ui/generative_ui.dart';
 export 'engine/tools/coding.dart';
 export 'engine/tools/agents.dart';
 export 'engine/tools/automations.dart';
@@ -113,6 +121,7 @@ export 'engine/gateway/swarm_router.dart';
 export 'engine/gateway/email_router.dart';
 export 'engine/gateway/workspace_router.dart';
 export 'engine/gateway/coding_router.dart';
+export 'engine/gateway/plugin_router.dart';
 
 // Email Integration
 export 'engine/email/email_models.dart';

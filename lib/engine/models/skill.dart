@@ -23,6 +23,8 @@ class Skill {
     this.hasNode = false,
     this.hasMcp = false,
     this.mcpCommand,
+    this.source = 'user',
+    this.pluginName,
   });
 
   factory Skill.fromJson(Map<String, dynamic> json) => _$SkillFromJson(json);
@@ -61,6 +63,16 @@ class Skill {
   final bool hasMcp;
   final String? mcpCommand;
 
+  /// Origin of this skill: `'user'`, `'builtin'`, or `'plugin'`.
+  final String source;
+
+  /// Name of the owning plugin when [source] is `'plugin'`.
+  final String? pluginName;
+
+  bool get isBuiltin => source == 'builtin';
+  bool get isPlugin => source == 'plugin';
+  bool get isUserManaged => source == 'user';
+
   Map<String, dynamic> toJson() => _$SkillToJson(this);
 
   Skill copyWith({
@@ -78,6 +90,8 @@ class Skill {
     bool? hasNode,
     bool? hasMcp,
     String? mcpCommand,
+    String? source,
+    String? pluginName,
   }) {
     return Skill(
       slug: slug ?? this.slug,
@@ -94,6 +108,8 @@ class Skill {
       hasNode: hasNode ?? this.hasNode,
       hasMcp: hasMcp ?? this.hasMcp,
       mcpCommand: mcpCommand ?? this.mcpCommand,
+      source: source ?? this.source,
+      pluginName: pluginName ?? this.pluginName,
     );
   }
 }

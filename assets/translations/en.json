@@ -71,7 +71,8 @@
     "status": "Status",
     "copy": "Copy",
     "close": "Close",
-    "search_placeholder": "Search..."
+    "search_placeholder": "Search...",
+    "not_connected": "Not connected to gateway."
   },
   "sidebar": {
     "start_conversation": "Start a new conversation",
@@ -817,7 +818,11 @@
       "policy_confirm_title": "Disable {gate} for skill?",
       "policy_confirm_content": "\"{name}\" is classified as a sensitive skill. Are you sure you want to turn off {gate}?\n\nNote: Real payment, swap, and order tools still require confirmation as a safety net.",
       "policy_confirm_disable": "Disable",
-      "policy_save_failed": "Could not save the skill policy: {error}"
+      "policy_save_failed": "Could not save the skill policy: {error}",
+      "source_builtin": "Built-in",
+      "source_plugin": "Plugin",
+      "view_readonly": "View read-only",
+      "view_title": "View skill (read-only): {name}"
     },
     "toolbox": {
       "tab": "Toolbox"
@@ -1032,6 +1037,25 @@
       "tx_sender": "Sender Address",
       "tx_save": "Save",
       "tx_cancel": "Cancel"
+    },
+    "plugins": {
+      "tab": "Plugins",
+      "title": "Plugins & Lifecycle Hooks",
+      "subtitle": "Manage toggleable plugin bundles (~/.ghost/plugins/) and optional lifecycle hooks.",
+      "import_zip": "Import Plugin ZIP",
+      "import_success": "Plugin imported successfully.",
+      "hooks_section": "Lifecycle Hooks",
+      "hooks_toggle": "Enable Hooks",
+      "hooks_desc": "Runs configured hooks.json rules (cannot bypass System-1 or HITL checks).",
+      "revoke_trust": "Revoke workspace trust",
+      "installed_section": "Installed Plugins",
+      "empty": "No plugin bundles installed yet. Place bundles in ~/.ghost/plugins/ or import a ZIP file.",
+      "remove_title": "Remove Plugin",
+      "remove_content": "Permanently delete plugin \"{name}\"?",
+      "skills_count": "{count} Skills",
+      "hooks_badge": "Hooks",
+      "rules_toggle": "Auto-load workspace & plugin rules",
+      "rules_desc": "Loads GEMINI.md / AGENTS.md (explicit project workspaces only) and plugin rules/*.md up to 48 KB per file (96 KB total budget)."
     }
   },
   "file_picker": {
@@ -1154,7 +1178,9 @@
       "fix_title": "/fix <Error / Finding>",
       "fix_desc": "Focused bugfix including root-cause analysis & test verification",
       "think_title": "/think <Question>",
-      "think_desc": "Deep architecture reasoning & trade-offs with Knowledge Graph (read-only)"
+      "think_desc": "Deep architecture reasoning & trade-offs with Knowledge Graph (read-only)",
+      "automation_title": "Automation",
+      "automation_desc": "Create, configure, or troubleshoot recurring scheduled automations"
     }
   },
   "wizard": {
@@ -1286,7 +1312,19 @@
     "steering_hint": "Send a steering note to the Swarm Board...",
     "send_steering": "Send",
     "fullscreen": "Fullscreen (Alt+S)",
-    "exit_fullscreen": "Exit Fullscreen (Alt+S)"
+    "exit_fullscreen": "Exit Fullscreen (Alt+S)",
+    "tab_overview": "Overview",
+    "tab_board": "Board",
+    "tab_members": "Members",
+    "tab_hive": "Hive",
+    "phase_label": "Phase",
+    "attention_header": "Needs Attention",
+    "workstreams_header": "Workstreams",
+    "no_workstreams": "No workstreams registered yet.",
+    "milestones_header": "Milestones",
+    "risks_header": "Risks & Blockers",
+    "hive_header": "Interaction Graph (@mentions)",
+    "hive_subtitle": "Shows direct communication between coordinator, workers, and verifier."
   },
   "kanban": {
     "title_board": "Kanban",
@@ -1460,5 +1498,11 @@
     "general_chat_tooltip": "Project-free chat mode (click to switch to a project)",
     "search_placeholder": "Search projects & chats...",
     "no_matching_projects": "No matching projects or chats found."
+  },
+  "generative_ui": {
+    "show_source": "Source",
+    "hide_source": "Hide source",
+    "open_sandbox": "Open in sandbox",
+    "sandbox_summary": "CSP-sandboxed HTML widget ({kb} KB, no network access)."
   }
 }

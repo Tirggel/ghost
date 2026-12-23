@@ -655,7 +655,7 @@ The gateway broadcasts real-time events to all authenticated clients:
 - `agent.session_deleted` / `agent.sessions_cleared`: Session deletion notifications
 - `agent.runs_changed`: Active subagent runs updated `{ "activeCount": 2 }`
 - `workspaces.changed`: Project added, created, selected, removed, or synced `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`
-- `config.changed` / `skills.changed` / `design.changed`: Configuration or asset updates
+- `config.changed` / `skills.changed` / `plugins.changed` / `design.changed`: Configuration, plugin, or asset updates
 - `coding.changed`: Inference endpoint or MCP server changed `{ "action": "endpoint.update"|"mcp.toggle"|"mcp.stop" }`
 - `ontology.changed`: Knowledge Graph nodes, edges, or rules updated
 - `automations.changed`: Automation created, updated, deleted, or run state changed `{ "automationId": "...", "action": "..." }`
@@ -665,6 +665,20 @@ The gateway broadcasts real-time events to all authenticated clients:
 - `kanban.changed`: Task created, updated, routed, moved, or deleted
 - `email.accountsChanged` / `email.changed`: Email account or mailbox updates
 - `gateway.error` / `gateway.log`: Channel errors and live gateway logs
+
+---
+
+## 🧩 Plugins, Lifecycle Hooks & Rules
+
+Implemented in [`PluginRouter`](../lib/engine/gateway/plugin_router.dart):
+
+- `plugins.list`: Lists installed plugin bundles (`~/.ghost/plugins/`), `hooksEnabled`, `loadWorkspaceRules`, and `trustedWorkspaceHooks`.
+- `plugins.setEnabled`: `{ "name": "...", "enabled": true|false }` — toggles a bundle (opt-out via `plugins.disabled[]`).
+- `plugins.remove`: `{ "name": "..." }` — removes a bundle safely (traversal-guarded).
+- `plugins.importZip`: `{ "zipBase64": "..." }` — imports a plugin ZIP archive (traversal entries are discarded).
+- `plugins.setHooksEnabled`: `{ "enabled": true|false }` — master toggle for `hooks.json`.
+- `plugins.setRulesEnabled`: `{ "enabled": true|false }` — toggles auto-loading of `GEMINI.md`/`AGENTS.md` (explicit project workspaces only) and plugin `rules/*.md` (48 KB/file, 96 KB total budget).
+- `plugins.trustWorkspaceHooks`: `{ "workspaceDir": "...", "trusted": true|false }` — manages explicit opt-in trust for workspace-local `.ghost/hooks.json`.
 
 ---
 

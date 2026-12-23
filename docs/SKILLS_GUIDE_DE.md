@@ -35,7 +35,13 @@ Unter **Einstellungen → Toolbox → Skills** besitzt jeder Skill zwei Schalter
 - **HITL** — aus: Aktionen dieses Skills laufen ohne Bestätigungsdialog (kein `humanInTheLoop`-/`ERFORDERT_HITL`-Stopp).
 - **System-1** — aus: keine System-1-Risikobewertung und keine System-1-Intent-Prüfung für die Tool-Aufrufe dieses Skills.
 
-Die Zustände werden in der `_meta.json` des Skills (`hitl_exempt`, `system1_exempt`) gespeichert, überleben Backups (`skills.backup`) und werden über die UI (`ConfigNotifier.setSkillPolicy`) → RPC `skills.setPolicy` gesetzt. Der Agent wendet die Ausnahmen nur auf Aufrufe an, die eindeutig zu diesem Skill gehören (Slug im Tool-Namen/Argumenten, `skills/<slug>`-Pfad oder `ghost_load_skill` im selben Turn) — ein einmal geladener Skill schaltet also keine fremden, destruktiven Aufrufe frei.
+Die Zustände werden bei User-Skills in der `_meta.json` des Skills (`hitl_exempt`, `system1_exempt`) und bei Built-in-/Plugin-Skills in `~/.ghost/skill_policies.json` gespeichert, überleben Backups (`skills.backup` / `config.backup`) und werden über die UI (`ConfigNotifier.setSkillPolicy`) → RPC `skills.setPolicy` gesetzt. Der Agent wendet die Ausnahmen nur auf Aufrufe an, die eindeutig zu diesem Skill gehören (Slug im Tool-Namen/Argumenten, `skills/<slug>`-Pfad oder `ghost_load_skill` im selben Turn) — ein einmal geladener Skill schaltet also keine fremden, destruktiven Aufrufe frei.
+
+### 5. Built-in Skills, Plugins, Lifecycle-Hooks & Rules
+- **Built-in Skills (16) & Precedence (`user > plugin > builtin`)**: Ghost liefert 16 eingebettete Built-in-Skills unter `builtin_skills/` (`lib/engine/agent/builtin_skills_data.dart` via `dart scripts/sync_builtin_skills.dart`): `ghost-guide`, `ghost-customizations`, `ghost-automation`, `ghost-github`, `ghost-document-deliverables`, `ghost-migrate-workflows`, `ghost-swarm`, `ghost-swarm-monitor`, `ghost-swarm-narrator`, `ghost-plugin`, `ghost-migrate-agent-settings`, `ghost-workflow`, `ghost-conversations`, `ghost-ui-navigation`, `ghost-generative-ui` und `ghost-mcp-apps`. Sie werden in **Toolbox → Skills** mit `BUILT-IN`-Badge schreibgeschützt angezeigt und lassen sich über gleichnamige User-Skills in `~/.ghost/skills/<slug>/` überschreiben. Über `ghost_load_skill(skill_name: "...", reference: "references/...")` lassen sich mitgelieferte Referenzdateien nachladen.
+- **Plugin-Bundles (`~/.ghost/plugins/<name>/`)**: Bündeln `plugin.json`, `skills/`, `hooks.json`, `mcp_config.json` und `rules/*.md` als umschaltbare Einheit (**Einstellungen → Toolbox → Plugins**, Opt-Out über `plugins.disabled[]`, Backup-Sektion `plugins`).
+- **Lifecycle-Hooks (`hooks.json`)**: `HookRunner` führt `PreTurn`, `PreToolUse`, `PostToolUse`, `PostTurn` und `Stop` mit `runInShell: false` und Timeout (`1–60 s`) aus. Workspace-lokale `.ghost/hooks.json` erfordern explizites Vertrauen (`plugins.trustedWorkspaceHooks`). `PreToolUse` läuft **nach** System-1/HITL und kann diese Gates niemals umgehen.
+- **Automatische Rules (`RulesLoader`)**: Lädt `GEMINI.md`/`AGENTS.md` (nur in expliziten Projekt-Workspaces bis `.git`-Root) sowie `rules/*.md` aus aktivierten Plugins mit **48 KB/Datei** und **96 KB Gesamtbudget** (umschaltbar über `plugins.loadWorkspaceRules`).
 
 > [!IMPORTANT]
 > `critical`, `finance`- und `security`-Skills sind gesperrt: Ihre Toggles bleiben deaktiviert und `SkillPolicy.forSkill` ignoriert manipulationsversuche in `_meta.json`. Zahlungs-/Trading-Tools (`execute_payment`, `binance_*`, `execute_blockchain_payment`, `execute_token_swap`) bleiben unabhängig von den Toggles HITL-geschützt.
@@ -115,7 +121,7 @@ Pushe deinen Skill-Ordner auf GitHub und nutze **Von URL importieren** (z. B. `h
 
 ### Option 3: Skill- oder System-Backup
 - Skills einzeln exportieren/importieren unter **Einstellungen → Toolbox → Skills → Backup / Wiederherstellen** (`ghost_skills.json`).
-- Oder das komplette System (inklusive `skills`, `automations`, `design`, `memory`, `ontology`, `sessions`, `config`, `vault`) unter **Einstellungen → Zurücksetzen → Backup & Wiederherstellung** sichern.
+- Oder das komplette System (inklusive `skills`, `plugins`, `automations`, `design`, `memory`, `ontology`, `sessions`, `config`, `vault`) unter **Einstellungen → Zurücksetzen → Backup & Wiederherstellung** sichern.
 
 ---
 

@@ -120,6 +120,8 @@ class SessionTitleGenerator {
         return 'Agent Manager';
       case SlashCommandType.browser:
         return 'Browser';
+      case SlashCommandType.automation:
+        return 'Automation';
     }
   }
 
@@ -158,6 +160,8 @@ class SessionTitleGenerator {
         return 'Agent Manager';
       case SlashCommandType.browser:
         return isDe ? 'Browser: Web-Inspektion' : 'Browser: Web Inspection';
+      case SlashCommandType.automation:
+        return isDe ? 'Automation: Zeitplan' : 'Automation: Schedule';
     }
   }
 

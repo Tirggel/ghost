@@ -8,6 +8,7 @@ import 'memory_tab.dart';
 import 'browser_tab.dart';
 import 'filesystem_tab.dart';
 import 'coding_tab.dart';
+import 'plugins_tab.dart';
 
 class ToolboxTab extends ConsumerStatefulWidget {
 
@@ -33,6 +34,7 @@ class _ToolboxTabState extends ConsumerState<ToolboxTab> {
     'settings.browser.tab',
     'settings.workspace.tab',
     'settings.coding.tab',
+    'settings.plugins.tab',
   ];
 
   @override
@@ -74,6 +76,11 @@ class _ToolboxTabState extends ConsumerState<ToolboxTab> {
           CodingTab(
             topPadding: 0,
             onBack: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 4),
+            onNext: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 6),
+          ),
+          PluginsTab(
+            topPadding: 0,
+            onBack: () => ref.read(shellProvider.notifier).setSettingsSubTabIndex(_mainTabIndex, 5),
             onNext: widget.onNext,
           ),
         ],

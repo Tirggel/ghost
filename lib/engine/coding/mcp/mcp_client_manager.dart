@@ -67,6 +67,36 @@ class McpCallOutcome {
   final String? error;
 }
 
+/// Summary of a resource exposed by an MCP server (including `ui://` apps).
+class McpResourceInfo {
+  const McpResourceInfo({
+    required this.uri,
+    required this.name,
+    this.description,
+    this.mimeType,
+  });
+
+  final String uri;
+  final String name;
+  final String? description;
+  final String? mimeType;
+}
+
+/// Result of an MCP `resources/read` call (size-capped).
+class McpResourceOutcome {
+  const McpResourceOutcome({
+    required this.text,
+    this.mimeType,
+    this.isError = false,
+    this.error,
+  });
+
+  final String text;
+  final String? mimeType;
+  final bool isError;
+  final String? error;
+}
+
 /// Manages lazy MCP clients for all configured servers.
 class McpClientManager {
   McpClientManager({
@@ -133,6 +163,84 @@ class McpClientManager {
       _log.warning('MCP tools/list failed for ${config.canonicalKey}: $e');
       _registerFailure(config.canonicalKey);
       return const [];
+    }
+  }
+
+  /// Lists MCP resources (including `ui://` MCP App UI views) from [config].
+  Future<List<McpResourceInfo>> listResources(
+    McpServerConfig config, {
+    required String workspaceDir,
+  }) async {
+    final connection = await _connect(config, workspaceDir: workspaceDir);
+    if (connection == null) return const [];
+    try {
+      final result = await connection.client
+          .listResources()
+          .timeout(Duration(milliseconds: config.callTimeoutMs));
+      _touch(config.canonicalKey);
+      return result.resources
+          .map(
+            (r) => McpResourceInfo(
+              uri: r.uri,
+              name: r.name,
+              description: r.description,
+              mimeType: r.mimeType,
+            ),
+          )
+          .toList();
+    } catch (e) {
+      _log.warning('MCP resources/list failed for ${config.canonicalKey}: $e');
+      return const [];
+    }
+  }
+
+  /// Reads one MCP resource safely (capped at 64 KB).
+  Future<McpResourceOutcome> readResource({
+    required McpServerConfig config,
+    required String uri,
+    required String workspaceDir,
+    int maxChars = 65536,
+  }) async {
+    final connection = await _connect(config, workspaceDir: workspaceDir);
+    if (connection == null) {
+      return McpResourceOutcome(
+        text: 'MCP server ${config.label} is unavailable.',
+        isError: true,
+        error: 'server_unavailable',
+      );
+    }
+    try {
+      final result = await connection.client
+          .readResource(mcp.ReadResourceRequest(uri: uri))
+          .timeout(Duration(milliseconds: config.callTimeoutMs));
+      _touch(config.canonicalKey);
+      if (result.contents.isEmpty) {
+        return const McpResourceOutcome(text: '');
+      }
+      final first = result.contents.first;
+      String text = '';
+      String? mime = first.mimeType;
+      if (first is mcp.TextResourceContents) {
+        text = first.text;
+      } else {
+        text = first.toJson().toString();
+      }
+      if (text.length > maxChars) {
+        return McpResourceOutcome(
+          text: 'MCP resource "$uri" exceeds $maxChars char limit.',
+          mimeType: mime,
+          isError: true,
+          error: 'resource_too_large',
+        );
+      }
+      return McpResourceOutcome(text: text, mimeType: mime);
+    } catch (e) {
+      _log.warning('MCP resources/read "$uri" failed on ${config.canonicalKey}: $e');
+      return McpResourceOutcome(
+        text: 'MCP resources/read failed: $e',
+        isError: true,
+        error: '$e',
+      );
     }
   }
 

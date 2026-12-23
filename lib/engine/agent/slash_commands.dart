@@ -17,6 +17,7 @@ enum SlashCommandType {
   teamwork,
   agents,
   browser,
+  automation,
 }
 
 /// Parsed representation and execution policy of a slash command.
@@ -82,6 +83,7 @@ class ParsedSlashCommand {
       case SlashCommandType.swarmBoard:
       case SlashCommandType.teamwork:
       case SlashCommandType.agents:
+      case SlashCommandType.automation:
         return const [];
     }
   }
@@ -106,6 +108,7 @@ class ParsedSlashCommand {
       case SlashCommandType.swarmBoard:
       case SlashCommandType.agents:
       case SlashCommandType.browser:
+      case SlashCommandType.automation:
         return '';
     }
   }
@@ -137,6 +140,8 @@ class ParsedSlashCommand {
         return 'Agent Manager';
       case SlashCommandType.browser:
         return 'Browser Inspection';
+      case SlashCommandType.automation:
+        return 'Scheduled Automation';
     }
   }
 }
@@ -152,7 +157,7 @@ class SlashCommandParser {
   );
 
   static final RegExp _commandPattern = RegExp(
-    r'^/(goal|plan|review|fix|think|boost|grill-me|swarm|teamwork|agents|browser)(?:\s+([\s\S]*))?$',
+    r'^/(goal|plan|review|fix|think|boost|grill-me|swarm|teamwork|agents|browser|automation)(?:\s+([\s\S]*))?$',
     caseSensitive: false,
   );
 
@@ -208,6 +213,7 @@ class SlashCommandParser {
       'teamwork' => SlashCommandType.teamwork,
       'agents' => SlashCommandType.agents,
       'browser' => SlashCommandType.browser,
+      'automation' => SlashCommandType.automation,
       _ => null,
     };
     if (type == null) return null;
@@ -329,6 +335,7 @@ class SlashCommandToolPolicy {
       case SlashCommandType.teamwork:
       case SlashCommandType.swarmBoard:
       case SlashCommandType.agents:
+      case SlashCommandType.automation:
         return tools;
     }
   }
@@ -360,6 +367,7 @@ class SlashCommandToolPolicy {
       case SlashCommandType.teamwork:
       case SlashCommandType.swarmBoard:
       case SlashCommandType.agents:
+      case SlashCommandType.automation:
         return true;
     }
   }
@@ -782,6 +790,17 @@ class SlashCommandPrompts {
       case SlashCommandType.teamwork:
         return '\n[COLLABORATIVE TEAMWORK MODE ACTIVE (/teamwork)]\n'
             'Orchestrate a multi-agent Kanban pipeline with ontology-routed specialists for: "${parsed.argument}"';
+
+      case SlashCommandType.automation:
+        final task = parsed.argument.isNotEmpty
+            ? parsed.argument
+            : 'design or troubleshoot a scheduled recurring automation';
+        return '\n[SCHEDULED AUTOMATION MODE ACTIVE (/automation)]\n'
+            '1. The user initiated `/automation`. Target: "$task"\n'
+            '2. First call `ghost_load_skill(skill_name: "ghost-automation")` if not already loaded.\n'
+            '3. ALWAYS use `manage_automations` (backed by `AutomationManager`). Never create legacy duplicate `CustomAgentConfig.cronSchedule` entries.\n'
+            '4. Collect only missing details (cadence, exact 24h time / days, self-contained instructions, target `agentId` — default `"auto"` for Ontology routing).\n'
+            '5. After creating/updating, summarize the schedule, link `[Automations öffnen](ghost://open/automations)`, and offer an immediate `run_now` test run.';
 
       case SlashCommandType.swarmBoard:
       case SlashCommandType.agents:

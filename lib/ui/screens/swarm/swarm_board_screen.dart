@@ -1,8 +1,12 @@
-// Ghost — Shared Swarm Board Screen ("The Monolith" Noir Design).
+// Ghost — Shared Swarm Board Screen v2 ("The Monolith" Noir Design).
+// Tabs: Overview | Board (with channels + @mentions) | Members | Hive (@mention graph).
+
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/constants.dart';
 import '../../../engine/swarm/swarm_models.dart';
@@ -19,6 +23,8 @@ class SwarmBoardScreen extends ConsumerStatefulWidget {
 
 class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
   final TextEditingController _steeringController = TextEditingController();
+  int _activeTab = 0; // 0: Overview, 1: Board, 2: Members, 3: Hive
+  String _selectedChannel = 'all';
 
   @override
   void dispose() {
@@ -57,17 +63,16 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildToolbar(currentRun, runs, isFullscreen),
+          if (currentRun != null) _buildSubTabBar(currentRun),
           Expanded(
             child: currentRun == null
                 ? _buildEmptyState()
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildRosterPane(currentRun),
-                      Container(width: 1, color: AppColors.border),
-                      Expanded(child: _buildBoardPane(currentRun)),
-                    ],
-                  ),
+                : switch (_activeTab) {
+                    0 => _buildOverviewPane(currentRun),
+                    1 => _buildBoardPane(currentRun),
+                    2 => _buildMembersPane(currentRun),
+                    _ => _buildHivePane(currentRun),
+                  },
           ),
         ],
       ),
@@ -146,6 +151,7 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
                           )
                           .toList(),
                       onChanged: (id) {
+                        setState(() => _selectedChannel = 'all');
                         ref.read(selectedSwarmIdProvider.notifier).select(id);
                       },
                     ),
@@ -183,6 +189,421 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
     );
   }
 
+  Widget _buildSubTabBar(SwarmRun run) {
+    final attentionCount = run.overview.attention.length;
+    final tabs = [
+      (label: 'swarm.tab_overview'.tr(), badge: attentionCount > 0 ? '$attentionCount' : null),
+      (label: 'swarm.tab_board'.tr(), badge: run.messages.isNotEmpty ? '${run.messages.length}' : null),
+      (label: 'swarm.tab_members'.tr(), badge: '${run.members.length}'),
+      (label: 'swarm.tab_hive'.tr(), badge: null),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        border: Border(bottom: BorderSide(color: AppColors.border, width: 0.5)),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < tabs.length; i++)
+            InkWell(
+              onTap: () => setState(() => _activeTab = i),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: _activeTab == i
+                          ? AppColors.primary
+                          : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      tabs[i].label,
+                      style: TextStyle(
+                        color: _activeTab == i
+                            ? AppColors.textMain
+                            : AppColors.textDim,
+                        fontSize: AppConstants.fontSizeSmall,
+                        fontWeight: _activeTab == i
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    if (tabs[i].badge != null) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        color: (i == 0 && attentionCount > 0)
+                            ? AppColors.warning.withValues(alpha: 0.16)
+                            : AppColors.surfaceLight,
+                        child: Text(
+                          tabs[i].badge!,
+                          style: TextStyle(
+                            color: (i == 0 && attentionCount > 0)
+                                ? AppColors.warning
+                                : AppColors.textDim,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOverviewPane(SwarmRun run) {
+    final overview = run.overview;
+    final attention = overview.sortedAttention;
+
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        // Headline + Phase Strip
+        Container(
+          padding: const EdgeInsets.all(16),
+          color: AppColors.surface,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                overview.headline.isNotEmpty ? overview.headline : run.title,
+                style: const TextStyle(
+                  color: AppColors.textMain,
+                  fontSize: AppConstants.fontSizeTitle,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  if (overview.phaseLabel.isNotEmpty)
+                    Text(
+                      '${'swarm.phase_label'.tr()}: ${overview.phaseLabel} (${overview.phaseIndex}/${overview.phaseTotal})',
+                      style: const TextStyle(
+                        color: AppColors.textDim,
+                        fontSize: AppConstants.fontSizeSmall,
+                      ),
+                    ),
+                  Text(
+                    'seq #${run.headSeq}',
+                    style: const TextStyle(
+                      color: AppColors.textDim,
+                      fontSize: AppConstants.fontSizeCaption,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (attention.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          AppSectionLabel('swarm.attention_header'.tr()),
+          const SizedBox(height: 8),
+          ...attention.map((item) => _AttentionStripCard(item: item)),
+        ],
+        const SizedBox(height: 20),
+        AppSectionLabel('swarm.workstreams_header'.tr()),
+        const SizedBox(height: 8),
+        if (overview.workstreams.isEmpty)
+          Text(
+            'swarm.no_workstreams'.tr(),
+            style: const TextStyle(color: AppColors.textDim, fontSize: 13),
+          )
+        else
+          ...overview.workstreams.map(
+            (ws) => Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              color: AppColors.surface,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _MiniChip(label: ws.state.toUpperCase()),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          ws.title,
+                          style: const TextStyle(
+                            color: AppColors.textMain,
+                            fontSize: AppConstants.fontSizeBody,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (ws.note.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            ws.note,
+                            style: const TextStyle(
+                              color: AppColors.textDim,
+                              fontSize: AppConstants.fontSizeSmall,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Text(
+                    ws.owners.join(', '),
+                    style: const TextStyle(
+                      color: AppColors.textDim,
+                      fontSize: AppConstants.fontSizeCaption,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (overview.milestones.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          AppSectionLabel('swarm.milestones_header'.tr()),
+          const SizedBox(height: 8),
+          ...overview.milestones.map(
+            (m) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '• $m',
+                style: const TextStyle(
+                  color: AppColors.textMain,
+                  fontSize: AppConstants.fontSizeSmall,
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (overview.risks.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          AppSectionLabel('swarm.risks_header'.tr()),
+          const SizedBox(height: 8),
+          ...overview.risks.map(
+            (r) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '• $r',
+                style: const TextStyle(
+                  color: AppColors.warning,
+                  fontSize: AppConstants.fontSizeSmall,
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (overview.feedbackAckText.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            color: AppColors.surface,
+            child: Text(
+              overview.feedbackAckText,
+              style: const TextStyle(
+                color: AppColors.textDim,
+                fontSize: AppConstants.fontSizeSmall,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBoardPane(SwarmRun run) {
+    final channels = ['all', ...run.channels];
+    final filteredMessages = _selectedChannel == 'all'
+        ? run.messages
+        : run.messages.where((m) => m.channel == _selectedChannel).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Channel selector bar
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          color: AppColors.surface,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: channels.map((ch) {
+                final selected = ch == _selectedChannel;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    onTap: () => setState(() => _selectedChannel = ch),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? AppColors.primary.withValues(alpha: 0.14)
+                            : Colors.transparent,
+                        border: Border.all(
+                          color:
+                              selected ? AppColors.primary : AppColors.border,
+                          width: 0.5,
+                        ),
+                      ),
+                      child: Text(
+                        ch == 'all' ? '#all' : '#$ch',
+                        style: TextStyle(
+                          color:
+                              selected ? AppColors.textMain : AppColors.textDim,
+                          fontSize: AppConstants.fontSizeCaption,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        Expanded(
+          child: filteredMessages.isEmpty
+              ? Center(
+                  child: Text(
+                    'swarm.no_messages'.tr(),
+                    style: const TextStyle(color: AppColors.textDim),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(20),
+                  itemCount: filteredMessages.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) =>
+                      _BoardMessageCard(message: filteredMessages[index]),
+                ),
+        ),
+        // Steering composer
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          decoration: const BoxDecoration(
+            color: AppColors.surface,
+            border: Border(top: BorderSide(color: AppColors.border)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _steeringController,
+                  style: const TextStyle(
+                    color: AppColors.textMain,
+                    fontSize: AppConstants.fontSizeBody,
+                  ),
+                  decoration: AppInputDecoration.standard(
+                    'swarm.steering_hint'.tr(),
+                  ),
+                  onSubmitted: (_) => _sendSteering(run.id),
+                ),
+              ),
+              const SizedBox(width: 8),
+              AppActionButton(
+                label: 'swarm.send_steering',
+                icon: Icons.send_outlined,
+                onPressed: () => _sendSteering(run.id),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMembersPane(SwarmRun run) {
+    return ListView.separated(
+      padding: const EdgeInsets.all(20),
+      itemCount: run.members.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final m = run.members[index];
+        return _MemberCard(
+          member: m,
+          unreadCount: run.unreadCountFor(m),
+        );
+      },
+    );
+  }
+
+  Widget _buildHivePane(SwarmRun run) {
+    final nodes = run.members.where((m) => !m.isAuxiliaryRole).toList();
+    final edgeWeights = <(String, String), int>{};
+    for (final msg in run.messages) {
+      final from = msg.senderName.toLowerCase();
+      for (final mention in msg.mentions) {
+        final to = mention.toLowerCase();
+        if (to == from) continue;
+        final key = (from, to);
+        edgeWeights[key] = (edgeWeights[key] ?? 0) + 1;
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppSectionLabel('swarm.hive_header'.tr()),
+          const SizedBox(height: 6),
+          Text(
+            'swarm.hive_subtitle'.tr(),
+            style: const TextStyle(
+              color: AppColors.textDim,
+              fontSize: AppConstants.fontSizeSmall,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Expanded(
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border.all(color: AppColors.border, width: 0.5),
+              ),
+              child: nodes.isEmpty
+                  ? Center(
+                      child: Text(
+                        'swarm.no_messages'.tr(),
+                        style: const TextStyle(color: AppColors.textDim),
+                      ),
+                    )
+                  : CustomPaint(
+                      painter: _HiveGraphPainter(
+                        nodes: nodes,
+                        edgeWeights: edgeWeights,
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyState() {
     return Center(
       child: Padding(
@@ -190,11 +611,7 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
-              Icons.hub_outlined,
-              size: 48,
-              color: AppColors.textDim,
-            ),
+            const Icon(Icons.hub_outlined, size: 48, color: AppColors.textDim),
             const SizedBox(height: 16),
             Text(
               'swarm.empty_title'.tr(),
@@ -218,244 +635,126 @@ class _SwarmBoardScreenState extends ConsumerState<SwarmBoardScreen> {
       ),
     );
   }
+}
 
-  Widget _buildRosterPane(SwarmRun run) {
+class _AttentionStripCard extends StatelessWidget {
+  const _AttentionStripCard({required this.item});
+  final SwarmAttentionItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = switch (item.severity) {
+      'high' => AppColors.error,
+      'med' => AppColors.warning,
+      _ => AppColors.textDim,
+    };
     return Container(
-      width: 310,
-      color: AppColors.background,
-      padding: const EdgeInsets.all(16),
-      child: Column(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(left: BorderSide(color: accent, width: 2)),
+      ),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'swarm.roster_header'.tr().toUpperCase(),
-            style: const TextStyle(
-              color: AppColors.textDim,
-              fontSize: AppConstants.fontSizeLabelTiny,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.8,
-            ),
-          ),
-          const SizedBox(height: 12),
+          _MiniChip(label: item.kind.name.toUpperCase(), color: accent),
+          const SizedBox(width: 10),
           Expanded(
-            child: ListView.separated(
-              itemCount: run.members.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final m = run.members[index];
-                return _MemberCard(member: m);
-              },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  style: const TextStyle(
+                    color: AppColors.textMain,
+                    fontSize: AppConstants.fontSizeBody,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (item.why.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    item.why,
+                    style: const TextStyle(
+                      color: AppColors.textDim,
+                      fontSize: AppConstants.fontSizeSmall,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
       ),
     );
   }
-
-  Widget _buildBoardPane(SwarmRun run) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
-          color: AppColors.surface,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'swarm.board_header'.tr().toUpperCase(),
-                style: const TextStyle(
-                  color: AppColors.textDim,
-                  fontSize: AppConstants.fontSizeLabelTiny,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.8,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                run.goal,
-                style: const TextStyle(
-                  color: AppColors.textMain,
-                  fontSize: AppConstants.fontSizeSubhead,
-                  fontWeight: FontWeight.w600,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: run.messages.isEmpty
-              ? Center(
-                  child: Text(
-                    'swarm.no_messages'.tr(),
-                    style: const TextStyle(
-                      color: AppColors.textDim,
-                      fontSize: AppConstants.fontSizeBody,
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(20),
-                  itemCount: run.messages.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    return _BoardMessageCard(message: run.messages[index]);
-                  },
-                ),
-        ),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: const BoxDecoration(
-            color: AppColors.surface,
-            border: Border(top: BorderSide(color: AppColors.border)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _steeringController,
-                  style: const TextStyle(
-                    color: AppColors.textMain,
-                    fontSize: AppConstants.fontSizeBody,
-                  ),
-                  decoration: AppInputDecoration.compact(
-                    hint: 'swarm.steering_hint'.tr(),
-                  ),
-                  onSubmitted: (_) => _sendSteering(run.id),
-                ),
-              ),
-              const SizedBox(width: 10),
-              AppActionButton(
-                label: 'swarm.send_steering',
-                icon: Icons.send_rounded,
-                isPrimary: true,
-                onPressed: () => _sendSteering(run.id),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.status});
-  final SwarmStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color accent = switch (status) {
-      SwarmStatus.completed => AppColors.success,
-      SwarmStatus.failed || SwarmStatus.cancelled => AppColors.error,
-      SwarmStatus.planning ||
-      SwarmStatus.running ||
-      SwarmStatus.verifying =>
-        AppColors.warning,
-    };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: accent.withValues(alpha: 0.7)),
-      ),
-      child: Text(
-        status.name.toUpperCase(),
-        style: TextStyle(
-          color: accent,
-          fontSize: AppConstants.fontSizeLabelTiny,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.8,
-        ),
-      ),
-    );
-  }
 }
 
 class _MemberCard extends StatelessWidget {
-  const _MemberCard({required this.member});
+  const _MemberCard({required this.member, required this.unreadCount});
   final SwarmMember member;
+  final int unreadCount;
 
   @override
   Widget build(BuildContext context) {
-    final Color stateColor = switch (member.state) {
-      SwarmMemberState.done => AppColors.success,
+    final stateColor = switch (member.state) {
       SwarmMemberState.working => AppColors.warning,
-      SwarmMemberState.failed || SwarmMemberState.cancelled => AppColors.error,
+      SwarmMemberState.done => AppColors.success,
+      SwarmMemberState.failed => AppColors.error,
+      SwarmMemberState.cancelled => AppColors.textDim,
       SwarmMemberState.waiting => AppColors.textDim,
     };
-
-    final IconData roleIcon = switch (member.role) {
-      SwarmMemberRole.coordinator => Icons.hub_outlined,
-      SwarmMemberRole.worker => Icons.engineering_outlined,
-      SwarmMemberRole.verifier => Icons.verified_user_outlined,
-    };
-
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppColors.border, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(roleIcon, size: 15, color: AppColors.textMain),
-              const SizedBox(width: 6),
+              Container(width: 6, height: 6, color: stateColor),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  member.name.toUpperCase(),
+                  member.name,
                   style: const TextStyle(
                     color: AppColors.textMain,
-                    fontSize: AppConstants.fontSizeSidebarLabel,
-                    fontWeight: FontWeight.w800,
+                    fontSize: AppConstants.fontSizeBody,
+                    fontWeight: FontWeight.w600,
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: stateColor,
-                  shape: BoxShape.circle,
+              _MiniChip(label: member.role.name.toUpperCase()),
+              if (unreadCount > 0) ...[
+                const SizedBox(width: 6),
+                _MiniChip(
+                  label: '$unreadCount unread',
+                  color: AppColors.primary,
                 ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                member.state.name.toUpperCase(),
-                style: TextStyle(
-                  color: stateColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              ],
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Text(
             '${member.agentName} · ${member.specialty}',
             style: const TextStyle(
               color: AppColors.textDim,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+              fontSize: AppConstants.fontSizeSmall,
             ),
           ),
-          if (member.assignedSlice.isNotEmpty) ...[
-            const SizedBox(height: 6),
+          if (member.lastActivity.isNotEmpty) ...[
+            const SizedBox(height: 4),
             Text(
-              member.assignedSlice,
+              member.lastActivity,
               style: const TextStyle(
-                color: AppColors.textMain,
-                fontSize: 12,
-                height: 1.35,
+                color: AppColors.textDim,
+                fontSize: AppConstants.fontSizeCaption,
               ),
-              maxLines: 3,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ],
@@ -471,57 +770,44 @@ class _BoardMessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color kindColor = switch (message.kind) {
+    final accent = switch (message.kind) {
       SwarmMessageKind.verdict => AppColors.success,
-      SwarmMessageKind.brief => Colors.lightBlueAccent,
-      SwarmMessageKind.userSteering => Colors.amber,
-      SwarmMessageKind.finding => AppColors.error,
-      SwarmMessageKind.update || SwarmMessageKind.system => AppColors.textDim,
+      SwarmMessageKind.finding => AppColors.warning,
+      SwarmMessageKind.userSteering => AppColors.primary,
+      _ => AppColors.border,
     };
-
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
+        border: Border(left: BorderSide(color: accent, width: 2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                message.senderName.toUpperCase(),
+                message.senderName,
                 style: const TextStyle(
                   color: AppColors.textMain,
-                  fontSize: AppConstants.fontSizeSidebarLabel,
+                  fontSize: AppConstants.fontSizeSmall,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  border: Border.all(color: kindColor.withValues(alpha: 0.6)),
-                ),
-                child: Text(
-                  message.kind.name.toUpperCase(),
-                  style: TextStyle(
-                    color: kindColor,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
+              _MiniChip(label: '#${message.channel}'),
+              _MiniChip(label: message.kind.name.toUpperCase()),
+              if (message.seq > 0)
+                Text(
+                  '#${message.seq}',
+                  style: const TextStyle(
+                    color: AppColors.textDim,
+                    fontSize: AppConstants.fontSizeCaption,
                   ),
                 ),
-              ),
-              const Spacer(),
-              Text(
-                DateFormat('HH:mm:ss').format(message.timestamp.toLocal()),
-                style: const TextStyle(
-                  color: AppColors.textDim,
-                  fontSize: 11,
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -533,8 +819,138 @@ class _BoardMessageCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
+          if (message.mentions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              children: message.mentions
+                  .map((m) => _MiniChip(label: '@$m'))
+                  .toList(),
+            ),
+          ],
         ],
       ),
     );
   }
+}
+
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge({required this.status});
+  final SwarmStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (status) {
+      SwarmStatus.completed => AppColors.success,
+      SwarmStatus.failed => AppColors.error,
+      SwarmStatus.running || SwarmStatus.verifying || SwarmStatus.planning =>
+        AppColors.warning,
+      SwarmStatus.cancelled => AppColors.textDim,
+    };
+    return _MiniChip(label: status.name.toUpperCase(), color: color);
+  }
+}
+
+class _MiniChip extends StatelessWidget {
+  const _MiniChip({required this.label, this.color});
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = color ?? AppColors.textDim;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.08),
+        border: Border.all(color: fg.withValues(alpha: 0.35), width: 0.5),
+        borderRadius: BorderRadius.circular(2),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: fg,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+}
+
+class _HiveGraphPainter extends CustomPainter {
+  _HiveGraphPainter({
+    required this.nodes,
+    required this.edgeWeights,
+  });
+
+  final List<SwarmMember> nodes;
+  final Map<(String, String), int> edgeWeights;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (nodes.isEmpty) return;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = math.min(size.width, size.height) * 0.34;
+    final positions = <String, Offset>{};
+
+    for (var i = 0; i < nodes.length; i++) {
+      final angle = -math.pi / 2 + (2 * math.pi * i / nodes.length);
+      final pos = nodes.length == 1
+          ? center
+          : Offset(
+              center.dx + radius * math.cos(angle),
+              center.dy + radius * math.sin(angle),
+            );
+      positions[nodes[i].name.toLowerCase()] = pos;
+    }
+
+    // Draw edges
+    for (final entry in edgeWeights.entries) {
+      final fromPos = positions[entry.key.$1];
+      final toPos = positions[entry.key.$2];
+      if (fromPos == null || toPos == null) continue;
+      final stroke = (1.0 + entry.value * 0.6).clamp(1.0, 4.0);
+      final paint = Paint()
+        ..color = AppColors.textDim.withValues(alpha: 0.45)
+        ..strokeWidth = stroke;
+      canvas.drawLine(fromPos, toPos, paint);
+    }
+
+    // Draw nodes
+    for (final member in nodes) {
+      final pos = positions[member.name.toLowerCase()]!;
+      final nodeColor = switch (member.state) {
+        SwarmMemberState.working => AppColors.warning,
+        SwarmMemberState.done => AppColors.success,
+        SwarmMemberState.failed => AppColors.error,
+        _ => AppColors.primary,
+      };
+      final fill = Paint()..color = AppColors.background;
+      final ring = Paint()
+        ..color = nodeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2;
+      canvas.drawCircle(pos, 24, fill);
+      canvas.drawCircle(pos, 24, ring);
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: member.name,
+          style: const TextStyle(
+            color: AppColors.textMain,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: ui.TextDirection.ltr,
+      )..layout(maxWidth: 120);
+      tp.paint(canvas, Offset(pos.dx - tp.width / 2, pos.dy + 30));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HiveGraphPainter oldDelegate) =>
+      oldDelegate.nodes != nodes || oldDelegate.edgeWeights != edgeWeights;
 }

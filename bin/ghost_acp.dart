@@ -79,7 +79,11 @@ Future<void> main(List<String> arguments) async {
   );
 
   SearchTools.registerAll(toolRegistry);
-  SessionTools.registerAll(toolRegistry, sessionStore);
+  SessionTools.registerAll(
+    toolRegistry,
+    sessionStore,
+    sessionManager: sessionManager,
+  );
   ExecTools.registerAll(toolRegistry, storage);
   FileSystemTools.registerAll(toolRegistry);
   GithubTools.registerAll(toolRegistry);
@@ -117,6 +121,10 @@ Future<void> main(List<String> arguments) async {
   MemoryTools.registerAll(toolRegistry, agentManager.memorySystem);
   OntologyTools.registerAll(toolRegistry, agentManager.ontologyStoreService);
   CodingTools.registerAll(toolRegistry, agentManager.codingRuntime);
+  GenerativeUiTools.registerAll(
+    toolRegistry,
+    codingRuntime: agentManager.codingRuntime,
+  );
   SkillsTools.registerAll(
     toolRegistry,
     agentManager.skillManager,
@@ -142,6 +150,7 @@ Future<void> main(List<String> arguments) async {
     orchestrator: orchestrator,
   );
   await swarmManager.initialize();
+  SwarmTools.registerAll(toolRegistry, swarmManager);
 
   AutomationManager? automationManager;
   if (options.enableAutomations) {

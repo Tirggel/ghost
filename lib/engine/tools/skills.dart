@@ -57,6 +57,11 @@ class LoadSkillTool extends Tool {
             'description':
                 'The slug or display name of the skill to load (e.g. "weather-pro").',
           },
+          'reference': {
+            'type': 'string',
+            'description':
+                'Optional relative path to a bundled reference/doc file inside the skill (e.g. "references/app.md").',
+          },
         },
         'required': ['skill_name'],
       };
@@ -141,8 +146,20 @@ class LoadSkillTool extends Tool {
             (diskSkill?.system1Exempt ?? false),
       );
       final effectiveRequiresHitl = requiresHitl && !policy.hitlExempt;
-      final skillDirPath = p.join(skillManager.skillsDir, slug);
-      final markdown = await skillManager.readSkillContent(slug);
+      final requestedRef = (input['reference'] as String?)?.trim() ?? '';
+      final resolvedDir = await skillManager.resolveSkillDirectory(slug);
+      final skillDirPath = resolvedDir ?? 'builtin://$slug';
+      final markdown = requestedRef.isNotEmpty
+          ? (await skillManager.readSkillReference(slug, requestedRef) ?? '')
+          : await skillManager.readSkillContent(slug);
+      final references = await skillManager.listSkillReferencePaths(slug);
+
+      if (requestedRef.isNotEmpty && markdown.isEmpty) {
+        return ToolResult.error(
+          'Reference "$requestedRef" not found in skill "$slug". '
+          'Available references: ${references.join(', ')}',
+        );
+      }
 
       final allDeps = <String>{
         ...?(summary?.dependencies),
@@ -152,7 +169,14 @@ class LoadSkillTool extends Tool {
 
       final buffer = StringBuffer();
       buffer.writeln('=== SKILL LOADED: $displayName ($slug) ===');
+      buffer.writeln('Source: ${diskSkill?.source ?? 'user'}'
+          '${diskSkill?.pluginName != null ? ' (plugin: ${diskSkill!.pluginName})' : ''}');
       buffer.writeln('Skill directory: $skillDirPath');
+      if (references.isNotEmpty) {
+        buffer.writeln(
+          'Bundled references (load via ghost_load_skill reference:"..."): ${references.join(', ')}',
+        );
+      }
       buffer.writeln('Category/Domain: $category');
       buffer.writeln('Security level: $securityLevel');
       buffer.writeln('Requires HITL approval: ${effectiveRequiresHitl ? "YES (ERFORDERT_HITL)" : "no"}');
@@ -192,7 +216,9 @@ class LoadSkillTool extends Tool {
         );
       }
       buffer.writeln();
-      buffer.writeln('--- SKILL.md ---');
+      buffer.writeln(requestedRef.isNotEmpty
+          ? '--- REFERENCE: $requestedRef ---'
+          : '--- SKILL.md ---');
       buffer.writeln(
         markdown.isNotEmpty
             ? markdown
@@ -205,6 +231,11 @@ class LoadSkillTool extends Tool {
           'skill_slug': slug,
           'skill_name': displayName,
           'skill_dir': skillDirPath,
+          'source': diskSkill?.source ?? 'user',
+          if (diskSkill?.pluginName != null)
+            'plugin_name': diskSkill!.pluginName,
+          if (requestedRef.isNotEmpty) 'reference': requestedRef,
+          if (references.isNotEmpty) 'references': references,
           'category': category,
           'requires_hitl': requiresHitl,
           'hitl_exempt': policy.hitlExempt,

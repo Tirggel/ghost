@@ -81,6 +81,7 @@ List<String> validateConfigJson(Map<String, dynamic> json) {
     'coding',
     'billing',
     'workspaces',
+    'plugins',
   };
   for (final key in json.keys) {
     if (!validTopLevel.contains(key)) {

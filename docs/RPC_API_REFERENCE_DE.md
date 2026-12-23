@@ -623,7 +623,7 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 - `agent.session_deleted` / `agent.sessions_cleared`: Benachrichtigungen über gelöschte Sitzungen
 - `agent.runs_changed`: Laufende Subagenten aktualisiert `{ "activeCount": 2 }`
 - `workspaces.changed`: Projekt hinzugefügt, erstellt, ausgewählt, entfernt oder synchronisiert `{ "action": "add"|"create"|"select"|"remove"|"sync", "activeWorkspaceId": "...", "projectId": "..." }`
-- `config.changed` / `skills.changed` / `design.changed`: Konfigurations- oder Asset-Änderungen
+- `config.changed` / `skills.changed` / `plugins.changed` / `design.changed`: Konfigurations-, Plugin- oder Asset-Änderungen
 - `coding.changed`: Inferenz-Endpunkt oder MCP-Server geändert `{ "action": "endpoint.update"|"mcp.toggle"|"mcp.stop" }`
 - `ontology.changed`: Änderungen an Knoten, Kanten oder Regeln im Knowledge Graph
 - `automations.changed`: Automation erstellt, aktualisiert, gelöscht oder Status geändert `{ "automationId": "...", "action": "..." }`
@@ -633,6 +633,20 @@ Das Gateway sendet Echtzeit-Ereignisse an alle authentifizierten Clients:
 - `kanban.changed`: Aufgabe erstellt, aktualisiert, geroutet, verschoben oder gelöscht
 - `email.accountsChanged` / `email.changed`: Änderungen an E-Mail-Konten oder Postfächern
 - `gateway.error` / `gateway.log`: Kanalfehler und Live-Gateway-Logs
+
+---
+
+## 🧩 Plugins, Lifecycle-Hooks & Rules
+
+Implementiert im [`PluginRouter`](../lib/engine/gateway/plugin_router.dart):
+
+- `plugins.list`: Listet installierte Plugin-Bundles (`~/.ghost/plugins/`), `hooksEnabled`, `loadWorkspaceRules` und `trustedWorkspaceHooks`.
+- `plugins.setEnabled`: `{ "name": "...", "enabled": true|false }` — aktiviert/deaktiviert ein Bundle (Opt-Out via `plugins.disabled[]`).
+- `plugins.remove`: `{ "name": "..." }` — entfernt ein Bundle traversal-sicher.
+- `plugins.importZip`: `{ "zipBase64": "..." }` — importiert ein Plugin-ZIP (Traversal-Einträge werden verworfen).
+- `plugins.setHooksEnabled`: `{ "enabled": true|false }` — Master-Schalter für `hooks.json`.
+- `plugins.setRulesEnabled`: `{ "enabled": true|false }` — steuert automatisches Laden von `GEMINI.md`/`AGENTS.md` (nur Projekt-Workspaces) und Plugin-`rules/*.md` (48 KB/Datei, 96 KB Gesamtbudget).
+- `plugins.trustWorkspaceHooks`: `{ "workspaceDir": "...", "trusted": true|false }` — verwaltet das Opt-in-Trust-Gate für workspace-lokale `.ghost/hooks.json`.
 
 ---
 

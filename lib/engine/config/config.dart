@@ -19,6 +19,7 @@ class GhostConfig {
     this.coding = const CodingConfig(),
     this.billing = const BillingConfig(),
     this.workspaces = const WorkspacesConfig(),
+    this.plugins = const PluginsConfig(),
   });
 
   factory GhostConfig.fromJson(Map<String, dynamic> json) {
@@ -70,6 +71,9 @@ class GhostConfig {
       workspaces: json['workspaces'] != null
           ? WorkspacesConfig.fromJson(json['workspaces'] as Map<String, dynamic>)
           : const WorkspacesConfig(),
+      plugins: json['plugins'] != null
+          ? PluginsConfig.fromJson(json['plugins'] as Map<String, dynamic>)
+          : const PluginsConfig(),
     );
   }
 
@@ -87,6 +91,7 @@ class GhostConfig {
   final CodingConfig coding;
   final BillingConfig billing;
   final WorkspacesConfig workspaces;
+  final PluginsConfig plugins;
 
   Map<String, dynamic> toJson({
     bool includeAgent = true,
@@ -115,6 +120,7 @@ class GhostConfig {
         'coding': coding.toJson(),
         if (includeBilling) 'billing': billing.toJson(),
         if (includeWorkspaces) 'workspaces': workspaces.toJson(),
+        'plugins': plugins.toJson(),
       };
 
   GhostConfig copyWith({
@@ -132,6 +138,7 @@ class GhostConfig {
     CodingConfig? coding,
     BillingConfig? billing,
     WorkspacesConfig? workspaces,
+    PluginsConfig? plugins,
   }) {
     return GhostConfig(
       gateway: gateway ?? this.gateway,
@@ -148,6 +155,7 @@ class GhostConfig {
       coding: coding ?? this.coding,
       billing: billing ?? this.billing,
       workspaces: workspaces ?? this.workspaces,
+      plugins: plugins ?? this.plugins,
     );
   }
 
@@ -303,7 +311,7 @@ class GhostConfig {
       '4. Tasks with dependencies will be automatically monitored; once a prerequisite is "done", the next task in the chain becomes ready.',
       '5. Update the task status as you progress (e.g., from "backlog" to "in_progress", then "done" or "review").',
       '6. Use subtasks and comments to keep track of details and collaborate with other agents or the user.',
-      '7. Chat commands: "/goal <task>" (autonomous execution), "/plan <task>" (read-only roadmap), "/grill-me [task]" (interactive requirements interview), "/boost <task>" (multi-perspective deep reasoning), "/swarm <task>" & "/swarm board" (parallel workers + verifier), "/teamwork <task>" (multi-agent Kanban pipeline), "/browser <task>" (browser UI testing/debugging), "/review [files]" (read-only GEMINI.md audit), "/fix <error>" (focused bugfix + tests), and "/think <question>" (read-only deep reasoning).',
+      '7. Chat commands: "/goal <task>" (autonomous execution), "/plan <task>" (read-only roadmap), "/grill-me [task]" (interactive requirements interview), "/boost <task>" (multi-perspective deep reasoning), "/swarm <task>" & "/swarm board" (parallel workers + verifier), "/teamwork <task>" (multi-agent Kanban pipeline), "/browser <task>" (browser UI testing/debugging), "/automation [task]" (scheduled Automation wizard via manage_automations), "/review [files]" (read-only GEMINI.md audit), "/fix <error>" (focused bugfix + tests), and "/think <question>" (read-only deep reasoning).',
     ].join('\n');
   }
 }
@@ -1573,6 +1581,71 @@ class WorkspacesConfig {
     return WorkspacesConfig(
       activeWorkspaceId: activeWorkspaceId ?? this.activeWorkspaceId,
       projects: projects ?? this.projects,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Plugins & Lifecycle Hooks Config
+// ---------------------------------------------------------------------------
+
+class PluginsConfig {
+  const PluginsConfig({
+    this.disabled = const [],
+    this.hooksEnabled = true,
+    this.loadWorkspaceRules = true,
+    this.trustedWorkspaceHooks = const [],
+  });
+
+  factory PluginsConfig.fromJson(Map<String, dynamic> json) {
+    return PluginsConfig(
+      disabled: (json['disabled'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
+      hooksEnabled: json['hooksEnabled'] as bool? ?? true,
+      loadWorkspaceRules: json['loadWorkspaceRules'] as bool? ?? true,
+      trustedWorkspaceHooks: (json['trustedWorkspaceHooks'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
+    );
+  }
+
+  /// Opt-out list of disabled plugin names under `~/.ghost/plugins/`.
+  final List<String> disabled;
+
+  /// Master toggle for lifecycle hooks (`hooks.json`).
+  final bool hooksEnabled;
+
+  /// Automatically load `GEMINI.md` / `AGENTS.md` in explicit project
+  /// workspaces (plus `rules/*.md` from enabled plugins).
+  final bool loadWorkspaceRules;
+
+  /// Canonical workspace roots explicitly trusted for `.ghost/hooks.json`.
+  final List<String> trustedWorkspaceHooks;
+
+  Map<String, dynamic> toJson() => {
+        'disabled': disabled,
+        'hooksEnabled': hooksEnabled,
+        'loadWorkspaceRules': loadWorkspaceRules,
+        'trustedWorkspaceHooks': trustedWorkspaceHooks,
+      };
+
+  PluginsConfig copyWith({
+    List<String>? disabled,
+    bool? hooksEnabled,
+    bool? loadWorkspaceRules,
+    List<String>? trustedWorkspaceHooks,
+  }) {
+    return PluginsConfig(
+      disabled: disabled ?? this.disabled,
+      hooksEnabled: hooksEnabled ?? this.hooksEnabled,
+      loadWorkspaceRules: loadWorkspaceRules ?? this.loadWorkspaceRules,
+      trustedWorkspaceHooks:
+          trustedWorkspaceHooks ?? this.trustedWorkspaceHooks,
     );
   }
 }

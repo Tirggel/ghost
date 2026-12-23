@@ -35,7 +35,13 @@ For eligible non-critical skills (excluding `requires_hitl: true` / `ERFORDERT_H
 - **HITL** — off: this skill's actions run without a confirmation dialog (no `humanInTheLoop` / `ERFORDERT_HITL` stop).
 - **System-1** — off: no System-1 tool-payload risk scoring and no System-1 confirmation-intent check for this skill's tool calls.
 
-The state is persisted in the skill's own `_meta.json` (`hitl_exempt`, `system1_exempt`), survives `skills.backup`, and is written through the UI (`ConfigNotifier.setSkillPolicy`) → RPC `skills.setPolicy`. The agent only applies an exemption to calls that clearly belong to that skill (slug in the tool name/arguments, a `skills/<slug>` path, or a `ghost_load_skill` call in the same turn), so a previously loaded skill can never whitelist unrelated destructive calls.
+The state is persisted in the skill's own `_meta.json` (`hitl_exempt`, `system1_exempt`) for user skills and in `~/.ghost/skill_policies.json` for built-in/plugin skills, survives `skills.backup` / `config.backup`, and is written through the UI (`ConfigNotifier.setSkillPolicy`) → RPC `skills.setPolicy`. The agent only applies an exemption to calls that clearly belong to that skill (slug in the tool name/arguments, a `skills/<slug>` path, or a `ghost_load_skill` call in the same turn), so a previously loaded skill can never whitelist unrelated destructive calls.
+
+### 5. Built-in Skills, Plugins, Lifecycle Hooks & Rules
+- **Built-in Skills (16) & Precedence (`user > plugin > builtin`)**: Ghost bundles 16 embedded built-in skills under `builtin_skills/` (`lib/engine/agent/builtin_skills_data.dart` synced via `dart scripts/sync_builtin_skills.dart`): `ghost-guide`, `ghost-customizations`, `ghost-automation`, `ghost-github`, `ghost-document-deliverables`, `ghost-migrate-workflows`, `ghost-swarm`, `ghost-swarm-monitor`, `ghost-swarm-narrator`, `ghost-plugin`, `ghost-migrate-agent-settings`, `ghost-workflow`, `ghost-conversations`, `ghost-ui-navigation`, `ghost-generative-ui`, and `ghost-mcp-apps`. They appear read-only with a `BUILT-IN` badge in **Toolbox → Skills** and can be overridden by placing a matching slug in `~/.ghost/skills/<slug>/`. Bundled docs load on demand via `ghost_load_skill(skill_name: "...", reference: "references/...")`.
+- **Plugin Bundles (`~/.ghost/plugins/<name>/`)**: Package `plugin.json`, `skills/`, `hooks.json`, `mcp_config.json`, and `rules/*.md` into one toggleable unit (**Settings → Toolbox → Plugins**, opt-out `plugins.disabled[]`, backup section `plugins`).
+- **Lifecycle Hooks (`hooks.json`)**: `HookRunner` executes `PreTurn`, `PreToolUse`, `PostToolUse`, `PostTurn`, and `Stop` with `runInShell: false` and strict timeouts (`1–60s`). Workspace-local `.ghost/hooks.json` requires explicit trust (`plugins.trustedWorkspaceHooks`). `PreToolUse` runs **after** System-1/HITL gates and can never bypass them.
+- **Automatic Rules (`RulesLoader`)**: Loads `GEMINI.md`/`AGENTS.md` (explicit project workspaces only, upward walk to `.git` root) plus `rules/*.md` from enabled plugins with a **48 KB/file cap** and **96 KB aggregate budget** (toggleable via `plugins.loadWorkspaceRules`).
 
 > [!IMPORTANT]
 > `critical`, `finance` and `security` skills are locked: their toggles stay disabled and `SkillPolicy.forSkill` ignores flags written directly into `_meta.json`. Payment/trading tools (`execute_payment`, `binance_*`, `execute_blockchain_payment`, `execute_token_swap`) remain HITL-protected regardless of the toggles.
@@ -115,7 +121,7 @@ Push your skill folder to GitHub and use **Import from URL** (e.g., `https://git
 
 ### Option 3: Skills or Full System Backup
 - Export/import skills alone under **Settings → Toolbox → Skills → Backup / Restore** (`ghost_skills.json`).
-- Or back up your entire system (including `skills`, `automations`, `design`, `memory`, `ontology`, `sessions`, `config`, `vault`) under **Settings → Reset → Backup & Restore**.
+- Or back up your entire system (including `skills`, `plugins`, `automations`, `design`, `memory`, `ontology`, `sessions`, `config`, `vault`) under **Settings → Reset → Backup & Restore**.
 
 ---
 

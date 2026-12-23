@@ -31,8 +31,9 @@ Implementiert in [`CreateWithPromptDialog`](../lib/ui/screens/automations/widget
 Implementiert in [`CreateAutomationDialog`](../lib/ui/screens/automations/widgets/create_automation_dialog.dart):
 - Direkte Konfiguration von **Titel**, **Zeitplan**, **Agent** (`Auto (Ontologie)`, Haupt-Agent oder aktiver Custom Agent), optionalem **Provider-Override** / **Modell-Override** und **Instructions**.
 
-### Option 3: Agenten-Tool (`manage_automations` & `manage_agents`-Bridge)
-Implementiert in [`ManageAutomationsTool`](../lib/engine/tools/automations.dart) und [`ManageAgentsTool`](../lib/engine/tools/agents.dart):
+### Option 3: Slash-Command `/automation`, Built-in Skill & Agenten-Tool (`manage_automations`)
+Implementiert in [`SlashCommandParser`](../lib/engine/agent/slash_commands.dart), [`builtin_skills/ghost-automation`](../builtin_skills/ghost-automation/SKILL.md), [`ManageAutomationsTool`](../lib/engine/tools/automations.dart) und [`ManageAgentsTool`](../lib/engine/tools/agents.dart):
+- **Geführter Chat-Einstieg (`/automation [Aufgabe]`)**: Nicht-sticky und ohne Kanban-Task; führt durch den 5-Turn-Setup- oder Diagnose-Flow (Turnus, exakte `HH:mm`-Zeiten, Anweisungen, Ziel-Agent, Testlauf) und verlinkt direkt `[Automations öffnen](ghost://open/automations)`.
 - **Direkte Steuerung per Chat (`manage_automations`)**: Agenten können Automations per Tool mit `list`, `create`, `update`, `toggle` (Pausieren/Aktivieren), `delete` oder `run_now` direkt im Chat verwalten – wahlweise über strukturierte Parameter (`scheduleMode`, `times`, `daysOfWeek`, `intervalValue`/`intervalUnit`, `customCron`) oder per `cronSchedule`-Kurzform.
 - **Custom-Agenten-Zeitplan-Bridge**: Wird beim Anlegen eines Custom-Agenten via `manage_agents` ein `cronSchedule` übergeben, legt Ghost automatisch eine reguläre Automation im `AutomationManager` an statt doppelte Legacy-Timer zu starten.
 - **Sicherer Fallback bei Agenten-Löschung**: Beim Löschen eines Custom-Agenten überträgt `AutomationManager.reassignDeletedAgentToAuto(agentId)` alle betroffenen Automations sicher auf `Auto (Ontologie)`.

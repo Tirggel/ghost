@@ -11,13 +11,22 @@ import 'package:path/path.dart' as p;
 import '../models/skill.dart';
 import '../models/skill_policy.dart';
 import '../tools/exec.dart';
+import 'builtin_skills_loader.dart';
 
 final _log = Logger('Ghost.SkillManager');
+
+/// Returns active plugin skill roots (`pluginName` + absolute `skillsDir`).
+typedef PluginSkillsResolver = List<({String pluginName, String skillsDir})>
+    Function();
 
 class SkillManager {
   SkillManager({
     required this.stateDir,
     this.storage,
+    this.builtinSkillsEnabled = true,
+    this.builtinSkillsDirOverride,
+    this.useEmbeddedBuiltinFallback = true,
+    this.pluginSkillsResolver,
   });
 
   /// Typically `~/.ghost`
@@ -26,7 +35,22 @@ class SkillManager {
   /// Optional storage for vault integration
   final dynamic storage;
 
+  /// Whether Ghost's bundled built-in skills are exposed alongside user skills.
+  final bool builtinSkillsEnabled;
+
+  /// Optional override directory for built-in skills (primarily for tests).
+  final String? builtinSkillsDirOverride;
+
+  /// Whether to fall back to embedded `kEmbeddedBuiltinSkills` when disk files
+  /// are absent (disable in unit tests with an empty override dir).
+  final bool useEmbeddedBuiltinFallback;
+
+  /// Optional callback returning skill directories from enabled plugins.
+  PluginSkillsResolver? pluginSkillsResolver;
+
   String get skillsDir => p.join(stateDir, 'skills');
+
+  String get _policyOverridesPath => p.join(stateDir, 'skill_policies.json');
 
   final _skillsChangedController = StreamController<void>.broadcast();
   Stream<void> get onSkillsChanged => _skillsChangedController.stream;
@@ -83,65 +107,165 @@ class SkillManager {
     _skillDeletedController.close();
   }
 
-  /// Discover all installed skills.
+  /// Discover all installed skills (user > plugin > builtin precedence).
   Future<List<Skill>> loadSkills() async {
     final entries = await loadSkillsWithContent();
     return entries.map((e) => e.skill).toList();
   }
 
-  /// Discover all installed skills together with their raw `SKILL.md` content.
-  Future<List<({Skill skill, String markdownContent})>> loadSkillsWithContent() async {
-    final List<({Skill skill, String markdownContent})> results = [];
-    final dir = Directory(skillsDir);
-
-    if (!await dir.exists()) {
-      return results;
+  Future<Map<String, Map<String, dynamic>>> _loadPolicyOverrides() async {
+    final file = File(_policyOverridesPath);
+    if (!await file.exists()) return {};
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return {};
+      final result = <String, Map<String, dynamic>>{};
+      for (final entry in decoded.entries) {
+        if (entry.value is Map) {
+          result[entry.key.toString()] =
+              Map<String, dynamic>.from(entry.value as Map);
+        }
+      }
+      return result;
+    } catch (e) {
+      _log.warning('Failed to read skill_policies.json: $e');
+      return {};
     }
+  }
 
-    final entities = await dir.list().toList();
-    for (final entity in entities) {
-      if (entity is Directory) {
-        final slug = p.basename(entity.path);
-        final metaFile = File(p.join(entity.path, '_meta.json'));
-        final mdFile = File(p.join(entity.path, 'SKILL.md'));
+  Future<void> _savePolicyOverrides(
+    Map<String, Map<String, dynamic>> overrides,
+  ) async {
+    final file = File(_policyOverridesPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(overrides),
+    );
+  }
 
-        Map<String, dynamic>? metaData;
-        String mdContent = '';
+  /// Discover all skills together with their raw `SKILL.md` content.
+  ///
+  /// Precedence (lowest to highest): `builtin` → `plugin` → `user`.
+  Future<List<({Skill skill, String markdownContent})>> loadSkillsWithContent() async {
+    final bySlug = <String, ({Skill skill, String markdownContent})>{};
+    final policyOverrides = await _loadPolicyOverrides();
 
-        if (await metaFile.exists()) {
-          try {
-            final content = await metaFile.readAsString();
-            metaData = jsonDecode(content) as Map<String, dynamic>;
-          } catch (e) {
-            _log.warning('Failed to parse _meta.json for skill $slug: $e');
-          }
+    // 1. Built-in skills (lowest precedence)
+    if (builtinSkillsEnabled) {
+      final builtins = await BuiltinSkillsLoader.loadAll(
+        overrideDir: builtinSkillsDirOverride,
+        useEmbeddedFallback: useEmbeddedBuiltinFallback,
+      );
+      for (final entry in builtins) {
+        final mdContent = entry.skillMarkdown;
+        final metaData = <String, dynamic>{};
+        if (mdContent.isNotEmpty) {
+          _mergeFrontmatter(metaData, _parseFrontmatter(mdContent));
         }
-
-        if (await mdFile.exists()) {
-          try {
-            mdContent = await mdFile.readAsString();
-            final frontmatter = _parseFrontmatter(mdContent);
-
-            // Frontmatter takes precedence or fills gaps
-            metaData ??= {};
-            _mergeFrontmatter(metaData, frontmatter);
-          } catch (e) {
-            _log.warning('Failed to parse SKILL.md for skill $slug: $e');
-          }
+        final override = policyOverrides[entry.slug];
+        if (override != null) {
+          metaData.addAll(override);
         }
-
-        if (metaData != null || await mdFile.exists()) {
-          final skill = await _buildSkillFromDirectory(
-            slug: slug,
-            skillPath: entity.path,
-            metaData: metaData,
-            mdContent: mdContent,
-          );
-          results.add((skill: skill, markdownContent: mdContent));
-        }
+        final skill = await _buildSkillFromDirectory(
+          slug: entry.slug,
+          skillPath: entry.diskPath ?? '',
+          metaData: metaData,
+          mdContent: mdContent,
+          source: 'builtin',
+          checkDiskRuntimes: entry.diskPath != null,
+        );
+        bySlug[skill.slug] = (skill: skill, markdownContent: mdContent);
       }
     }
 
+    // 2. Enabled plugin skills
+    final pluginRoots = pluginSkillsResolver?.call() ?? const [];
+    for (final pluginRoot in pluginRoots) {
+      final pDir = Directory(pluginRoot.skillsDir);
+      if (!await pDir.exists()) continue;
+      final loaded = await _loadSkillsFromDirectory(
+        pDir,
+        source: 'plugin',
+        pluginName: pluginRoot.pluginName,
+        policyOverrides: policyOverrides,
+      );
+      for (final item in loaded) {
+        bySlug[item.skill.slug] = item;
+      }
+    }
+
+    // 3. User-installed skills (highest precedence)
+    final dir = Directory(skillsDir);
+    if (await dir.exists()) {
+      final loaded = await _loadSkillsFromDirectory(
+        dir,
+        source: 'user',
+      );
+      for (final item in loaded) {
+        bySlug[item.skill.slug] = item;
+      }
+    }
+
+    final results = bySlug.values.toList()
+      ..sort((a, b) => a.skill.slug.compareTo(b.skill.slug));
+    return results;
+  }
+
+  Future<List<({Skill skill, String markdownContent})>>
+      _loadSkillsFromDirectory(
+    Directory rootDir, {
+    required String source,
+    String? pluginName,
+    Map<String, Map<String, dynamic>>? policyOverrides,
+  }) async {
+    final results = <({Skill skill, String markdownContent})>[];
+    final entities = await rootDir.list().toList();
+    for (final entity in entities) {
+      if (entity is! Directory) continue;
+      final slug = p.basename(entity.path);
+      final metaFile = File(p.join(entity.path, '_meta.json'));
+      final mdFile = File(p.join(entity.path, 'SKILL.md'));
+
+      Map<String, dynamic>? metaData;
+      String mdContent = '';
+
+      if (await metaFile.exists()) {
+        try {
+          final content = await metaFile.readAsString();
+          metaData = jsonDecode(content) as Map<String, dynamic>;
+        } catch (e) {
+          _log.warning('Failed to parse _meta.json for skill $slug: $e');
+        }
+      }
+
+      if (await mdFile.exists()) {
+        try {
+          mdContent = await mdFile.readAsString();
+          final frontmatter = _parseFrontmatter(mdContent);
+          metaData ??= {};
+          _mergeFrontmatter(metaData, frontmatter);
+        } catch (e) {
+          _log.warning('Failed to parse SKILL.md for skill $slug: $e');
+        }
+      }
+
+      if (metaData != null || await mdFile.exists()) {
+        final effectiveMeta = <String, dynamic>{...?metaData};
+        final override = policyOverrides?[slug];
+        if (override != null) {
+          effectiveMeta.addAll(override);
+        }
+        final skill = await _buildSkillFromDirectory(
+          slug: slug,
+          skillPath: entity.path,
+          metaData: effectiveMeta,
+          mdContent: mdContent,
+          source: source,
+          pluginName: pluginName,
+        );
+        results.add((skill: skill, markdownContent: mdContent));
+      }
+    }
     return results;
   }
 
@@ -183,11 +307,18 @@ class SkillManager {
     required String skillPath,
     required Map<String, dynamic>? metaData,
     required String mdContent,
+    String source = 'user',
+    String? pluginName,
+    bool checkDiskRuntimes = true,
   }) async {
-    final hasPython = await File(p.join(skillPath, 'scripts', 'requirements.txt')).exists() ||
-        await File(p.join(skillPath, 'requirements.txt')).exists();
-    final hasNode = await File(p.join(skillPath, 'package.json')).exists() ||
-        await File(p.join(skillPath, 'scripts', 'package.json')).exists();
+    final hasPython = checkDiskRuntimes && skillPath.isNotEmpty
+        ? (await File(p.join(skillPath, 'scripts', 'requirements.txt')).exists() ||
+            await File(p.join(skillPath, 'requirements.txt')).exists())
+        : false;
+    final hasNode = checkDiskRuntimes && skillPath.isNotEmpty
+        ? (await File(p.join(skillPath, 'package.json')).exists() ||
+            await File(p.join(skillPath, 'scripts', 'package.json')).exists())
+        : false;
     final mcpCommand = metaData?['mcp_command'] as String?;
 
     final name = metaData?['name'] as String? ?? slug;
@@ -250,6 +381,8 @@ class SkillManager {
       hasNode: hasNode,
       hasMcp: mcpCommand != null,
       mcpCommand: mcpCommand,
+      source: source,
+      pluginName: pluginName,
     );
   }
 
@@ -820,28 +953,156 @@ class SkillManager {
   }
 
   Future<void> deleteSkill(String slug) async {
-    final skillDir = Directory(p.join(skillsDir, slug));
-    if (await skillDir.exists()) {
-      await skillDir.delete(recursive: true);
+    final userDir = Directory(p.join(skillsDir, slug));
+    if (!await userDir.exists()) {
+      final all = await loadSkills();
+      final match = all.where((s) => s.slug == slug).firstOrNull;
+      if (match != null && !match.isUserManaged) {
+        throw StateError(
+          'Cannot delete ${match.source} skill "$slug". Disable it via agent settings or plugins instead.',
+        );
+      }
+      return;
     }
+    await userDir.delete(recursive: true);
     if (!_skillDeletedController.isClosed) {
       _skillDeletedController.add(slug);
     }
     _emitSkillsChanged();
   }
 
+  /// Resolves the physical directory for [slug] (user > plugin > builtin disk).
+  /// Returns `null` when the skill is served purely from embedded memory.
+  Future<String?> resolveSkillDirectory(String slug) async {
+    final userDir = Directory(p.join(skillsDir, slug));
+    if (await userDir.exists()) return userDir.path;
+
+    final pluginRoots = pluginSkillsResolver?.call() ?? const [];
+    for (final root in pluginRoots) {
+      final d = Directory(p.join(root.skillsDir, slug));
+      if (await d.exists()) return d.path;
+    }
+
+    if (builtinSkillsEnabled) {
+      final builtins = await BuiltinSkillsLoader.loadAll(
+        overrideDir: builtinSkillsDirOverride,
+        useEmbeddedFallback: useEmbeddedBuiltinFallback,
+      );
+      for (final entry in builtins) {
+        if (entry.slug == slug) return entry.diskPath;
+      }
+    }
+    return null;
+  }
+
+  /// Lists optional reference/doc files bundled alongside `SKILL.md`.
+  Future<List<String>> listSkillReferencePaths(String slug) async {
+    final diskDir = await resolveSkillDirectory(slug);
+    if (diskDir != null) {
+      final root = Directory(diskDir);
+      final paths = <String>[];
+      await for (final entity in root.list(recursive: true)) {
+        if (entity is! File) continue;
+        final rel = p.relative(entity.path, from: diskDir).replaceAll('\\', '/');
+        if (rel == 'SKILL.md' || rel == '_meta.json') continue;
+        if (rel.startsWith('.') ||
+            rel.contains('/.') ||
+            rel.startsWith('.venv/') ||
+            rel.startsWith('node_modules/')) {
+          continue;
+        }
+        paths.add(rel);
+      }
+      paths.sort();
+      return paths;
+    }
+
+    if (builtinSkillsEnabled) {
+      final builtins = await BuiltinSkillsLoader.loadAll(
+        overrideDir: builtinSkillsDirOverride,
+        useEmbeddedFallback: useEmbeddedBuiltinFallback,
+      );
+      for (final entry in builtins) {
+        if (entry.slug == slug) return entry.referencePaths;
+      }
+    }
+    return const [];
+  }
+
+  /// Reads an optional reference file inside a skill bundle (traversal-safe).
+  Future<String?> readSkillReference(String slug, String relativePath) async {
+    final normalized = p.posix.normalize(relativePath.replaceAll('\\', '/'));
+    if (normalized.isEmpty ||
+        normalized.startsWith('/') ||
+        normalized == '..' ||
+        normalized.startsWith('../') ||
+        normalized.contains('/../')) {
+      return null;
+    }
+
+    final diskDir = await resolveSkillDirectory(slug);
+    if (diskDir != null) {
+      final target = File(p.joinAll([diskDir, ...normalized.split('/')]));
+      if (!await target.exists()) return null;
+      final canonicalRoot = Directory(diskDir).resolveSymbolicLinksSync();
+      final canonicalTarget = target.resolveSymbolicLinksSync();
+      if (!p.isWithin(canonicalRoot, canonicalTarget)) return null;
+      return target.readAsString();
+    }
+
+    if (builtinSkillsEnabled) {
+      final builtins = await BuiltinSkillsLoader.loadAll(
+        overrideDir: builtinSkillsDirOverride,
+        useEmbeddedFallback: useEmbeddedBuiltinFallback,
+      );
+      for (final entry in builtins) {
+        if (entry.slug == slug) {
+          return BuiltinSkillsLoader.readReference(entry, normalized);
+        }
+      }
+    }
+    return null;
+  }
+
   Future<String> readSkillContent(String slug) async {
-    final skillFile = File(p.join(skillsDir, slug, 'SKILL.md'));
-    if (await skillFile.exists()) {
-      return await skillFile.readAsString();
+    final userFile = File(p.join(skillsDir, slug, 'SKILL.md'));
+    if (await userFile.exists()) {
+      return await userFile.readAsString();
+    }
+
+    final pluginRoots = pluginSkillsResolver?.call() ?? const [];
+    for (final root in pluginRoots) {
+      final pluginFile = File(p.join(root.skillsDir, slug, 'SKILL.md'));
+      if (await pluginFile.exists()) {
+        return await pluginFile.readAsString();
+      }
+    }
+
+    if (builtinSkillsEnabled) {
+      final builtins = await BuiltinSkillsLoader.loadAll(
+        overrideDir: builtinSkillsDirOverride,
+        useEmbeddedFallback: useEmbeddedBuiltinFallback,
+      );
+      for (final entry in builtins) {
+        if (entry.slug == slug) return entry.skillMarkdown;
+      }
     }
     return '';
   }
 
   Future<void> updateSkillContent(String slug, String content) async {
+    final userDir = Directory(p.join(skillsDir, slug));
+    if (!await userDir.exists()) {
+      final all = await loadSkills();
+      final match = all.where((s) => s.slug == slug).firstOrNull;
+      if (match != null && !match.isUserManaged) {
+        throw StateError(
+          'Cannot edit ${match.source} skill "$slug" directly. Create a user skill override in ~/.ghost/skills/$slug/.',
+        );
+      }
+    }
     final skillFile = File(p.join(skillsDir, slug, 'SKILL.md'));
     if (!await skillFile.exists()) {
-      // Ensure directory exists just in case
       await skillFile.parent.create(recursive: true);
     }
     await skillFile.writeAsString(content);
@@ -850,8 +1111,8 @@ class SkillManager {
 
   /// Updates the per-skill HITL / System-1 governance toggles.
   ///
-  /// The flags are persisted in the skill's own `_meta.json` so they survive
-  /// restarts, backups and re-syncs of the ontology graph.
+  /// For user skills, flags are persisted in the skill's own `_meta.json`.
+  /// For built-in or plugin skills, overrides are stored in `skill_policies.json`.
   Future<Skill> updateSkillPolicy(
     String slug, {
     bool? hitlExempt,
@@ -859,11 +1120,6 @@ class SkillManager {
   }) async {
     if (hitlExempt == null && system1Exempt == null) {
       throw ArgumentError('No skill policy change requested.');
-    }
-
-    final skillDir = Directory(p.join(skillsDir, slug));
-    if (!await skillDir.exists()) {
-      throw Exception('Skill "$slug" not found.');
     }
 
     final installed = await loadSkills();
@@ -875,7 +1131,32 @@ class SkillManager {
       }
     }
     if (current == null) {
-      throw Exception('Skill "$slug" could not be read.');
+      throw Exception('Skill "$slug" not found.');
+    }
+
+    if (!current.isUserManaged) {
+      final overrides = await _loadPolicyOverrides();
+      final existing = overrides[slug] ?? <String, dynamic>{};
+      if (hitlExempt != null) {
+        existing[SkillPolicyKeys.hitlExempt] = hitlExempt;
+      }
+      if (system1Exempt != null) {
+        existing[SkillPolicyKeys.system1Exempt] = system1Exempt;
+      }
+      overrides[slug] = existing;
+      await _savePolicyOverrides(overrides);
+      _emitSkillsChanged();
+
+      final reloaded = await loadSkills();
+      for (final skill in reloaded) {
+        if (skill.slug == slug) return skill;
+      }
+      throw Exception('Skill "$slug" could not be reloaded after the update.');
+    }
+
+    final skillDir = Directory(p.join(skillsDir, slug));
+    if (!await skillDir.exists()) {
+      throw Exception('Skill "$slug" not found.');
     }
 
     final metaFile = File(p.join(skillDir.path, '_meta.json'));
@@ -1176,6 +1457,7 @@ await server.connect(transport);
     final List<Map<String, dynamic>> backup = [];
 
     for (final skill in skills) {
+      if (!skill.isUserManaged) continue;
       final skillDirPath = p.join(skillsDir, skill.slug);
       final skillDir = Directory(skillDirPath);
 

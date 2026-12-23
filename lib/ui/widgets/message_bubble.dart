@@ -10,7 +10,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_markdown_styles.dart';
 import 'app_styles.dart';
 import 'code_block_widget.dart';
+import 'generative_ui_card.dart';
+import '../../engine/agent/ui_navigation.dart';
+import '../../engine/generative_ui/generative_ui.dart';
 import '../../providers/gateway_provider.dart';
+import '../../providers/shell_provider.dart';
 import '../../core/models/session_target.dart';
 import '../../core/constants.dart';
 import '../../core/models/chat_message.dart';
@@ -391,10 +395,18 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
                             selectable: false,
                             onTapLink: (text, href, title) {
                               if (href != null) {
-                                launchUrl(
-                                  Uri.parse(href),
-                                  mode: LaunchMode.externalApplication,
-                                );
+                                final route = GhostUiNavigation.parse(href);
+                                if (route != null) {
+                                  _navigateGhostRoute(ref, route);
+                                  return;
+                                }
+                                final uri = Uri.tryParse(href);
+                                if (uri != null) {
+                                  launchUrl(
+                                    uri,
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                }
                               }
                             },
                             data: content.isEmpty && isAssistant
@@ -916,7 +928,7 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
   }
 }
 
-class LinkWidget extends StatefulWidget {
+class LinkWidget extends ConsumerStatefulWidget {
   final String text;
   final String? href;
   final TextStyle? preferredStyle;
@@ -929,17 +941,20 @@ class LinkWidget extends StatefulWidget {
   });
 
   @override
-  State<LinkWidget> createState() => _LinkWidgetState();
+  ConsumerState<LinkWidget> createState() => _LinkWidgetState();
 }
 
-class _LinkWidgetState extends State<LinkWidget> {
+class _LinkWidgetState extends ConsumerState<LinkWidget> {
   bool _isHovered = false;
 
   @override
   Widget build(BuildContext context) {
+    final internalRoute = GhostUiNavigation.parse(widget.href);
     final style = (widget.preferredStyle ?? const TextStyle()).copyWith(
-      color: Colors.greenAccent,
-      decoration: _isHovered ? TextDecoration.underline : TextDecoration.none,
+      color: internalRoute != null ? AppColors.primary : Colors.greenAccent,
+      decoration: (internalRoute != null || _isHovered)
+          ? TextDecoration.underline
+          : TextDecoration.none,
     );
 
     return MouseRegion(
@@ -948,16 +963,77 @@ class _LinkWidgetState extends State<LinkWidget> {
       onExit: (_) => setState(() => _isHovered = false),
       child: GestureDetector(
         onTap: () async {
+          if (internalRoute != null) {
+            _navigateGhostRoute(ref, internalRoute);
+            return;
+          }
           if (widget.href != null) {
             final uri = Uri.tryParse(widget.href!);
-            if (uri != null) {
+            if (uri != null &&
+                (uri.scheme == 'http' ||
+                    uri.scheme == 'https' ||
+                    uri.scheme == 'mailto')) {
               await launchUrl(uri, mode: LaunchMode.externalApplication);
             }
           }
         },
-        child: Text(widget.text, style: style),
+        child: internalRoute != null
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.08),
+                  border: Border.all(color: AppColors.border, width: 0.5),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.open_in_new_rounded,
+                      size: 11,
+                      color: AppColors.textDim,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.text,
+                      style: style.copyWith(decoration: TextDecoration.none),
+                    ),
+                  ],
+                ),
+              )
+            : Text(widget.text, style: style),
       ),
     );
+  }
+}
+
+void _navigateGhostRoute(WidgetRef ref, GhostUiTarget target) {
+  final shell = ref.read(shellProvider.notifier);
+  switch (target) {
+    case GhostUiTarget.swarmBoard:
+      shell.setShowSwarmBoard(true);
+    case GhostUiTarget.kanban:
+      shell.setShowKanban(true);
+    case GhostUiTarget.automations:
+      shell.setShowAutomations(true);
+    case GhostUiTarget.email:
+      shell.setShowEmail(true);
+    case GhostUiTarget.agents:
+      shell.openAgentsManager(subTabIndex: 1);
+    case GhostUiTarget.subagents:
+      shell.openAgentsManager(subTabIndex: 2);
+    case GhostUiTarget.settings:
+      shell.openSettingsTab(0);
+    case GhostUiTarget.settingsSkills:
+      shell.openSettingsTab(5, subTabIndex: 0);
+    case GhostUiTarget.settingsDesign:
+      shell.openSettingsTab(5, subTabIndex: 1);
+    case GhostUiTarget.settingsMemory:
+      shell.openSettingsTab(5, subTabIndex: 2);
+    case GhostUiTarget.settingsCoding:
+      shell.openSettingsTab(5, subTabIndex: 5);
+    case GhostUiTarget.settingsPlugins:
+      shell.openSettingsTab(5, subTabIndex: 6);
   }
 }
 
@@ -995,6 +1071,13 @@ class CodeElementBuilder extends MarkdownElementBuilder {
         .replaceAll(RegExp(r'\x02em\x03'), '')
         .replaceAll(RegExp(r'@@sm\d+@@'), '')
         .replaceAll('@@em@@', '');
+
+    if (language == 'ghost-artifact') {
+      final artifact = GenerativeUiArtifact.tryParseJson(cleanText.trim());
+      if (artifact != null) {
+        return GenerativeUiCard(artifact: artifact);
+      }
+    }
 
     return CodeBlockWidget(
       code: cleanText,

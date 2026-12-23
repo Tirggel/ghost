@@ -244,6 +244,18 @@ class ShellNotifier extends Notifier<ShellState> {
     );
   }
 
+  void openSettingsTab(int mainTabIndex, {int? subTabIndex}) {
+    final updatedSubTabs = Map<int, int>.from(state.settingsSubTabIndices);
+    if (subTabIndex != null) {
+      updatedSubTabs[mainTabIndex] = subTabIndex;
+    }
+    state = state.copyWith(
+      settingsTabIndex: mainTabIndex,
+      settingsSubTabIndices: updatedSubTabs,
+      pendingSettingsOpen: true,
+    );
+  }
+
   void toggleProjectExpanded(String projectId, String? activeWsId) {
     final currentlyExpanded =
         state.isProjectExpanded(projectId, activeWsId);

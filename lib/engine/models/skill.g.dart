@@ -25,6 +25,8 @@ Skill _$SkillFromJson(Map<String, dynamic> json) => Skill(
   hasNode: json['hasNode'] as bool? ?? false,
   hasMcp: json['hasMcp'] as bool? ?? false,
   mcpCommand: json['mcpCommand'] as String?,
+  source: json['source'] as String? ?? 'user',
+  pluginName: json['pluginName'] as String?,
 );
 
 Map<String, dynamic> _$SkillToJson(Skill instance) => <String, dynamic>{
@@ -42,4 +44,6 @@ Map<String, dynamic> _$SkillToJson(Skill instance) => <String, dynamic>{
   'hasNode': instance.hasNode,
   'hasMcp': instance.hasMcp,
   'mcpCommand': instance.mcpCommand,
+  'source': instance.source,
+  'pluginName': instance.pluginName,
 };

@@ -77,6 +77,8 @@ class SkillsSelector extends ConsumerWidget {
                       (skill['securityLevel'] as String?) ?? 'standard',
                   hitlExempt: skill['hitlExempt'] as bool? ?? false,
                   system1Exempt: skill['system1Exempt'] as bool? ?? false,
+                  source: (skill['source'] as String?) ?? 'user',
+                  pluginName: skill['pluginName'] as String?,
                   isEnabled: isEnabled,
                   isEditing: isEditing,
                   isManagement: isManagement,
@@ -114,6 +116,32 @@ class SkillsSelector extends ConsumerWidget {
   }
 }
 
+class _SkillSourceChip extends StatelessWidget {
+  const _SkillSourceChip({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.08),
+        border: Border.all(color: AppColors.border, width: 0.5),
+        borderRadius: BorderRadius.circular(2),
+      ),
+      child: Text(
+        label.toUpperCase(),
+        style: const TextStyle(
+          color: AppColors.textDim,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
+  }
+}
+
 class _SkillItem extends StatefulWidget {
   const _SkillItem({
     required this.slug,
@@ -124,6 +152,8 @@ class _SkillItem extends StatefulWidget {
     required this.securityLevel,
     required this.hitlExempt,
     required this.system1Exempt,
+    this.source = 'user',
+    this.pluginName,
     required this.isEnabled,
     required this.isEditing,
     this.isManagement = false,
@@ -141,6 +171,8 @@ class _SkillItem extends StatefulWidget {
   final String securityLevel;
   final bool hitlExempt;
   final bool system1Exempt;
+  final String source;
+  final String? pluginName;
   final bool isEnabled;
   final bool isEditing;
   final bool isManagement;
@@ -314,14 +346,28 @@ class _SkillItemState extends State<_SkillItem> {
             ),
       title: Row(
         children: [
-          Text(
-            widget.name,
-            style: const TextStyle(
-              fontWeight: FontWeight.w600,
-              color: AppColors.textMain,
-              fontSize: AppConstants.fontSizeBody,
+          Flexible(
+            child: Text(
+              widget.name,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textMain,
+                fontSize: AppConstants.fontSizeBody,
+              ),
+              overflow: TextOverflow.ellipsis,
             ),
           ),
+          if (widget.source == 'builtin') ...[
+            const SizedBox(width: 8),
+            _SkillSourceChip(label: 'settings.skills.source_builtin'.tr()),
+          ] else if (widget.source == 'plugin') ...[
+            const SizedBox(width: 8),
+            _SkillSourceChip(
+              label: widget.pluginName?.isNotEmpty == true
+                  ? widget.pluginName!
+                  : 'settings.skills.source_plugin'.tr(),
+            ),
+          ],
         ],
       ),
       subtitle: Column(
@@ -346,9 +392,14 @@ class _SkillItemState extends State<_SkillItem> {
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Edit Button
+                // View / Edit Button (read-only view for builtin/plugin)
                 IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  icon: Icon(
+                    widget.source == 'user'
+                        ? Icons.edit_outlined
+                        : Icons.visibility_outlined,
+                    size: 16,
+                  ),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   style: IconButton.styleFrom(
@@ -362,27 +413,33 @@ class _SkillItemState extends State<_SkillItem> {
                     }),
                   ),
                   onPressed: widget.onTap,
-                  tooltip: 'common.edit'.tr(),
+                  tooltip: widget.source == 'user'
+                      ? 'common.edit'.tr()
+                      : 'settings.skills.view_readonly'.tr(),
                 ),
-                const SizedBox(width: 2),
-                // Delete Button
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, size: 16),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                  style: IconButton.styleFrom(
-                    foregroundColor: AppColors.textDim,
-                  ).copyWith(
-                    foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
-                      if (states.contains(WidgetState.hovered)) {
-                        return AppColors.error;
-                      }
-                      return AppColors.textDim;
-                    }),
+                if (widget.source == 'user') ...[
+                  const SizedBox(width: 2),
+                  // Delete Button (only for user-managed skills)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 16),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 30, minHeight: 30),
+                    style: IconButton.styleFrom(
+                      foregroundColor: AppColors.textDim,
+                    ).copyWith(
+                      foregroundColor:
+                          WidgetStateProperty.resolveWith<Color?>((states) {
+                        if (states.contains(WidgetState.hovered)) {
+                          return AppColors.error;
+                        }
+                        return AppColors.textDim;
+                      }),
+                    ),
+                    onPressed: widget.onDelete,
+                    tooltip: 'common.delete'.tr(),
                   ),
-                  onPressed: widget.onDelete,
-                  tooltip: 'common.delete'.tr(),
-                ),
+                ],
               ],
             )
           : Checkbox(

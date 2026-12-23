@@ -255,7 +255,11 @@ class InternalGatewayManager {
 
       // Register tools (Replicating bin/ghost.dart registration)
       SearchTools.registerAll(toolRegistry);
-      SessionTools.registerAll(toolRegistry, sessionStore);
+      SessionTools.registerAll(
+        toolRegistry,
+        sessionStore,
+        sessionManager: sessionManager,
+      );
       ExecTools.registerAll(toolRegistry, storage);
       FileSystemTools.registerAll(toolRegistry);
       GithubTools.registerAll(toolRegistry);
@@ -375,6 +379,11 @@ class InternalGatewayManager {
         ontology: _agentManager!.ontologyStoreService,
       );
       CodingTools.registerAll(toolRegistry, _agentManager!.codingRuntime);
+      GenerativeUiTools.registerAll(
+        toolRegistry,
+        codingRuntime: _agentManager!.codingRuntime,
+      );
+      SwarmTools.registerAll(toolRegistry, _swarmManager!);
       BillingTools.registerAll(toolRegistry, storage, _agentManager!);
       BlockchainTools.registerAll(toolRegistry, storage, _agentManager!);
       BinanceTools.registerAll(toolRegistry, storage);
@@ -451,6 +460,13 @@ class InternalGatewayManager {
         gateway: _server!,
         swarmManager: _swarmManager!,
       )..register();
+
+      PluginRouter(
+        gateway: _server!,
+        agentManager: _agentManager!,
+        pluginManager: _agentManager!.pluginManager,
+        configPath: configPath,
+      ).register();
 
       AgentRouter(
         agentManager: _agentManager!,

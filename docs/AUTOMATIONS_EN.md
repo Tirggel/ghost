@@ -31,8 +31,9 @@ Implemented in [`CreateWithPromptDialog`](../lib/ui/screens/automations/widgets/
 Implemented in [`CreateAutomationDialog`](../lib/ui/screens/automations/widgets/create_automation_dialog.dart):
 - Configure **Title**, **Schedule**, **Agent** (`Auto (Ontology)`, main agent, or any enabled custom agent), optional **Provider Override** and **Model Override**, and **Instructions** directly.
 
-### Option 3: Agent Tool (`manage_automations` & `manage_agents` Bridge)
-Implemented in [`ManageAutomationsTool`](../lib/engine/tools/automations.dart) and [`ManageAgentsTool`](../lib/engine/tools/agents.dart):
+### Option 3: `/automation` Slash Command, Built-in Skill & Agent Tool (`manage_automations`)
+Implemented in [`SlashCommandParser`](../lib/engine/agent/slash_commands.dart), [`builtin_skills/ghost-automation`](../builtin_skills/ghost-automation/SKILL.md), [`ManageAutomationsTool`](../lib/engine/tools/automations.dart), and [`ManageAgentsTool`](../lib/engine/tools/agents.dart):
+- **Guided Chat Flow (`/automation [task]`)**: Non-sticky and Kanban-free; walks through the 5-turn creation or troubleshooting flow (cadence, exact `HH:mm` times, instructions, target agent, test run) and links `[Open Automations](ghost://open/automations)`.
 - **Direct Chat Control (`manage_automations`)**: Agents can `list`, `create`, `update`, `toggle` (pause/resume), `delete`, or `run_now` automations directly from any conversation—using structured `scheduleMode` (`daily`, `weekdays`, `weekly`, `hourly`, `interval`, `custom`), `times`, `daysOfWeek`, `intervalValue`/`intervalUnit`, `customCron`, or `cronSchedule` shorthand.
 - **Custom-Agent Schedule Bridge**: Creating a custom agent with `cronSchedule` via `manage_agents` automatically creates a unified Automation entry in `AutomationManager` rather than spawning a duplicate legacy timer.
 - **Safe Custom-Agent Deletion Fallback**: Deleting a custom agent automatically triggers `AutomationManager.reassignDeletedAgentToAuto(agentId)` so affected automations continue running safely via `Auto (Ontology)`.

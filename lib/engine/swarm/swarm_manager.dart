@@ -29,7 +29,15 @@ class SwarmManager {
 
   final Map<String, SwarmRun> _runs = {};
   final Set<String> _cancelledSwarmIds = {};
+  final Set<String> _reportedStallKeys = {};
+  Timer? _stallTimer;
   bool _initialized = false;
+
+  /// Interval for zero-token Dart stall monitoring while swarms are active.
+  Duration stallCheckInterval = const Duration(seconds: 30);
+
+  /// Inactivity threshold before a working member is flagged as stuck.
+  Duration stallThreshold = const Duration(minutes: 6);
 
   final _changedController = StreamController<String>.broadcast();
   final _messageController =
@@ -40,7 +48,27 @@ class SwarmManager {
       _messageController.stream;
 
   static const int maxConcurrentWorkers = 3;
-  static const int maxWorkersPerSwarm = 4;
+  static const int maxWorkersPerSwarm = 5;
+
+  /// Extracts unique `@name` mentions from a board message body.
+  static List<String> parseMentions(String text) {
+    final matches = RegExp(r'(?<![\w])@([a-zA-Z0-9_-]+)').allMatches(text);
+    final seen = <String>{};
+    for (final m in matches) {
+      final token = m.group(1)!.toLowerCase();
+      if (token.isNotEmpty) seen.add(token);
+    }
+    return seen.toList();
+  }
+
+  /// Detects quota/rate-limit failures in member output text.
+  static bool isQuotaError(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('resource_exhausted') ||
+        lower.contains('rate limit') ||
+        lower.contains('quota') ||
+        RegExp(r'\b429\b').hasMatch(lower);
+  }
 
   Future<void> initialize() async {
     if (_initialized) return;
@@ -73,8 +101,193 @@ class SwarmManager {
     return active ?? list.first;
   }
 
+  void _ensureStallTimer() {
+    if (_stallTimer != null) return;
+    _stallTimer = Timer.periodic(stallCheckInterval, (_) {
+      unawaited(checkForStalls());
+    });
+  }
+
+  /// Zero-token stall monitor: scans active swarm members for silent hangs,
+  /// errors, or quota blocks and surfaces them in `run.overview.attention`.
+  Future<int> checkForStalls({DateTime? now}) async {
+    final clock = now ?? DateTime.now();
+    var alertsAdded = 0;
+
+    for (final run in _runs.values) {
+      if (!run.isActive) continue;
+      final added = <SwarmAttentionItem>[];
+      for (final member in run.members) {
+        if (member.isAuxiliaryRole) continue;
+        if (member.state == SwarmMemberState.failed) {
+          final key = '${run.id}:${member.name}:failed';
+          if (_reportedStallKeys.add(key)) {
+            final quota = isQuotaError(member.outputSummary);
+            added.add(
+              SwarmAttentionItem(
+                id: key,
+                kind: quota
+                    ? SwarmAttentionKind.quota
+                    : SwarmAttentionKind.error,
+                severity: 'high',
+                title: quota
+                    ? '${member.name} hit rate limit / quota'
+                    : '${member.name} failed',
+                why: member.outputSummary.length > 180
+                    ? '${member.outputSummary.substring(0, 180)}…'
+                    : member.outputSummary,
+                memberName: member.name,
+              ),
+            );
+          }
+          continue;
+        }
+        if (member.state == SwarmMemberState.working &&
+            member.lastHeartbeatAt != null) {
+          final idle = clock.difference(member.lastHeartbeatAt!);
+          if (idle >= stallThreshold) {
+            final key = '${run.id}:${member.name}:stuck:${run.headSeq}';
+            if (_reportedStallKeys.add(key)) {
+              added.add(
+                SwarmAttentionItem(
+                  id: key,
+                  kind: SwarmAttentionKind.stuck,
+                  severity: 'med',
+                  title: '${member.name} silent for ${idle.inMinutes}m',
+                  why: member.lastActivity.isNotEmpty
+                      ? 'Last activity: ${member.lastActivity}'
+                      : 'No heartbeat update since ${member.lastHeartbeatAt!.toIso8601String()}',
+                  memberName: member.name,
+                  seq: run.headSeq > 0 ? run.headSeq : null,
+                ),
+              );
+            }
+          }
+        }
+      }
+
+      if (added.isNotEmpty) {
+        final merged = [
+          ...run.overview.attention,
+          ...added,
+        ];
+        run.overview = run.overview.copyWith(
+          attention: merged,
+          updatedAt: clock,
+          asOfSeq: run.headSeq,
+        );
+        alertsAdded += added.length;
+        await _persistAndEmit(run);
+        final monitor = run.members
+            .where((m) => m.role == SwarmMemberRole.monitor)
+            .firstOrNull;
+        if (monitor != null) {
+          monitor.lastActivity = '${added.length} stall/error alert(s)';
+          monitor.lastHeartbeatAt = clock;
+        }
+      }
+    }
+    return alertsAdded;
+  }
+
+  void _refreshOverview(SwarmRun run) {
+    final workers = run.taskWorkers;
+    final doneCount =
+        workers.where((w) => w.state == SwarmMemberState.done).length;
+    final phaseIndex = switch (run.status) {
+      SwarmStatus.planning => 1,
+      SwarmStatus.running => 2,
+      SwarmStatus.verifying => 3,
+      SwarmStatus.completed => 3,
+      SwarmStatus.failed => 3,
+      SwarmStatus.cancelled => 3,
+    };
+    final phaseLabel = switch (run.status) {
+      SwarmStatus.planning => 'Planning',
+      SwarmStatus.running => 'Executing ($doneCount/${workers.length})',
+      SwarmStatus.verifying => 'Verifying',
+      SwarmStatus.completed => 'Completed',
+      SwarmStatus.failed => 'Failed',
+      SwarmStatus.cancelled => 'Cancelled',
+    };
+
+    final workstreams = workers
+        .map(
+          (w) => SwarmWorkstream(
+            id: w.id,
+            title: w.specialty.isNotEmpty ? w.specialty : w.name,
+            owners: [w.name],
+            state: switch (w.state) {
+              SwarmMemberState.waiting => 'queued',
+              SwarmMemberState.working => 'active',
+              SwarmMemberState.done => 'done',
+              SwarmMemberState.failed => 'failed',
+              SwarmMemberState.cancelled => 'blocked',
+            },
+            note: w.lastActivity.isNotEmpty
+                ? w.lastActivity
+                : (w.assignedSlice.length > 100
+                    ? '${w.assignedSlice.substring(0, 100)}…'
+                    : w.assignedSlice),
+          ),
+        )
+        .toList();
+
+    final milestones = <String>[];
+    for (final w in workers) {
+      if (w.state == SwarmMemberState.done) {
+        milestones.add('${w.name} completed (${w.specialty})');
+      }
+    }
+    final verifier = run.members
+        .where((m) => m.role == SwarmMemberRole.verifier)
+        .firstOrNull;
+    if (verifier != null && verifier.state == SwarmMemberState.done) {
+      milestones.add('Verifier verdict posted');
+    }
+
+    final risks = <String>[];
+    for (final w in workers) {
+      if (w.state == SwarmMemberState.failed) {
+        risks.add('${w.name}: ${w.outputSummary}');
+      }
+    }
+
+    final lastSteering = run.messages
+        .where((m) => m.kind == SwarmMessageKind.userSteering)
+        .lastOrNull;
+
+    final narrator = run.members
+        .where((m) => m.role == SwarmMemberRole.narrator)
+        .firstOrNull;
+    if (narrator != null) {
+      narrator.lastReadSeq = run.headSeq;
+      narrator.lastHeartbeatAt = DateTime.now();
+      narrator.lastActivity = 'Synced @ seq ${run.headSeq}';
+    }
+
+    run.overview = run.overview.copyWith(
+      headline: run.overview.headline.isNotEmpty
+          ? run.overview.headline
+          : run.title,
+      phaseLabel: phaseLabel,
+      phaseIndex: phaseIndex,
+      phaseTotal: 3,
+      asOfSeq: run.headSeq,
+      updatedAt: DateTime.now(),
+      workstreams: workstreams,
+      milestones: milestones,
+      risks: risks,
+      feedbackAckText: lastSteering != null
+          ? 'Noted steering: ${lastSteering.content}'
+          : run.overview.feedbackAckText,
+      feedbackAckSeq: lastSteering?.seq ?? run.overview.feedbackAckSeq,
+    );
+  }
+
   Future<void> _persistAndEmit(SwarmRun run) async {
     run.updatedAt = DateTime.now();
+    _refreshOverview(run);
     await _store.saveAll(runs);
     if (!_changedController.isClosed) {
       _changedController.add(run.id);
@@ -87,8 +300,15 @@ class SwarmManager {
     required SwarmMemberRole senderRole,
     required String content,
     required SwarmMessageKind kind,
+    String channel = 'general',
     List<String> mentions = const [],
   }) async {
+    final autoMentions = parseMentions(content);
+    final mergedMentions = <String>{
+      ...mentions.map((e) => e.toLowerCase()),
+      ...autoMentions,
+    }.toList();
+    final nextSeq = run.headSeq + 1;
     final msg = SwarmBoardMessage(
       id: _uuid.v4(),
       senderName: senderName,
@@ -96,14 +316,130 @@ class SwarmManager {
       content: content.trim(),
       kind: kind,
       timestamp: DateTime.now(),
-      mentions: mentions,
+      mentions: mergedMentions,
+      channel: channel.trim().isEmpty ? 'general' : channel.trim(),
+      seq: nextSeq,
     );
     run.messages.add(msg);
+    for (final m in run.members) {
+      if (m.name == senderName) {
+        m.lastReadSeq = nextSeq;
+        m.lastHeartbeatAt = DateTime.now();
+      }
+    }
     await _persistAndEmit(run);
     if (!_messageController.isClosed) {
       _messageController.add((swarmId: run.id, message: msg));
     }
     return msg;
+  }
+
+  /// Public API for agent `swarm_post` tool.
+  Future<SwarmBoardMessage?> postMemberMessage(
+    String swarmId, {
+    required String senderName,
+    required String content,
+    String channel = 'general',
+    SwarmMessageKind kind = SwarmMessageKind.update,
+  }) async {
+    final run = _runs[swarmId];
+    if (run == null || content.trim().isEmpty) return null;
+    final member = run.members
+        .where((m) => m.name.toLowerCase() == senderName.toLowerCase())
+        .firstOrNull;
+    return _postBoardMessage(
+      run,
+      senderName: senderName,
+      senderRole: member?.role ?? SwarmMemberRole.worker,
+      content: content,
+      kind: kind,
+      channel: channel,
+    );
+  }
+
+  /// Public API for agent `swarm_read` tool.
+  Map<String, dynamic>? readBoardSnapshot(
+    String swarmId, {
+    int sinceSeq = 0,
+    String? channel,
+  }) {
+    final run = _runs[swarmId];
+    if (run == null) return null;
+    final filtered = run.messages
+        .where((m) => m.seq > sinceSeq)
+        .where((m) => channel == null || m.channel == channel)
+        .map((m) => m.toJson())
+        .toList();
+    return {
+      'swarmId': run.id,
+      'title': run.title,
+      'status': run.status.name,
+      'headSeq': run.headSeq,
+      'channels': run.channels,
+      'members': run.members.map((m) => m.toJson()).toList(),
+      'messages': filtered,
+    };
+  }
+
+  /// Public API for agent `swarm_set_title` tool.
+  Future<bool> setSwarmTitle(String swarmId, String title) async {
+    final run = _runs[swarmId];
+    if (run == null || title.trim().isEmpty) return false;
+    run.title = title.trim();
+    await _persistAndEmit(run);
+    return true;
+  }
+
+  /// Public API for agent `swarm_add_worker` tool.
+  Future<SwarmMember?> addDynamicWorker(
+    String swarmId, {
+    required String specialty,
+    required String slice,
+    String domain = 'coding',
+  }) async {
+    final run = _runs[swarmId];
+    if (run == null) return null;
+    if (run.taskWorkers.length >= maxWorkersPerSwarm) return null;
+
+    final nextIndex = run.taskWorkers.length + 1;
+    final memberName = 'worker-$nextIndex';
+    final coordinatorName = agentManager.config.identity.name.trim().isNotEmpty
+        ? agentManager.config.identity.name.trim()
+        : 'Ghost';
+    var assignedAgentId = 'default-agent';
+    var assignedAgentName = coordinatorName;
+    if (orchestrator != null) {
+      final decision = await orchestrator!.evaluateRoutingForRequest(
+        title: specialty,
+        description: slice,
+        labels: domain.isNotEmpty ? [domain] : const [],
+      );
+      assignedAgentId = decision.selectedAgentId;
+      assignedAgentName = decision.selectedAgentName;
+    }
+
+    final worker = SwarmMember(
+      id: memberName,
+      name: memberName,
+      role: SwarmMemberRole.worker,
+      agentId: assignedAgentId,
+      agentName: assignedAgentName,
+      specialty: specialty,
+      assignedSlice: slice,
+      state: SwarmMemberState.waiting,
+      sessionId: 'swarm_${swarmId}_$memberName',
+      lastHeartbeatAt: DateTime.now(),
+    );
+    run.members.add(worker);
+    await _postBoardMessage(
+      run,
+      senderName: 'coordinator',
+      senderRole: SwarmMemberRole.coordinator,
+      content: '@$memberName ($assignedAgentName — $specialty): $slice',
+      kind: SwarmMessageKind.brief,
+      mentions: [memberName],
+    );
+    return worker;
   }
 
   /// Posts a live steering message from the user onto the Swarm Board.
@@ -191,6 +527,7 @@ class SwarmManager {
       ],
     );
     _runs[swarmId] = run;
+    _ensureStallTimer();
     await _persistAndEmit(run);
 
     try {
@@ -274,6 +611,35 @@ class SwarmManager {
           assignedSlice: 'Audit all worker outputs against goal & GEMINI.md',
           state: SwarmMemberState.waiting,
           sessionId: verifierSessionId,
+          lastHeartbeatAt: DateTime.now(),
+        ),
+      );
+      run.members.add(
+        SwarmMember(
+          id: 'monitor',
+          name: 'monitor',
+          role: SwarmMemberRole.monitor,
+          agentId: 'system-timer',
+          agentName: 'Stall Monitor',
+          specialty: 'Zero-Token Hang & Quota Detector',
+          assignedSlice: 'Monitor heartbeats, failures, and quota blocks',
+          state: SwarmMemberState.working,
+          lastActivity: 'Watching heartbeats',
+          lastHeartbeatAt: DateTime.now(),
+        ),
+      );
+      run.members.add(
+        SwarmMember(
+          id: 'narrator',
+          name: 'narrator',
+          role: SwarmMemberRole.narrator,
+          agentId: 'system-narrator',
+          agentName: 'Overview Narrator',
+          specialty: 'Structured Overview & Workstream Tracker',
+          assignedSlice: 'Keep SwarmOverview headline/workstreams current',
+          state: SwarmMemberState.working,
+          lastActivity: 'Synced @ seq ${run.headSeq}',
+          lastHeartbeatAt: DateTime.now(),
         ),
       );
 
@@ -330,6 +696,10 @@ class SwarmManager {
         (m) => m.role == SwarmMemberRole.coordinator,
       );
       coord.state = SwarmMemberState.done;
+      for (final aux in run.members.where((m) => m.isAuxiliaryRole)) {
+        aux.state = SwarmMemberState.done;
+        aux.lastHeartbeatAt = DateTime.now();
+      }
       final anyWorkerFailed =
           workers.every((w) => w.state == SwarmMemberState.failed);
       run.status = anyWorkerFailed ? SwarmStatus.failed : SwarmStatus.completed;
@@ -381,8 +751,9 @@ class SwarmManager {
           peerId: 'coordinator',
         );
       }
-      final prompt = '/think Decompose the following Swarm goal into 2 to $maxWorkersPerSwarm '
-          'independent, non-overlapping worker slices. Return ONLY valid JSON matching:\n'
+      final prompt = '/think Decompose the following Swarm goal into 1 to $maxWorkersPerSwarm '
+          'independent, non-overlapping worker slices. Use EXACTLY 1 worker when the task is small, sequential, or tightly coupled; '
+          'use 2+ ONLY for genuinely parallel independent slices. Return ONLY valid JSON matching:\n'
           '{"workers":[{"specialty":"short role","domain":"coding|research|design|security|system|finance","slice":"concrete ownership & done criteria"}]}\n\n'
           'Goal:\n$goal';
 
@@ -454,6 +825,19 @@ class SwarmManager {
   List<({String specialty, String domain, String slice})> _fallbackSlices(
     String goal,
   ) {
+    final trimmed = goal.trim();
+    final isFocused = trimmed.length < 110 &&
+        !RegExp(r'\b(and|und|parallel|multiple|mehrere)\b', caseSensitive: false)
+            .hasMatch(trimmed);
+    if (isFocused) {
+      return [
+        (
+          specialty: 'Focused Execution',
+          domain: 'coding',
+          slice: 'Own discovery, implementation, and verification for: $goal',
+        ),
+      ];
+    }
     return [
       (
         specialty: 'Architecture & Analysis',
@@ -483,6 +867,8 @@ class SwarmManager {
     }
 
     worker.state = SwarmMemberState.working;
+    worker.lastHeartbeatAt = DateTime.now();
+    worker.lastActivity = 'Starting slice...';
     await _persistAndEmit(run);
 
     final runKey = 'swarm_${run.id}_${worker.name}';
@@ -531,6 +917,8 @@ class SwarmManager {
         providerHint: providerHint,
         workspaceDirOverride: workspaceDirOverride,
         onActivityUpdate: (act) {
+          worker.lastHeartbeatAt = DateTime.now();
+          worker.lastActivity = act;
           agentManager.activeRunTracker.updateActivity(runKey, act);
         },
       );
@@ -550,6 +938,8 @@ class SwarmManager {
           : '(no output)';
 
       worker.state = SwarmMemberState.done;
+      worker.lastHeartbeatAt = DateTime.now();
+      worker.lastActivity = 'Done';
       worker.outputSummary =
           output.length > 1500 ? '${output.substring(0, 1500)}...' : output;
       agentManager.activeRunTracker.finishRun(runKey);
@@ -564,6 +954,8 @@ class SwarmManager {
       );
     } catch (e) {
       worker.state = SwarmMemberState.failed;
+      worker.lastHeartbeatAt = DateTime.now();
+      worker.lastActivity = 'Failed';
       worker.outputSummary = 'Error: $e';
       agentManager.activeRunTracker.finishRun(
         runKey,
@@ -640,6 +1032,8 @@ class SwarmManager {
         providerHint: providerHint,
         workspaceDirOverride: workspaceDirOverride,
         onActivityUpdate: (act) {
+          verifier.lastHeartbeatAt = DateTime.now();
+          verifier.lastActivity = act;
           agentManager.activeRunTracker.updateActivity(runKey, act);
         },
       );
@@ -660,6 +1054,7 @@ class SwarmManager {
         senderRole: SwarmMemberRole.verifier,
         content: verdict,
         kind: SwarmMessageKind.verdict,
+        channel: 'verification',
         mentions: ['coordinator'],
       );
     } catch (e) {
@@ -703,6 +1098,8 @@ class SwarmManager {
   }
 
   void dispose() {
+    _stallTimer?.cancel();
+    _stallTimer = null;
     _changedController.close();
     _messageController.close();
   }
